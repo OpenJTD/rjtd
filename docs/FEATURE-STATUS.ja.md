@@ -16,7 +16,7 @@ method の存在、生成 PDF、入力を skip した test は忠実度の証拠
 | --- | --- | --- | --- |
 | M1 | container 調査 | 観測 JTD/JTT/JTTC CFB と限定 FAT 回復 | 全 version/container ではない |
 | M2 | 抽出 | named/embedded text、ruby base、観測 LH5 inner data | 一般 control/paragraph/style は未完成 |
-| M3 | model | source flow/span、raw/unknown、candidate と app facade | 描画/app が混在。構造保持編集/save は未完成 |
+| M3 | model | source flow/span、不変の原本 CFB archive、保持対象 raw/unknown、source-only model と optional 描画/app facade | 構造保持 edit/save/reopen は未完成。原本 archive は編集内容を直列化しない |
 | M4 | export | text/Markdown/JSON、基本 HTML、native PDF | HTML は full layout でなく PDF は限定 source/fallback |
 | M5 | local 形式研究 | 形式と実装記録を分離し RFC 0004 番号を保持 | 主張別根拠・独立 review が必要。共同文書は未変更 |
 | M6 | WASM viewer | browser-local 選択/drop、page、SVG/text | full editor でなく runtime/deploy は別検証 |
@@ -31,6 +31,16 @@ JTT/JTTC inner 補助 stream を扱う候補がある。
 歴史的 version は限界がある。[既知の差異](VALIDATION.ja.md#既知の差異) を参照する。
 
 ## 実装境界
+
+`Document::source_containers()` は入力 CFB と展開した `/JSCompDocument` 内部 CFB の全バイトを
+保持する。未知 stream、directory metadata/関係、padding、末尾データも対象となる。
+directory ID と上限付き読み出しで重複名・名前なし・到達不能の stream を区別し、
+不完全な sector chain を報告する。clone と app snapshot は不変の原本バイトを共有する。
+解釈と既存出力に使う選択的 `raw_streams` とは別であり、読み込み後の編集を符号化しない。
+
+実験的な原本 patch API は非圧縮 DocumentText の単一 plain-text event 内で同長 ASCII
+英数字を置換できる。local CFB 再解析とバイト保持は検証したが、native 再 open、保存 layout/cache
+再生成、一般の編集保存は未検証である。fallback app 編集とは別で、viewer の Save として公開しない。
 
 core は低水準根拠を持つ。model は `--no-default-features` で解析・原本調査のみを
 build でき、optional `rendering` は `DocumentCore` と app/描画状態を提供する。

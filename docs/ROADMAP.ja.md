@@ -17,6 +17,9 @@ local 観測を利用できるが、現行規定内の作業を止める前提�
 
 ### 1. 解釈コアの分離
 
+**状況:** 既存 model の source-only feature 境界で完了。
+2026-10-08 の [検証記録](VALIDATION.ja.md) を参照する。
+
 source 認識と描画が混在する関数を evidence result で分ける。本文・record・関係・unknown・source range を
 model に保持する。移行中の caller を維持し、依存が明確になってから crate 境界を判断する。
 
@@ -24,6 +27,10 @@ model に保持する。移行中の caller を維持し、依存が明確にな
 回帰を保持する。module の改名だけでは完了しない。
 
 ### 2. local 解釈検証の再現
+
+**状況:** [合成最小セット](../rjtd-testdata/INTERPRETATION.ja.md) は private 入力のない
+別 source copy でも実行できる。native/独立 version の根拠拡張は別作業として残し、local 再現を
+形式意味の独立確認としない。
 
 既存 source span・診断・test を使い、入力・command・revision・期待観測・反例を記録する。
 native/import/synthetic を区別し、抽出と低水準 flow から始める。許可された最小 fixture を別 checkout で
@@ -33,6 +40,9 @@ native/import/synthetic を区別し、抽出と低水準 flow から始める�
 追跡できる。入力を skip した green test は独立根拠ではない。
 
 ### 3. 描画境界の確立
+
+**状況:** 独立 renderer crate ではなく内部 module/feature として完了。
+保持した互換 method は編集対応の証明ではない。
 
 font 計測、出力単位、fallback 行/page layout、SVG/page layer、backend paint を model の外側に分ける。
 保存済み原本行/page 指示と計算 layout を区別する。app facade は load・selection・editing・描画結果を調整する。
@@ -53,6 +63,14 @@ SVG/layer/native PDF、WASM/browser contract の回帰で移動した動作を�
 
 対応する JTD 構造を変更し unknown と関係を保持する。証明した source semantics に基づき、外部 adapter は
 consumer と必要操作が決まってから加える。
+
+読み込み時の不変 CFB archive は未知 stream、directory 関係、圧縮展開後の内部 container を
+保持する。対応する編集を元構造へ直列化し save/reopen で検証する段階は未完成であり、
+原本 archive をそのまま返すだけでは編集内容を失う。
+
+最初の実験操作は元 text span 内の同長 ASCII 置換を用意し、CFB allocation と無関係なバイトを
+維持する。local 再解析で native edit/save/reopen gate は完了しない。
+[native 根拠 gate](../rjtd/docs/research/source-text-patching.ja.md) で cache/layout と追加構造を確認してから拡張する。
 
 **操作ごとの完了条件:** edit/save/reopen で意図した変更と無関係な source/unknown を検証する。
 成功応答、fallback 段落変更、method の存在だけでは足りない。

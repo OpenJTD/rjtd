@@ -63,8 +63,10 @@ Document Model
 `rjtd-model::DocumentCore` は読込、ページ照会、SVG/HTML 描画、layer diagnostics、
 基本的な本文編集・検索・選択・clipboard・snapshot を提供する。解析できた箇所の
 source byte/unit span を保持する。`rjtd-wasm::JtdDocument` は既存 viewer の browser API を
-公開する。名称変更や不要な互換 method の整理は、consumer と generated binding を確認する
-別のコード作業である。API の数は JTD 機能の完了条件ではない。
+公開する。基本名は `JtdDocument` とし、consumer と generated binding の検証後も Rust の
+`HwpDocument` alias と生成 JS の互換 export を維持する。
+[日付付き互換 review](../docs/VALIDATION.ja.md#wasm-名称と互換-api-review-2026-10-08) を参照する。
+API の数は JTD 機能の完了条件ではない。
 
 高度な書式、表・セル、オブジェクト、header/footer、note の多くのメソッドは、既定値、
 no-hit、no-op を返す。設定メソッドの一部は decoded JTD settings を保存せず成功を返す。

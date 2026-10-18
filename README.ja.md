@@ -79,19 +79,27 @@ scripts/regenerate-pdf-output.sh
 
 ## ドキュメント
 
-- [`rjtd/README.ja.md`](rjtd/README.ja.md) は `rjtd` Rust ワークスペース、CLI、
-  エクスポータ、診断コマンド群を説明します。
-- [`openjtd-spec/README.ja.md`](openjtd-spec/README.ja.md) は仕様作業と RFC プロセスの
-  索引です。
-- [`docs/CHARTER.ja.md`](docs/CHARTER.ja.md) は長期ビジョンと研究方針を定義します。
-- [`docs/ARCHITECTURE.ja.md`](docs/ARCHITECTURE.ja.md) はエンジン層とモデルの境界を定義します。
-- [`docs/ROADMAP.ja.md`](docs/ROADMAP.ja.md) は将来の順序と完了条件を管理します。
-- [`機能状況`](docs/FEATURE-STATUS.ja.md) は現在の能力と M1–M6 を記録します。
-- [`検証`](docs/VALIDATION.ja.md) は実行根拠と限界を記録します。
-- [`TODO.ja.md`](TODO.ja.md) は実行する作業と全過去 backlog の参照を持ちます。
-  診断完了は形式解読の証明ではありません。
-- [`rjtd-testdata/README.ja.md`](rjtd-testdata/README.ja.md) は fixture の来歴と、
-  portable な検査・ローカル参照検証の違いを説明します。
+まず機能状況、最新の検証 checkpoint、TODO を読みます。下記の各文書は一種類の情報を
+管理します。他のページでは task list や結果を複製せず、その管理文書へリンクします。
+
+| 確認したいこと | 管理文書 |
+| --- | --- |
+| 何が動き、どこまで対応するか | [機能状況](docs/FEATURE-STATUS.ja.md) |
+| 実際に何を検証したか | [検証](docs/VALIDATION.ja.md#最新-checkpoint-2026-10-18) |
+| 次に何をするか | [TODO](TODO.ja.md)。順序と完了条件は [roadmap](docs/ROADMAP.ja.md) |
+| project と code の境界 | [憲章](docs/CHARTER.ja.md)、[architecture](docs/ARCHITECTURE.ja.md) |
+| workspace と CLI の使い方 | [workspace guide](rjtd/README.ja.md)、[CLI 診断](rjtd/docs/CLI-DIAGNOSTICS.ja.md) |
+| 解釈検証の再現方法 | [fixture guide](rjtd-testdata/README.ja.md)、[最小解釈検証](rjtd-testdata/INTERPRETATION.ja.md) |
+| 形式主張と実装根拠の所在 | [local 形式 draft](openjtd-spec/README.ja.md)、[研究索引](rjtd/docs/research/README.ja.md) |
+
+現在の能力と task status はそれぞれの管理文書で更新します。日付付き検証と保存した
+研究・backlog は当時の根拠、件数、未解決仮説、反例を保持します。文書移動や新しい検査の
+成功によって過去の主張を更新しません。[研究索引](rjtd/docs/research/README.ja.md) は
+現行 profile と過去記録を区別します。
+
+今後の共有統合は [OpenJTD/spec](https://github.com/OpenJTD/spec) で主張ごとの根拠と
+review を伴って進めます。それまで local 形式 draft と実装記録を分け、番号が同じという
+理由だけで機械的に併合しません。共有方針と corpus の権利は各管理 repository に保持します。
 
 ## 設計上の参照
 
@@ -105,7 +113,9 @@ model と動作は JTD 原本と再現可能な観測で決める。他の offic
 公開済み release と開発 checkout は異なり得ます。[機能状況](docs/FEATURE-STATUS.ja.md) と
 [検証](docs/VALIDATION.ja.md) で能力・根拠・差異を確認します。
 
-次の順序は解釈コア分離、local 再現検証、描画境界、根拠に基づく規則拡張、構造保持編集/save です。
+現在の model feature 内で解釈/描画の分離は完了し、private 入力なしの
+[portable 最小検証](rjtd-testdata/INTERPRETATION.ja.md) を実行できます。
+次は native/version の根拠拡張、残る原本規則の解明、構造保持編集/save です。
 [roadmap](docs/ROADMAP.ja.md) を参照してください。
 
 ## 翻訳

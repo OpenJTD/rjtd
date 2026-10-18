@@ -1,7 +1,7 @@
 # rjtd Research and Implementation Records
 
 These records own CLI commands, Rust APIs, model/JSON contracts, rendering
-approximations, regressions, and resource limits. Each starts with its current
+approximations, regressions, and resource limits. Each numbered record starts with its current
 scope and then preserves the detailed pre-separation mixed research record.
 Historical capability, policy, and hypothesis statements are not current
 format contracts. Original observations and counterexamples are retained,
@@ -11,6 +11,21 @@ See the [format-facing drafts](../../../openjtd-spec/README.md) and the
 [interpretation/rendering design](../../../docs/ARCHITECTURE.md). Shared
 RFC 0001/0003 import history is unchanged. New shared claims require their own
 evidence and review.
+
+## Active Implementation Profiles
+
+| Profile | Contract or reproduction guide | Executed evidence |
+| --- | --- | --- |
+| Portable interpretation and malformed inputs | [Minimum interpretation set](../../../rjtd-testdata/INTERPRETATION.md) | [Dated checks](../../../docs/VALIDATION.md#portable-interpretation-and-bounded-mutation-checks-2026-10-18) |
+| Immutable original CFB retention | [Model source archive API](../../crates/rjtd-model/README.md#primary-rust-api) | [Original CFB preservation](../../../docs/VALIDATION.md#original-cfb-preservation-2026-10-18) |
+| Restricted original-source text replacement | [Source-text patch profile and native gates](source-text-patching.md) | [Patch and hardening checks](../../../docs/VALIDATION.md#restricted-source-patches-and-cfb-hardening-2026-10-18) |
+
+These profiles describe implementation contracts. Native text equality, local
+CFB reparse, native application acceptance, layout fidelity, and save/reopen
+remain separate evidence gates. Use [TODO](../../../TODO.md) for active work;
+do not add competing task lists to the preserved records below.
+
+## Numbered Research Records
 
 | Original number | English record | 日本語記録 |
 | --- | --- | --- |

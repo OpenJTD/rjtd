@@ -1,11 +1,42 @@
 # rjtd 検証記録
 
-記録日: 2026-10-07。実装検証と限界を記録し、将来の順序や全 JTD 忠実度認証ではない。
+最新の実装 checkpoint: 2026-10-18。実装検証と限界を記録し、将来の順序や全 JTD 忠実度認証ではない。
 [機能状況](FEATURE-STATUS.ja.md)、[roadmap](ROADMAP.ja.md)、[fixture guide](../rjtd-testdata/README.ja.md) を参照する。
+
+## 最新 checkpoint (2026-10-18)
+
+対象は `ca4bdf38faca902df3632e33518cb07049c57914` と未 commit の portable 解釈、
+原本 CFB 保持、限定 source patch、堅牢化の変更である。Live checkout の iCloud 読取が
+停止したため physical source copy で検証し、最終 code/API/script 15 ファイルの hash を
+checkout と照合した。Local 開発結果であり、新しい remote CI や release ではない。
+詳細 report と native 入力は ignored private storage に保持する。
+
+| 検査 | 最新結果 | 根拠の境界 |
+| --- | --- | --- |
+| Core unit test | 106 passed、private 入力 2 ignored | Ignored assertion は未実行 |
+| Source-only model / resource-limit integration | 31 / 17 passed | Renderer 初期化不要 |
+| Default-feature source patch | 3 passed | 同じ profile の別 build 構成。独立 case として加算しない |
+| Portable 解釈 / report tool 回帰 | 6 / 9 passed | Synthetic 契約と local 再現。独立した形式承認ではない |
+| Private native 本文 / baseline JSON | 4 完全一致 / 4 byte-identical export | 一つの native version、二つの本文。視覚比較なし |
+| 原本 archive | input/inner CFB 5 個、stream snapshot 62 個が完全一致 | 原本保持であり編集結果の保存ではない |
+| 限定 source-patch candidate | 3 個を reparse、各 file 1 byte 変更、他の 40 stream 不変 | JTTC patch は拒否。実際の native reopen/save/reopen は未検証 |
+| 決定的な不正入力 smoke | 4 seed、1,048 case、生成 CFB の再現一致 | Failure/timeout なし。Coverage-guided fuzzing ではない |
+| 公開前 quality gate | Full workspace format/check/test、all-target Clippy、source-only test、portable 検証、Python report 回帰を通過 | Public checkout に private native 入力はない。Native fidelity の証明ではない |
+
+公開前検証は `ed0a8ce` を基準とする別 checkout で、確認済み公開 47 ファイルだけを
+反映し private native 入力なしで再実行した。Full workspace は 547 passed、31 ignored、
+source-only model test も通過した。Local sample 不在で早期 return する test は private
+入力検証の根拠としない。最初の full build は一時 disk 容量不足で停止したため、incremental
+compile を無効にして成功するまで再実行した。停止した試行を成功件数に含めない。
+
+以下は各日付の範囲と件数を保持する。以前の 786-case smoke や少ない unit test 件数は
+当時の段階であり最新の合計ではない。67 対・85 page は別の 2026-10-07 描画監査であり、
+新規本文 4 入力によってその視覚検証件数を増やさない。現在の能力は [機能状況](FEATURE-STATUS.ja.md)、
+未完の native gate は [source-patch profile](../rjtd/docs/research/source-text-patching.ja.md) で管理する。
 
 ## 入力と revision
 
-local native batch は原本/PDF 67 対・85 page、checklist 69 項目中 T04/O07 は保留である。
+2026-10-07 の local native batch は原本/PDF 67 対・85 page、checklist 69 項目中 T04/O07 は保留である。
 原本と詳細出力は private のままで public corpus へ移していない。実装監査は checkout `3869c48`、
 同一 engine source の dev `cce9cb2` を対象にした。当時の文書整理は新実装・releaseではない。後続の整理検証は下記に別記する。
 
@@ -89,3 +120,103 @@ dry-run-only/testkit境界を保持する。offline16ケースと [CI37651063553
 境界は既存model crate内module/featureであり、公開互換stubはediting対応を意味しない。
 P09 note領域/separator、Japanese tracking、bookmark正規化、inline baseline、一般round-tripは未確定。
 上記native回帰は整理前rjtd出力保持であり原本office完全一致の証明ではない。
+
+## Portable 解釈と制限付き mutation 検証 (2026-10-18)
+
+[最小検証](../rjtd-testdata/INTERPRETATION.ja.md) は既存 style/query 三件と新しい portable
+text/range/保持原本三件、計六つの source-only assertion を選ぶ。自作論理 stream 二つの
+recipe と SHA256 を記録し、CFB wrapper も合成と明記する。native 作成の証明ではない。
+
+`ca4bdf38` と 2026-10-18 の作業変更で六件が通過し、private 入力と別 corpus のない source
+snapshot でも再現した。export source ID と test/input hash を report に残した。
+これは local 再現であり他 maintainer の独立確認ではない。reporting 回帰九件も通過し、古い成功 report の置換、
+test 欠落/ignore、部分成功後の process failure、path escape、native 入力の欠落/hash 不一致、
+imported 入力、text/改行不一致を検証した。native manifest 未指定のため native tier は明示的に skip した。
+
+default 描画 feature なしで追加 dependency のない `fuzz_interpretation` を build した。
+合成 seed 三つについて固定境界入力各六件と mutation 各256件、合計786件を seed 20261018
+で実行し、assertion/process failure と入力ごとの二秒 timeout はなかった。
+input 128 KiB、累積展開/stream 256 KiB と record/image 上限を適用した。
+coverage-guided fuzzing や網羅的 robustness/security の証明ではない。
+
+format、source-only all-target Clippy、package 内 fixture 収録確認も通過した。
+CI workflow に実行を追加したが、この local 作業では新 remote CI、package 公開、deploy は行っていない。
+この時点の保持 assertion は選択 stream と未知補助バイトを対象とした。
+後述の原本 CFB 保持検証で、解釈とは別に保持範囲を拡張した。
+
+## 新しい private native text 最小検証 (2026-10-18)
+
+一太郎 2026 体験版 0.3.3611 で直接作成した四ファイルを、対象ファイルの明示的な転送許可後に
+local private 研究用として検証した。二つの作成本文を対象とし、段落文書の JTD/JTT/JTTC と
+別の空白/改行 JTD である。四つの独立作成 version や新 public corpus ではない。
+
+転送後の原本サイズ/SHA256 は全て一致した。現 source の CLI 出力は Windows の原入力から
+独立計算した UTF-8 hash と完全一致し、段落三形式は各199 bytes、空白例は73 bytes、LF と
+末尾改行なしである。空白正規化や期待 hash の変更は行っていない。portable/native 両 tier を
+必須とした report で portable 六件と native text 四件が通過し、四ファイルとも renderer
+なしの制限付き source-only model target で解析できた。
+
+既存 CLI artifact は iCloud の `dataless` placeholder だったため、物理的な一時
+`CARGO_TARGET_DIR` で再 build してから最終検証した。停止した cache build は成功件数に含めない。
+入力/provenance/期待 hash/詳細 report は ignored private 領域に保持し、内部作成者 metadata と
+再配布権限は未検証である。原本/PDF は tracked fixture に追加していない。PDF/脚注対照は
+比較しておらず、任意 version、視覚忠実度、編集、round trip の証明ではない。
+
+## 原本 CFB 保持 (2026-10-18)
+
+model は入力 CFB 全バイトと展開済み `/JSCompDocument` 内部 CFB を不変の共有原本として
+保持する。未知 stream、空 storage、生の directory 関係/metadata、未使用 sector、padding、
+末尾バイトも含む。既存の選択的な解釈用 `raw_streams` と出力は別に維持する。
+論理 stream 回復は物理 directory ID、明示的な payload allocation 上限、不完全 chain 状態を使う。
+
+container test 14件が通過し、重複名/名前なし/到達不能 entry、mini/regular/空 stream、
+cycle/切断/範囲外 chain、巨大宣言 size、回復上限境界を含む。source-only model unit test
+26件が通過し、外部/内部の未知 stream 分離と共有資源予算を確認した。default model archive
+test 3件も通過し、本文編集と snapshot 復元で不変の原本バイトを共有した。変更 Rust file の
+format と core/model source-only all-target Clippy が通過した。全 tree の format 走査は
+iCloud file 読み出しで停止したため終了し、workspace 全体の成功とは数えない。
+
+上記 private native 四ファイルは外部/内部の五 container 全バイトを保持した。論理 stream
+snapshot 62件は全て complete で、既存 path reader のバイトと一致した。更新した bounded
+mutation target は原本保持と directory ID 読み出しも検証し、決定的786件は assertion failure
+と入力ごとの timeout なしで通過した。
+
+実 checkout の CLI 再 build と revision 調査は iCloud 読み出しで止まったため、残る検証には
+変更した実装/API 十ファイルの hash を記録した物理 source copy を使用した。portable 六件と
+独立期待値による native text 四件が通過し、JSON 四件は変更前とバイト単位で一致した。
+中断した実 checkout の試行は成功に数えず、最終 CLI 回帰は記録した source copy の結果とする。
+
+入力 archive は `max_input_bytes` 内で入力サイズ分を一度追加確保し、内部 CFB は再展開/コピー
+なしで移す。clone は原本を共有する。遅延 CFB 調査には per-read payload 上限以外の parsing
+overhead がある。全バイト保持は任意に壊れた論理 stream の完全回復、未知 field の意味、
+model 編集の符号化、一太郎での構造保持 save/reopen を証明しない。
+
+## 限定原本 patch と CFB 強化 (2026-10-18)
+
+実験的 [source patch profile](../rjtd/docs/research/source-text-patching.ja.md) は単一の原本 plain
+text event 内で同長 ASCII 英数字を置換する。mini/regular sector を直接対応付け、CFB allocation/
+metadata を再構築しない。古い期待値、無効 span、共有 allocation、壊れた chain、長さ変更、圧縮
+原本を拒否する。候補準備 API であり fallback app 編集の直列化や native Save の証明ではない。
+
+CFB inventory は path を反復処理し、path 確保総量を入力の八倍に制限して model に伝播する。
+20,000 sibling、過大な nested path、算術 overflow を回帰に含める。free/FAT/DIFAT 終端を
+complete と報告しない。
+lenient DIFAT は過大な宣言 count でも訪問済み sector で止まり、FAT table 展開前に
+FAT sector inventory の重複を拒否する。
+無効な sector geometry を先に拒否し、32-bit の mini-sector offset overflow も防ぐ。
+patch は通常 reader の寛容な metadata 修復でなく依存 library の strict mode を明示する。
+
+core unit test は106件通過、private 入力二件は ignore。source-only model は31件、資源上限回帰は17件通過し、
+source patch 三件は default 描画構成でも通過した。core/model source-only all-target Clippy が
+通過した。regular text/未知 stream CFB を含む合成 seed 四つで固定境界/mutation 1,048件が通過し、
+生成 CFB の再生成バイト一致も必須とした。seed から storage 作成 timestamp を除く。
+coverage-guided fuzzing や網羅的 memory/security の証明ではない。
+
+既存 private JTD/JTT 三入力で各一ファイルバイトだけ変わる再解析可能な候補を作成した。
+合計40の他 stream と directory は同一で、原本 archive も不変だった。JTTC patch は拒否した。
+portable 六件と独立期待値による native text baseline 四件も通過し、baseline JSON 四件もバイト一致した。実 checkout の iCloud
+読み出し停止を避け物理 source copy を使用し、変更 source hash を local report に記録した。
+
+一太郎での open/save/reopen は未検証。原本/候補 hash、一バイト recipe、独立期待 text
+hash を private に用意し、既存 native 原本で次の検証を行えるようにした。
+新 native 作成根拠、native round trip、package 公開、deploy の成功は主張しない。

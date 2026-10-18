@@ -1,12 +1,26 @@
 # rjtd の研究・実装記録
 
 CLI、Rust API、model、JSON、描画近似、回帰、資源制限を実装側で管理する。
-各記録の先頭は現在の範囲、後半は分離前の詳細な混合記録である。過去の能力・規定・仮説を
+番号付き記録の先頭は現在の範囲、後半は分離前の詳細な混合記録である。過去の能力・規定・仮説を
 現行仕様と見なさない。原本観測と反例は削除せず、固定 Git commit への参照も保持する。
 [形式向け draft](../../../openjtd-spec/README.ja.md) と
 [解釈・描画の設計](../../../docs/ARCHITECTURE.ja.md) を参照する。
 
 共有 RFC 0001/0003 の import 履歴は変更しない。新しい共有主張には別途根拠とレビューが必要である。
+
+## 現行の実装 profile
+
+| Profile | 契約または再現 guide | 実行根拠 |
+| --- | --- | --- |
+| Portable 解釈と不正入力 | [最小解釈検証](../../../rjtd-testdata/INTERPRETATION.ja.md) | [日付付き検証](../../../docs/VALIDATION.ja.md#portable-解釈と制限付き-mutation-検証-2026-10-18) |
+| 不変の原本 CFB 保持 | [model source archive API](../../crates/rjtd-model/README.md#primary-rust-api) | [原本 CFB 保持](../../../docs/VALIDATION.ja.md#原本-cfb-保持-2026-10-18) |
+| 限定的な原本文字置換 | [source-text patch profile と native gate](source-text-patching.ja.md) | [patch と堅牢化の検証](../../../docs/VALIDATION.ja.md#限定原本-patch-と-cfb-強化-2026-10-18) |
+
+これらは実装契約である。Native 本文一致、local CFB reparse、native application の受理、
+layout fidelity、save/reopen は別々の根拠 gate とする。現行作業は [TODO](../../../TODO.ja.md)
+で管理し、以下の過去記録に別の task list を追加しない。
+
+## 番号付き研究記録
 
 | 元の番号 | English record | 日本語記録 |
 | --- | --- | --- |

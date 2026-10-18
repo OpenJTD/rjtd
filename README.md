@@ -81,19 +81,32 @@ scripts/regenerate-pdf-output.sh
 
 ## Documentation
 
-- [`rjtd/README.md`](rjtd/README.md) describes the `rjtd` Rust workspace, CLI,
-  exporter, and diagnostic command surface.
-- [`openjtd-spec/README.md`](openjtd-spec/README.md) indexes the specification work and
-  RFC process.
-- [`docs/CHARTER.md`](docs/CHARTER.md) defines the long-term vision and research policy.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) defines engine layers and model boundaries.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) owns future work order and completion criteria.
-- [`docs/FEATURE-STATUS.md`](docs/FEATURE-STATUS.md) records current capabilities and M1–M6.
-- [`docs/VALIDATION.md`](docs/VALIDATION.md) records executed evidence and known limits.
-- [`TODO.md`](TODO.md) lists actionable development tasks and links the complete
-  historical backlog; completed diagnostics do not imply decoded semantics.
-- [`rjtd-testdata/README.md`](rjtd-testdata/README.md) explains fixture provenance
-  and the distinction between portable checks and local reference validation.
+Start with feature status, the latest validation checkpoint, and TODO. Each
+document below owns one kind of information; link to that owner when updating
+another page instead of copying its task list or results.
+
+| Question | Maintained document |
+| --- | --- |
+| What works, and within which limits? | [Feature status](docs/FEATURE-STATUS.md) |
+| What was actually checked? | [Validation](docs/VALIDATION.md#latest-checkpoint-2026-10-18) |
+| What should be done next? | [TODO](TODO.md); [roadmap](docs/ROADMAP.md) owns sequence and acceptance criteria |
+| What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
+| How are the workspace and CLI used? | [Workspace guide](rjtd/README.md); [CLI diagnostics](rjtd/docs/CLI-DIAGNOSTICS.md) |
+| How are interpretation checks reproduced? | [Fixture guide](rjtd-testdata/README.md); [minimum interpretation set](rjtd-testdata/INTERPRETATION.md) |
+| Where are format claims and implementation evidence? | [Local format drafts](openjtd-spec/README.md); [research index](rjtd/docs/research/README.md) |
+
+Keep current capability statements and task status in their owners. Dated
+validation checkpoints and preserved research/backlog records retain their
+original evidence, counts, unresolved hypotheses, and counterexamples; their
+historical claims are not refreshed by a move or a newer successful check.
+The [research index](rjtd/docs/research/README.md) distinguishes active profiles
+from historical records.
+
+Future shared consolidation belongs in [OpenJTD/spec](https://github.com/OpenJTD/spec)
+with claim-level evidence and review. Local format drafts and implementation
+records remain separate until that review; their matching numbers do not make
+them duplicate specifications to merge mechanically. Shared policy and corpus
+rights stay with their owning repositories.
 
 ## Design Reference
 
@@ -111,9 +124,11 @@ remain unfinished. The dated registry release and the current development
 checkout may differ. See [feature status](docs/FEATURE-STATUS.md) for capability
 scope and [validation](docs/VALIDATION.md) for experiments and divergences.
 
-The next sequence is interpretation-core separation, reproducible local
-interpretation checks, a rendering boundary, evidence-led rule expansion,
-and structure-preserving editing/save. See the [roadmap](docs/ROADMAP.md).
+Interpretation/rendering separation is complete within the current model
+features. A [portable minimum interpretation set](rjtd-testdata/INTERPRETATION.md)
+now runs without private inputs. Next work expands native/version evidence,
+resolves remaining source rules, and builds structure-preserving editing/save.
+See the [roadmap](docs/ROADMAP.md).
 
 ## Translations
 

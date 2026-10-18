@@ -23,6 +23,9 @@ model, and other-format conversion are not completion criteria.
 
 ### 1. Separate the Interpretation Core
 
+**Status:** complete within the existing model's source-only feature boundary;
+see the 2026-10-08 [validation record](VALIDATION.md#interpretationrendering-cleanup-checks-2026-10-08).
+
 Split mixed source recognition and rendering functions at their evidence result.
 Keep source text, records, relationships, unknown bytes, and raw source ranges
 in the owned model. Preserve current callers during migration; choose crate
@@ -33,6 +36,11 @@ or font initialization, and source/model/resource-limit regressions remain
 unchanged. Renaming modules alone does not meet this gate.
 
 ### 2. Make Local Interpretation Checks Reproducible
+
+**Status:** a [synthetic minimum set](../rjtd-testdata/INTERPRETATION.md) now runs
+in an isolated source copy without private inputs. Native and independent-version
+evidence remain separate expansion work; local reproduction is not independent
+confirmation of format semantics.
 
 Use existing source spans, diagnostics, and test patterns to record inputs,
 commands, implementation revision, expected observations, and counterexamples.
@@ -47,6 +55,9 @@ rule's input/version scope is traceable. A green test that skipped its input
 is not independent evidence.
 
 ### 3. Establish the Rendering Boundary
+
+**Status:** complete as internal modules/features, without a separate renderer
+crate. Retained compatibility methods do not establish editing support.
 
 Move font measurement, output-unit conversion, fallback line/page layout,
 SVG/page-layer construction, and backend paint behind the model boundary.
@@ -76,6 +87,17 @@ and executable malformed-input fuzzing accompany extension work.
 Mutate supported JTD structures while retaining unknown data and relationships.
 Build editing on established source semantics; add external adapters only for
 identified consumers and supported operations.
+
+The immutable load-time CFB archive now retains arbitrary unknown streams and
+directory relationships, including the decoded inner compressed container.
+Serializing supported edits into those structures and verifying save/reopen
+remain the next boundary; returning the original archive would discard edits.
+
+The first experimental operation now prepares an equal-length ASCII substitution
+in a direct original text span, retaining CFB allocation and unrelated bytes.
+Its local reparse checks do not complete the native edit/save/reopen gate. Expand
+the operation only after the [native evidence gates](../rjtd/docs/research/source-text-patching.md)
+establish cache/layout behavior and the additional structures needed for broader edits.
 
 **Complete per operation when:** edit/save/reopen checks preserve intended
 changes and unaffected source/unknown content. Returning success, changing a

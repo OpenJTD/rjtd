@@ -70,9 +70,10 @@ Every feature must be implemented through these layers. No exporter may read sou
 layer diagnostics, and basic body-text editing, search, selection, clipboard,
 and snapshots. Source byte/unit spans are retained where parsed. The
 `rjtd-wasm::JtdDocument` wrapper exposes the existing viewer browser API.
-Renaming it and removing unused compatibility methods are separate code work
-requiring consumer and generated-binding checks. API count is not a JTD
-feature-completion criterion.
+`JtdDocument` is the canonical name; the Rust `HwpDocument` alias and generated
+JS compatibility exports remain after consumer and generated-binding checks.
+See the [dated compatibility review](../docs/VALIDATION.md#wasm-naming-and-compatibility-review-2026-10-08).
+API count is not a JTD feature-completion criterion.
 
 Many advanced formatting, table/cell, object, header/footer, and note methods
 still return defaults, no-hit results, or no-op results. Some setting methods

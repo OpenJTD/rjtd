@@ -16,9 +16,11 @@ source-only consumerと生成SDK契約を検証し、公開互換methodはconsum
 
 ## 再現可能な解釈検証
 
-- [ ] 既存 test/診断を使う許可済み最小 fixture を選ぶ。
-- [ ] 作成経路/version、識別、command、revision、期待観測、反例を記録する。
-- [ ] 別 checkout で検証し private/欠落/skip/未対応を分けて報告する。
+- [x] 既存 test/診断を使う許可済み合成最小 fixture を選ぶ。
+- [x] 選択セットの作成経路/version、識別、command、revision、期待観測、反例を記録する。
+- [x] 別 source copy で再現し private/欠落/skip/未対応を分けて報告する。
+- [x] 最新版 private native text 最小セットを別に検証する。二つの作成本文/四ファイル、独立 hash 完全比較、source-only model 解析が通過した。
+- [ ] [portable 最小セット](rjtd-testdata/INTERPRETATION.ja.md) を許可済み native/独立 version の根拠へ広げる。合成セットの local 再現は形式の独立確認ではない。
 
 ## 描画と app 境界
 
@@ -32,12 +34,16 @@ source-only consumerと生成SDK契約を検証し、公開互換methodはconsum
 - [ ] 脚注 print/placement/separator field を識別できる根拠で解読する。
 - [ ] 日本語 tracking/distribution、bookmark normalization、inline baseline を解決する。
 - [ ] 独立文書/version へ広げ、過去 pagination/orientation 反例を保持する。
-- [ ] 実行可能 fuzz target と必要な resource-boundary 回帰を追加する。
+- [x] 追加 dependency なしの制限付き stdin/file malformed-input target と決定的 mutation smoke 検証を追加する。
+- [ ] coverage-guided fuzzing、seed 多様性、必要な resource-boundary 回帰を拡張する。smoke 成功を網羅的 robustness としない。
 
 ## 編集と release 準備
 
+- [x] 未知 stream と directory 関係を含む原本 CFB 全バイトを保持し、選択的な解釈用 stream とは別に directory ID と上限付きの stream 回復を提供する。
+- [x] 実験的な同長 ASCII 原本 patch を追加し、期待バイト一致、物理 allocation、local 再解析と未知バイト保持を検証する。
 - [ ] 構造保持 edit/save/reopen と unknown 保持を操作ごとに検証する。
 - [ ] rich clipboard/selection/hit test を確立した JTD 意味と対応付ける。
 - [x] 次 version の前に 0.0.1/未割当名前提の release tool を更新する。
 
-文書整理とコード完了は別である。共同規定/schema review と他 repository への移入は今回の local 作業外とする。
+新しい結果の統合では [文書の管理区分](README.ja.md#ドキュメント) に従い、現行 task、能力範囲、
+日付付き根拠、過去記録を各管理文書で更新する。共同規定/schema review と他 repository への移入は今回の local 作業外とする。

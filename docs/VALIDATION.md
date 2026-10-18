@@ -1,13 +1,49 @@
 # rjtd Validation Record
 
-Recorded checkpoint: 2026-10-07. This records implementation checks and their
+Latest implementation checkpoint: 2026-10-18. This records checks and their
 limits; it does not define future priorities or certify complete JTD fidelity.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
 
+## Latest Checkpoint (2026-10-18)
+
+Scope: `ca4bdf38faca902df3632e33518cb07049c57914` plus the uncommitted portable
+interpretation, original-CFB retention, restricted source-patch and hardening
+changes. Checks ran locally in a physical source copy because iCloud reads in
+the live checkout stalled; 15 final code/API/script files were hash-matched to
+the checkout. This is a local development result, not a new remote CI run or
+release. Detailed reports and native inputs remain in ignored private storage.
+
+| Check | Latest result | Evidence boundary |
+| --- | --- | --- |
+| Core unit tests | 106 passed; 2 private-input tests ignored | Ignored assertions did not run |
+| Source-only model / resource-limit integration | 31 / 17 passed | No renderer initialization required |
+| Default-feature source-patch tests | 3 passed | Same patch profile in another build configuration; do not add as independent cases |
+| Portable interpretation / report-tool regressions | 6 / 9 passed | Synthetic contracts and local reproduction, not independent format acceptance |
+| Private native text / baseline JSON | 4 exact text matches / 4 byte-identical exports | Two authored texts in one native application version; no visual comparison |
+| Original archives | 5 input/inner CFBs; 62 complete stream snapshots matched | Original preservation, not edited serialization |
+| Restricted source-patch candidates | 3 reparsed; one changed file byte each; 40 other streams unchanged | JTTC patch rejected; actual native reopen/save/reopen unverified |
+| Deterministic malformed-input smoke | 1,048 cases; 4 seeds; generated CFB replay identical | No failure/timeout observed; not coverage-guided fuzzing |
+| Publication quality gates | Full workspace formatting/check/tests and all-target Clippy passed; source-only tests, portable checks and Python reporting regressions passed | Public checkout contains no private native inputs; these checks do not establish native fidelity |
+
+Publication preflight repeated the checks in a separate checkout based on `ed0a8ce`,
+containing only the 47 reviewed public files and no private native inputs. The full
+workspace reported 547 passed and 31 ignored; tests that return early for absent
+local samples do not establish private-input coverage. Source-only model tests
+also passed. The successful rerun disabled incremental compilation after the
+first full build ran out of temporary disk space; that interrupted attempt is
+not counted as a passing check.
+
+The sections below retain their dated scope and counts. Earlier 786-case smoke
+runs and smaller unit-test counts describe earlier stages, not the latest total.
+The 67-pair/85-page batch is the separate 2026-10-07 historical rendering audit;
+the four newly authored text inputs do not extend that visual-validation count.
+Current capabilities belong in [feature status](FEATURE-STATUS.md), and pending
+native gates in the [source-patch profile](../rjtd/docs/research/source-text-patching.md).
+
 ## Input and Revision Scope
 
-The controlled local native batch contains 67 original/native-PDF pairs and
+The 2026-10-07 controlled local native batch contains 67 original/native-PDF pairs and
 85 pages. Its checklist has 69 entries; T04/O07 are deferred. These original
 inputs and detailed outputs remain private and were not moved to a public corpus.
 The 2026-10-07 source-format audit used checkout `3869c48` with equivalent engine
@@ -134,3 +170,141 @@ crate. Retained public compatibility stubs still do not establish editing suppor
 P09 note-area/separator placement, Japanese tracking, bookmark normalization,
 inline baseline and general round trips remain unproven. Native regression counts
 above describe rjtd output preservation, not complete original-office equivalence.
+
+## Portable Interpretation and Bounded Mutation Checks (2026-10-18)
+
+The [minimum interpretation guide](../rjtd-testdata/INTERPRETATION.md) now selects
+six named source-only assertions: three existing style/query checks and three
+portable text/range/retained-source checks. Two self-authored logical stream
+fixtures have exact byte recipes and SHA256 identities; the CFB wrapper is
+synthetic and does not establish native authoring or application compatibility.
+
+On `ca4bdf38` plus the 2026-10-18 working changes, all six checks passed locally
+and in a separate source snapshot containing no private inputs or sibling corpus.
+The report labels that snapshot with its exported source identity and test/input
+hashes. This is local reproduction, not an independent maintainer's format review.
+Nine reporting regressions passed, including stale-success report replacement,
+missing/ignored tests, partial
+process failures, path escape, missing/corrupted native inputs, imported inputs,
+and exact text/line-ending mismatch. No native manifest was supplied to these
+portable runs: their native tier is explicitly skipped.
+
+The dependency-free `fuzz_interpretation` example built without default rendering
+features. The deterministic runner executed 786 cases: three synthetic seeds,
+each with six fixed boundary inputs and 256 mutations (PRNG seed 20261018).
+No target assertion failure, process failure, or two-second per-input timeout
+occurred. The targets cap input at 128 KiB and cumulative decompressed/stream
+bytes at 256 KiB, with additional record/image limits. These bounded smoke
+checks are not coverage-guided fuzzing or an exhaustive resource/security proof.
+
+Formatting, source-only all-target Clippy and packaged fixture inclusion passed.
+The CI workflow now invokes the reports; no new remote CI run, package release,
+or deployment was performed in this local pass. Those initial retention assertions
+covered selected source streams and unknown auxiliary bytes. The later original
+CFB preservation checks below extend retention separately from interpretation.
+
+## New Private Native Text Minimum (2026-10-18)
+
+Four newly authored files from Ichitaro 2026 trial 0.3.3611 were checked after
+explicit permission to transfer these exact files into local private research
+storage. They represent two authored texts: a paragraph document saved as JTD,
+JTT and JTTC, and a separate whitespace/line-break JTD. These are not four
+independent authoring versions or a new public fixture corpus.
+
+All original file sizes/SHA256 values matched after transfer. The current-source
+CLI's exact UTF-8 output matched independently supplied hashes computed from the
+originally authored strings on Windows: 199 bytes for each paragraph variant and
+73 bytes for the whitespace case, LF with no final newline. No whitespace
+normalization or expected-hash adjustment was used. The combined report required
+both portable and native tiers: six portable checks and all four native text
+cases passed. All four also parsed successfully through the bounded source-only
+model target without renderer initialization.
+
+The existing default CLI artifacts were iCloud `dataless` placeholders. A fresh
+build in a physical temporary `CARGO_TARGET_DIR` completed before the final
+current-source native checks; the blocked cached-build attempt is not counted.
+Inputs, provenance, exact expected hashes and detailed reports remain ignored
+and private. Internal author metadata and redistribution rights are unverified.
+No original/PDF bytes were added to tracked fixtures. PDFs and note-area contrasts
+were not compared; arbitrary-version, visual, editing and round-trip claims do
+not follow from this text minimum.
+
+## Original CFB Preservation (2026-10-18)
+
+The model now retains exact input CFB bytes and the already decoded
+`/JSCompDocument` inner CFB as immutable, shared originals. This includes unknown
+streams, empty storages, raw directory relationships/metadata, unused sectors,
+padding and trailing bytes. Existing selective interpretation `raw_streams` and
+exports remain separate. Logical stream recovery uses physical directory IDs,
+an explicit payload allocation limit and incomplete-chain status.
+
+Container tests passed (14), including duplicate/nameless/unreachable entries,
+mini/regular/empty streams, cyclic/truncated/out-of-range chains, oversized
+declarations and exact recovery limits. Source-only model unit tests passed (26),
+including separate outer/inner unknown streams and unchanged shared resource
+budgets. The default model archive tests passed (3), including body edits and
+snapshot restore while sharing unchanged original bytes. Changed Rust files
+passed formatting and core/model source-only all-target Clippy. The full-tree
+format traversal stalled on iCloud file reads and was stopped; it is not counted
+as a successful workspace-wide check.
+
+The four private native files above retained all five original/inner containers.
+All 62 logical stream snapshots were complete and byte-equal to the existing
+path reader. The updated bounded mutation target also checks original-byte
+retention and directory-ID lookup; all 786 deterministic cases passed without
+assertion failures or per-input timeouts.
+
+The CLI rebuild and revision probe encountered iCloud reads in the live checkout.
+The remaining checks used a physical source copy with hashes of all ten changed
+implementation/API files recorded locally. Six portable checks and all four
+independent exact-native-text checks passed. All four JSON exports were byte-equal
+to the pre-change outputs. Interrupted live-checkout attempts are not counted as
+successful checks; these final CLI regressions used the recorded source copy.
+
+The input archive adds one input-sized allocation within `max_input_bytes`;
+the inner container is moved without another copy/decompression. Clones share
+the originals. Lazy CFB inspection still has parsing overhead beyond the per-read
+payload limit. Exact original-byte retention does not prove complete recovery of
+arbitrarily damaged logical streams, interpretation of unknown fields, encoding
+of model edits, or structure-preserving save/reopen in Ichitaro.
+
+## Restricted Source Patches and CFB Hardening (2026-10-18)
+
+The experimental [source-patch profile](../rjtd/docs/research/source-text-patching.md)
+now prepares equal-length ASCII alphanumeric substitutions in one original plain
+text event. It maps mini/regular sectors without rewriting CFB allocation or
+metadata and rejects stale expectations, invalid spans, shared allocations,
+damaged chains, length changes and compressed originals. This is a candidate
+preparation API, not serialization of fallback app edits or a native Save claim.
+
+CFB inventories now reconstruct paths iteratively, with aggregate path allocation
+bounded to eight times the input size; model loading propagates that limit.
+Regressions exercise 20,000 sibling entries, excessive nested path growth and
+arithmetic overflow. Free/FAT/DIFAT chain terminators no longer report completion.
+The lenient DIFAT reader now stops on repeated sectors despite oversized declared
+counts; duplicate FAT sector inventories are rejected before expanding the table.
+Invalid sector geometry is rejected before chain arithmetic, including mini-sector
+offset overflow on 32-bit targets. Patches explicitly use the dependency's strict
+mode rather than the standard reader's permissive metadata repair.
+
+Core unit tests passed (106; two private-input tests ignored). Source-only model
+unit tests passed (31), resource-limit regressions passed (17), and all three source-patch tests passed with default
+rendering features as well. Core/model source-only all-target Clippy passed.
+Four synthetic seeds, including a regular text/unknown-stream CFB, passed 1,048
+deterministic boundary/mutation cases. Generated CFB seeds must reproduce exactly;
+their generator excludes storage creation timestamps. This remains smoke testing,
+not coverage-guided fuzzing or an exhaustive memory/security proof.
+
+Three existing private JTD/JTT inputs produced reparsable local candidates with
+exactly one changed file byte each. All 40 non-DocumentText streams across those
+files and the directory entries remained identical; the original archives were
+unchanged. JTTC patching was explicitly rejected. The six portable assertions and
+four exact native-text baseline cases still passed; the four baseline JSON exports
+remained byte-identical. All checks used the physical
+source copy because of live-checkout iCloud read stalls; changed-source hashes
+are recorded with the local report.
+
+Actual Ichitaro reopen/save/reopen is unverified. Exact source/candidate hashes,
+one-byte recipes and independent expected text hashes are prepared privately so
+the existing native originals can be used for that validation. No new native-authoring evidence,
+native round-trip result, package release or deployment is claimed.

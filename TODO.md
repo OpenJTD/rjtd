@@ -20,9 +20,11 @@ consumer review. Unknown format/editing research below remains open.
 
 ## Reproducible Interpretation Checks
 
-- [ ] Select permitted minimum fixtures using existing test/diagnostic patterns.
-- [ ] Record authoring path/version, identity, command, revision, expected observations, and counterexamples.
-- [ ] Make selected checks run from another checkout; report private, missing, skipped, and unsupported cases separately.
+- [x] Select permitted synthetic minimum fixtures using existing test/diagnostic patterns.
+- [x] Record authoring path/version, identity, command, revision, expected observations, and counterexamples for the selected set.
+- [x] Reproduce selected checks in an isolated source copy; report private, missing, skipped, and unsupported cases separately.
+- [x] Verify a private latest-version native text minimum separately: four files, two authored texts, exact independent hashes and source-only model acceptance.
+- [ ] Extend the [portable minimum set](rjtd-testdata/INTERPRETATION.md) with permitted native and independent-version evidence; local synthetic reproduction is not independent format confirmation.
 
 ## Rendering and Application Boundary
 
@@ -36,13 +38,18 @@ consumer review. Unknown format/editing research below remains open.
 - [ ] Decode note-area print/placement/separator fields with discriminating source evidence.
 - [ ] Resolve Japanese tracking/distribution, bookmark coordinate normalization, and inline-baseline limits.
 - [ ] Expand rules to independent documents and versions; preserve historical pagination/orientation counterexamples.
-- [ ] Add executable malformed-input fuzz targets and broaden resource-boundary regressions where justified.
+- [x] Add bounded stdin/file malformed-input targets and deterministic mutation smoke checks without new dependencies.
+- [ ] Expand coverage-guided fuzzing, seed diversity, and resource-boundary regressions where justified; bounded smoke results are not exhaustive robustness evidence.
 
 ## Editing and Release Preparation
 
+- [x] Retain exact original CFB bytes, including unrecognized streams and directory relationships; expose bounded directory-ID stream recovery separately from selective interpretation streams.
+- [x] Add an experimental equal-length ASCII source patch with exact expected bytes, physical allocation checks, and local reparse/unknown-byte preservation tests.
 - [ ] Verify each structure-preserving edit through save/reopen with unknown data intact.
 - [ ] Review rich clipboard, selection, and hit-test support against established JTD semantics.
 - [x] Update release tooling currently fixed to the initial 0.0.1/unallocated-name procedure before preparing a later version.
 
-Document reorganization is complete independently of these code tasks. Shared
-policy/schema review and repository migration are outside this local pass.
+Use the [documentation ownership index](README.md#documentation) when integrating
+new results: current tasks, capability scope, dated evidence and historical
+records have separate owners. Shared policy/schema review and repository
+migration are outside this local pass.
