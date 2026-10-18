@@ -79,10 +79,27 @@ budgets, and `VERSION` remain available in every configuration.
   construction.
 - `Document` owns the parsed metadata, blocks, raw streams, and retained
   evidence. It is the value consumed by `rjtd-export`.
+- `Document::source_containers()` exposes immutable original CFB bytes separately
+  from selective interpretation `raw_streams`. The input archive is followed by
+  the already decoded `/JSCompDocument` inner CFB when present. Clones share
+  these bytes; body edits and snapshot restoration do not replace the originals.
+  `SourceContainer::directory_entries()` retains physical IDs and raw directory
+  links; paths are diagnostic reconstructions. `read_stream_with_limit(id, max_bytes)`
+  returns logical bytes and chain status, including nameless/unreachable streams.
+  Check `is_complete()` before treating recovered bytes as an entire stream.
+  Exact original bytes also retain metadata, unused sectors and trailing bytes
+  beyond those logical projections. This is not edited-document serialization.
 - With `rendering`, `DocumentCore` is the application-facing facade used by the viewer and
   `rjtd-wasm`. Construct it with `DocumentCore::from_document` or
   `DocumentCore::from_bytes` when page information, rendering, navigation, or
   editing fallbacks are needed.
+- `Document::prepare_original_ascii_replacement(span, expected, replacement, max_bytes)`
+  prepares an experimental patch of the original source. It accepts only equal-length
+  ASCII alphanumerics in one plain-text event of direct, uncompressed DocumentText.
+  The result exposes original source coordinates, candidate CFB bytes and permitted
+  physical file ranges. It does not serialize fallback app edits, recompress JTTC,
+  regenerate layout/caches, or establish native reopen support. The original archive
+  remains unchanged. See the [scope and native gates](../../docs/research/source-text-patching.md).
 - `parse_document_with_limits`, `DocumentCore::from_bytes_with_limits`, and
   `DocumentCore::from_document_with_limits` are the limits-aware alternatives
   when a caller must choose a non-default `ParseLimits` budget.
@@ -115,6 +132,14 @@ println!("{} blocks", document.blocks().len());
 ```
 
 ## Resource and interpretation limits
+
+Retaining the input archive requires one additional input-sized allocation within
+`max_input_bytes`; the already budgeted inner CFB is moved into the archive
+without another decompression or copy. Document/snapshot clones share both.
+Lazy directory inspection has CFB parsing overhead; per-read stream limits bound
+the recovered logical payload, not total parser memory. The archive remains an
+original-byte preservation mechanism, not a guarantee of logical recovery from
+arbitrarily damaged CFB chains.
 
 The default parser rejects source input larger than 64 MiB and inherits the
 LH5 limits documented by `rjtd-core`. One mutable resource budget reserves

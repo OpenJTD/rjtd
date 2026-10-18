@@ -383,7 +383,7 @@ pub(super) fn extend_units(bytes: &mut Vec<u8>, units: &[u16]) {
     }
 }
 
-pub(super) fn cfb_with_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn cfb_with_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
     let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
     let mut storages = HashSet::new();
     for (path, payload) in streams {

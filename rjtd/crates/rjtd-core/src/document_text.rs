@@ -347,6 +347,11 @@ impl DocumentTextPayload {
         self.decompressed_container.as_deref()
     }
 
+    /// Transfers the already decoded inner CFB without copying or decompressing it again.
+    pub fn into_decompressed_container(self) -> Option<Vec<u8>> {
+        self.decompressed_container
+    }
+
     pub fn parsed_text(&self) -> &ParsedDocumentText {
         &self.parsed_text
     }

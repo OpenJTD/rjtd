@@ -14,6 +14,8 @@ on:
       - 'scripts/ci-*.mjs'
       - 'scripts/ci-*.py'
       - 'scripts/release-preflight.sh'
+      - 'scripts/*interpretation*.py'
+      - 'scripts/check-malformed-inputs.py'
   push:
     branches: [dev, main]
     paths:
@@ -27,6 +29,8 @@ on:
       - 'scripts/ci-*.mjs'
       - 'scripts/ci-*.py'
       - 'scripts/release-preflight.sh'
+      - 'scripts/*interpretation*.py'
+      - 'scripts/check-malformed-inputs.py'
   workflow_dispatch:
 
 permissions:
@@ -87,6 +91,14 @@ jobs:
 
       - name: Test source-only model
         run: cargo test --package rjtd-model --no-default-features --locked --no-fail-fast
+
+      - name: Verify portable interpretation evidence
+        run: |
+          python3 ../scripts/test_check_interpretation.py
+          python3 ../scripts/check-interpretation.py --output "$RUNNER_TEMP/rjtd-interpretation.json"
+
+      - name: Run bounded malformed-input smoke checks
+        run: python3 ../scripts/check-malformed-inputs.py --output "$RUNNER_TEMP/rjtd-mutations.json"
 
       - name: Lint source-only model
         run: cargo clippy --package rjtd-model --no-default-features --all-targets --locked -- -D warnings

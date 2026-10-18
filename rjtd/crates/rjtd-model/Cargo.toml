@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["ichitaro", "jtd", "document", "document-model", "parser"]
 categories = ["data-structures", "text-processing", "parser-implementations"]
 publish = ["crates-io"]
-include = ["src/**/*.rs", "tests/**/*.rs", "examples/**/*.rs", "README.md", "LICENSE"]
+include = ["src/**/*.rs", "tests/**/*.rs", "tests/fixtures/interpretation/**", "examples/**/*.rs", "README.md", "LICENSE"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }

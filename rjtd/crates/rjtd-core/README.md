@@ -65,6 +65,27 @@ output are charged with checked cumulative arithmetic. Low-level helpers that
 accept caller-owned slices remain compositional APIs; use the higher-level
 `*_with_limits` or `*_with_budget` entry points when parsing untrusted input.
 
+`read_cfb_stream_by_id_with_limit` recovers a physical directory entry's logical
+bytes independently of its reconstructed path. It handles duplicate/nameless
+entries and returns chain status with the bytes; check `is_complete()` before
+treating a damaged stream as fully recovered. Its limit covers recovered payload
+allocation, not input/CFB inspection overhead. Bound the supplied CFB separately.
+Exact container retention belongs to `rjtd-model::SourceContainer`.
+
+CFB path reconstruction is iterative and limits aggregate path bytes to eight
+times the supplied container size in both strict and lenient inventories. The
+resulting resource-limit error propagates through model loading. A chain ending
+in a free/FAT/DIFAT marker is not reported as complete.
+Lenient DIFAT traversal visits a physical sector at most once, regardless of the
+declared count; duplicate FAT-sector inventories are rejected before table growth.
+
+`patch_cfb_stream_by_id_with_limit` provides a conservative equal-length byte
+patch with exact expected bytes. It accepts strict CFB inputs, checks complete
+allocation chains and rejects shared/metadata allocations. Only the returned
+physical file ranges may change. The output-size bound excludes inspection
+overhead. It does not establish JTD edit semantics or native application support;
+use the model's restricted experimental source-text preparation API for that profile.
+
 Types and fields named `Unknown`, `Candidate`, `Diagnostic`, or otherwise
 marked as undecoded are evidence-preserving surfaces, not stable semantic
 claims. A `Candidate` is a hypothesis inferred from observed bytes, `Unknown`

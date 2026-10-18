@@ -346,8 +346,10 @@ pub(crate) fn reserve_and_verify_cfb_streams(
     data: &[u8],
     budget: &mut ResourceBudget,
 ) -> Result<()> {
-    let Ok((entries, mode)) = inspect_cfb_entries_with_mode(data) else {
-        return Ok(());
+    let (entries, mode) = match inspect_cfb_entries_with_mode(data) {
+        Ok(entries) => entries,
+        Err(error @ Error::ResourceLimit { .. }) => return Err(error),
+        Err(_) => return Ok(()),
     };
     let mut streams = BTreeMap::new();
 

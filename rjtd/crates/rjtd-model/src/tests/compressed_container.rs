@@ -161,3 +161,59 @@ fn compressed_inner_streams_share_limits_without_charging_a_new_decompression() 
         })
     ));
 }
+
+#[test]
+fn preserves_original_outer_and_inner_containers_without_merging_unknown_streams() {
+    let (_, inner, _, _) = fixture();
+    let text = rjtd_core::container::read_cfb_stream(&inner, "/DocumentText").unwrap();
+    let inner = cfb_with_streams(&[("/DocumentText", &text), ("/Unknown", b"inner unknown")]);
+    let packed = compressed_stream(&inner);
+    let outer = cfb_with_streams(&[("/JSCompDocument", &packed), ("/Unknown", b"outer unknown")]);
+    let document = parse_document(&outer).unwrap();
+    assert_eq!(document.source_containers().len(), 2);
+    assert_eq!(
+        document.source_containers()[0].origin(),
+        &SourceContainerOrigin::Input
+    );
+    assert_eq!(
+        document.source_containers()[1].origin(),
+        &SourceContainerOrigin::Decompressed {
+            parent_container_index: 0,
+            stream_path: "/JSCompDocument".into(),
+        }
+    );
+    for (source, original, expected) in [
+        (&document.source_containers()[0], &outer, b"outer unknown"),
+        (&document.source_containers()[1], &inner, b"inner unknown"),
+    ] {
+        assert_eq!(source.bytes(), original);
+        let entry = source
+            .directory_entries()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.path() == Some("/Unknown"))
+            .unwrap();
+        let snapshot = source
+            .read_stream_with_limit(entry.id(), expected.len())
+            .unwrap();
+        assert_eq!(snapshot.bytes(), expected);
+        assert!(snapshot.is_complete());
+    }
+    assert!(
+        !document
+            .raw_streams()
+            .iter()
+            .any(|s| s.name() == "/Unknown")
+    );
+}
+
+#[test]
+fn rejects_source_text_replacement_in_compressed_originals() {
+    let (outer, _, _, _) = fixture();
+    let document = parse_document(&outer).unwrap();
+    let span = TextSourceSpan::new(32, 40, 16, 20);
+    assert!(matches!(
+        document.prepare_original_ascii_replacement(&span, "BODY", "TEXT", outer.len()),
+        Err(Error::Unsupported(_))
+    ));
+}

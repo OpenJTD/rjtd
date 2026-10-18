@@ -9,6 +9,10 @@ Only redistributable fixtures and derived expected results should be committed.
 
 ## Verification Tiers
 
+The [portable interpretation guide](INTERPRETATION.md) provides a hashed synthetic
+minimum set, source-only checks, explicit native/skipped reporting, and bounded
+malformed-input targets. It does not require the private inputs below.
+
 Run these commands from `rjtd/`:
 
 ```sh

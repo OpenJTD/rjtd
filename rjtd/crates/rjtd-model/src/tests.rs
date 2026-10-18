@@ -32,7 +32,8 @@ mod native_vertical;
 mod page_grid_y_anchor_and_record_flags;
 #[cfg(feature = "rendering")]
 mod shanai_lan;
-mod support;
+mod source_container;
+pub(crate) mod support;
 #[cfg(feature = "rendering")]
 mod table_grid_and_table_candidate;
 

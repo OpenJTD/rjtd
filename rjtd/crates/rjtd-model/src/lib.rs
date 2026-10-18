@@ -56,6 +56,8 @@ mod parse;
 mod shanai_lan;
 #[cfg(feature = "rendering")]
 mod shanai_lan_sparse_borders;
+mod source_container;
+mod source_text_patch;
 #[cfg(feature = "rendering")]
 mod success_data_test;
 #[cfg(feature = "rendering")]
@@ -80,6 +82,8 @@ use rendering::*;
 pub use rendering::{PageLayout, PageTextLine};
 
 pub use parse::{parse_document, parse_document_with_budget, parse_document_with_limits};
+pub use source_container::{SourceContainer, SourceContainerOrigin};
+pub use source_text_patch::PreparedSourceTextReplacement;
 
 use block_text_model::*;
 pub use block_text_model::{
@@ -180,6 +184,7 @@ pub struct Document {
     metadata: Metadata,
     blocks: Vec<Block>,
     raw_streams: Vec<RawStream>,
+    source_containers: Vec<SourceContainer>,
     unknown_styles: Vec<UnknownStyle>,
     unknown_objects: Vec<UnknownObject>,
     object_stream_candidates: Vec<ObjectStreamCandidate>,
@@ -204,6 +209,7 @@ impl Document {
             metadata,
             blocks,
             raw_streams: Vec::new(),
+            source_containers: Vec::new(),
             unknown_styles: Vec::new(),
             unknown_objects: Vec::new(),
             object_stream_candidates: Vec::new(),
@@ -330,6 +336,12 @@ impl Document {
 
     pub fn raw_streams(&self) -> &[RawStream] {
         &self.raw_streams
+    }
+
+    /// Immutable original CFB input and any decoded inner CFB, in load order.
+    /// These bytes preserve evidence; they do not include subsequent model edits.
+    pub fn source_containers(&self) -> &[SourceContainer] {
+        &self.source_containers
     }
 
     pub fn unknown_styles(&self) -> &[UnknownStyle] {
@@ -614,6 +626,19 @@ impl IchitaroParser {
             for candidate in projections {
                 document.push_table_candidate(candidate);
             }
+        }
+        document.source_containers.push(SourceContainer::new(
+            SourceContainerOrigin::Input,
+            data.to_vec(),
+        ));
+        if let Some(inner) = payload.into_decompressed_container() {
+            document.source_containers.push(SourceContainer::new(
+                SourceContainerOrigin::Decompressed {
+                    parent_container_index: 0,
+                    stream_path: rjtd_core::document_text::COMPRESSED_DOCUMENT_PATH.into(),
+                },
+                inner,
+            ));
         }
         Ok(document)
     }

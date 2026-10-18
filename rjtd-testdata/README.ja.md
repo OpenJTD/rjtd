@@ -9,6 +9,10 @@ commit する対象は、再配布可能な fixtures と派生した expected re
 
 ## Verification Tiers
 
+[portable 解釈検証](INTERPRETATION.ja.md) は hash 付き合成最小セット、source-only test、
+native/skip の明示的な報告、制限付き malformed-input target を提供する。
+以下の private 入力は不要である。
+
 以下は `rjtd/` から実行する。
 
 ```sh

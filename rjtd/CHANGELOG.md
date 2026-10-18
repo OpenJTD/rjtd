@@ -4,6 +4,33 @@ This file records user-visible changes to the OpenJTD Rust workspace.
 
 ## Unreleased
 
+### Source preservation
+
+- Add experimental equal-length ASCII source text patches for direct uncompressed
+  DocumentText: reject stale spans, shared allocations, damaged chains and
+  unsupported edits; preserve all bytes outside explicit physical ranges.
+  Native application reopening and layout/cache regeneration remain unverified.
+- Report invalid CFB chain terminators and bound directory path reconstruction;
+  traverse deep sibling/storage trees without recursion, stop DIFAT cycles and
+  reject duplicate FAT-sector inventories before expanding the table.
+
+- Retain exact original CFB input and the already decoded compressed inner CFB
+  as immutable, shared model evidence, including arbitrary unknown streams and
+  directory relationships. Keep interpretation streams and existing exports unchanged.
+- Add bounded logical stream recovery by physical directory ID with incomplete
+  chain diagnostics, including duplicate, nameless and unreachable entries.
+  This preserves load-time originals; serialization of model edits remains unfinished.
+
+### Validation tooling
+
+- Extend mutation checks with a regular-stream CFB seed, generated-seed replay,
+  original-source patch invariants, and explicit source-snapshot selection.
+
+- Add a hashed, self-authored synthetic minimum interpretation set with source-only
+  assertions, an exact-text optional native tier, and explicit missing/skipped/unsupported reporting.
+- Add dependency-free stdin/file malformed-input targets and deterministic mutation
+  smoke checks. Coverage-guided fuzzing and native layout fidelity remain separate work.
+
 ### Documentation
 
 - Separate the forward roadmap, feature status, validation record, and active
@@ -12,8 +39,8 @@ This file records user-visible changes to the OpenJTD Rust workspace.
   keep external implementation references optional.
 - Separate local format drafts from implementation records and align primary
   English/Japanese documents and local Korean working translations.
-- Distinguish the completed initial release record from future release
-  preparation; the first-release preflight still needs a code update.
+- Distinguish the completed initial release record from future release preparation;
+  version-aware release preflight is implemented and does not publish packages.
 
 Current development scope is in [feature status](../docs/FEATURE-STATUS.md).
 The limitations below describe the dated 0.0.1 release, not every later checkout.
