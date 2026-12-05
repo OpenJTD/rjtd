@@ -1,5 +1,8 @@
 # rjtd-testdata
 
+共有形式の検証に使う再配布可能な入力は [OpenJTD/corpus](https://github.com/OpenJTD/corpus)
+で管理する。rjtd 固有の回帰 fixture と期待結果は、利用するテストと同じリポジトリに置く。
+
 rjtd implementation verification のための fixture、expected output、regression test data を管理する場所である。
 
 original sample documents と派生した expected results は分離して追跡する。
@@ -42,11 +45,11 @@ native CLI fixture も現在 ignored の `local-samples/native-fixtures/` にあ
 project 作成テキストという条件だけでは入力や参照 PDF が public checkout に含まれることにならない。67 native pair の記録は
 [検証](../docs/VALIDATION.ja.md) を参照する。
 
-PDF 生成検査は構造上の妥当性を確認する。再現精度の検証には信頼できる参照 PDF が必要で、
-artifact テストには `openjtd-samples/pdf-output/` の生成物も必要である。exporter テストは
-既知のページ数・向きの不一致を根拠として保持する。その差を許容してもレイアウトの同等性を
-意味しない。再配布可能な最小 corpus と実行済み・スキップの明示的な報告は
-[計画中の作業](../docs/ROADMAP.ja.md#next-priorities) である。
+[PDF 再生成スクリプト](../scripts/regenerate-pdf-output.sh) は `local-samples/` 直下の
+JTD 系ファイルを読み、既定では Git 管理外の `rjtd-testdata/pdf-output/` に同名の PDF を書き出す。
+artifact テストはその出力を使用する。再現精度の検証には信頼できる参照 PDF も必要である。
+exporter テストは既知のページ数と向きの差を記録する。公開検証の拡充については
+[ロードマップ](../docs/ROADMAP.ja.md#next-priorities) を参照する。
 
 ## 権利の境界
 

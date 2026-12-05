@@ -8,8 +8,7 @@ Japanese translation: [0002-ichitaro-openoffice-filter.ja.md](0002-ichitaro-open
 
 Package inspection commands, local artifact storage, application automation, and research priorities are implementation-local. Consult the current project research rules before additional artifact analysis. This record does not change those rules.
 
-The [format-facing record](../../../openjtd-spec/rfc/0002-ichitaro-openoffice-filter.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+The historical filter observations and their evidence scope are recorded below. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

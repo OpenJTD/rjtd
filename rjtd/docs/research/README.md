@@ -7,10 +7,11 @@ Historical capability, policy, and hypothesis statements are not current
 format contracts. Original observations and counterexamples are retained,
 along with fixed-commit links to the prior documents.
 
-See the [format-facing drafts](../../../openjtd-spec/README.md) and the
-[interpretation/rendering design](../../../docs/ARCHITECTURE.md). Shared
-RFC 0001/0003 import history is unchanged. New shared claims require their own
-evidence and review.
+[OpenJTD/spec](https://github.com/OpenJTD/spec#shared-rfcs) maintains the shared format RFCs.
+The [import ledger](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md) explains how the original
+drafts relate to the shared series. The research record numbers below retain
+the original rjtd numbering. See the
+[interpretation/rendering design](../../../docs/ARCHITECTURE.md) for implementation boundaries.
 
 ## Active Implementation Profiles
 
@@ -27,17 +28,17 @@ do not add competing task lists to the preserved records below.
 
 ## Numbered Research Records
 
-| Original number | English record | 日本語記録 |
-| --- | --- | --- |
-| 0001 | [JTD Container Inventory](0001-container.md) | [JTD Container Inventory](0001-container.ja.md) |
-| 0002 | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.md) | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.ja.md) |
-| 0003 | [DocumentText Content and Associated Records](0003-document-text.md) | [DocumentText Content and Associated Records](0003-document-text.ja.md) |
-| 0004 | [Implementation Model Export Record](0004-document-model-export.md) | [Implementation Model Export Record](0004-document-model-export.ja.md) |
-| 0005 | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.md) | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.ja.md) |
-| 0006 | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.md) | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.ja.md) |
-| 0007 | [Layout Marks and Page Instructions](0007-layout-mark-streams.md) | [Layout Marks and Page Instructions](0007-layout-mark-streams.ja.md) |
-| 0008 | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.md) | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.ja.md) |
-| 0009 | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.md) | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.ja.md) |
+| Original number | English record | 日本語記録 | Related shared RFCs |
+| --- | --- | --- | --- |
+| 0001 | [JTD Container Inventory](0001-container.md) | [JTD Container Inventory](0001-container.ja.md) | [OpenJTD RFC 0001](https://github.com/OpenJTD/spec/blob/main/rfc/0001-container.md) |
+| 0002 | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.md) | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.ja.md) | Historical filter research |
+| 0003 | [DocumentText Content and Associated Records](0003-document-text.md) | [DocumentText Content and Associated Records](0003-document-text.ja.md) | [OpenJTD RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md) |
+| 0004 | [Implementation Model Export Record](0004-document-model-export.md) | [Implementation Model Export Record](0004-document-model-export.ja.md) | rjtd implementation contracts |
+| 0005 | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.md) | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.ja.md) | [OpenJTD RFC 0003](https://github.com/OpenJTD/spec/blob/main/rfc/0003-compressed-container.md) |
+| 0006 | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.md) | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.ja.md) | [OpenJTD RFC 0004](https://github.com/OpenJTD/spec/blob/main/rfc/0004-position-tables-and-bookmarks.md) |
+| 0007 | [Layout Marks and Page Instructions](0007-layout-mark-streams.md) | [Layout Marks and Page Instructions](0007-layout-mark-streams.ja.md) | [OpenJTD RFC 0005](https://github.com/OpenJTD/spec/blob/main/rfc/0005-layout-marks-and-pages.md) |
+| 0008 | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.md) | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.ja.md) | [OpenJTD RFC 0006](https://github.com/OpenJTD/spec/blob/main/rfc/0006-object-streams-and-anchors.md) and [OpenJTD RFC 0009](https://github.com/OpenJTD/spec/blob/main/rfc/0009-embedded-payloads.md) |
+| 0009 | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.md) | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.ja.md) | [OpenJTD RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md) |
 
 A public comparison needs permitted inputs and sufficient reproduction steps.
 Local filenames and historical sweep counts are not public fixture grants.

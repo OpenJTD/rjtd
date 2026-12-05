@@ -8,8 +8,7 @@ Japanese translation: [0008-object-stream-candidates.ja.md](0008-object-stream-c
 
 `object_media` mixes object/cache recognition, source associations, and SVG projections. Image size/order/color, figure slots, and saved equation characters are source candidates; glyph advances, image compositing, and top-to-baseline conversion are output work. Inline baseline, arbitrary anchors, and general equation editing remain limited.
 
-The [format-facing record](../../../openjtd-spec/rfc/0008-object-stream-candidates.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0006](https://github.com/OpenJTD/spec/blob/main/rfc/0006-object-streams-and-anchors.md) and [OpenJTD RFC 0009](https://github.com/OpenJTD/spec/blob/main/rfc/0009-embedded-payloads.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

@@ -8,7 +8,7 @@ English source: [0007-layout-mark-streams.md](0007-layout-mark-streams.md)
 
 layout parser、source page、section、running region、page/SVG/layer API は現在 model facade で結合する。原本指示と DPI 変換・baseline 近似・出力を分け、全 mark row を page 数と見なさない。
 
-[形式向け記録](../../../openjtd-spec/rfc/0007-layout-mark-streams.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0005](https://github.com/OpenJTD/spec/blob/main/rfc/0005-layout-marks-and-pages.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

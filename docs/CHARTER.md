@@ -86,18 +86,19 @@ private storage alone is not permission to share.
 | `OpenJTD/corpus-private` | Inputs permitted for sharing with named collaborators |
 | `OpenJTD/rjtd` | Independent Rust implementation, release procedures, and local research records |
 
-Shared RFC 0001/0003 imports retain their recorded historical status. Format
-claims are prepared separately from [rjtd implementation records](../rjtd/docs/research/README.md).
-Apache-2.0 is the default for jointly authored work; external documents retain
-their original terms and individual provenance records.
+[OpenJTD/spec](https://github.com/OpenJTD/spec) maintains the shared format RFCs
+and records their [import history](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md).
+The [rjtd implementation records](../rjtd/docs/research/README.md) document the
+Rust implementation and its evidence. Jointly authored work defaults to
+Apache-2.0. External documents retain their terms and provenance records.
 
 ## Workspace and Milestones
 
 The `rjtd/` Rust workspace contains core, model, export, CLI, WASM, and testkit
-crates. Top-level `docs/` owns implementation direction and boundaries;
-`openjtd-spec/` contains local format drafts; samples, testdata, and viewer
-sources retain their separate purposes. Optional external checkouts are not
-required parts of the architecture or runtime.
+crates. Top-level `docs/` owns implementation direction and boundaries.
+`rjtd-testdata/` owns the implementation's fixture guidance, local inputs, and
+generated PDF artifacts. The viewer retains its own source directory. The
+architecture and runtime can operate without external checkouts.
 
 Current scope is in [feature status](FEATURE-STATUS.md), evidence in
 [validation](VALIDATION.md), and future acceptance in the [roadmap](ROADMAP.md):

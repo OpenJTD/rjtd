@@ -8,8 +8,7 @@ Japanese translation: [0006-document-text-position-tables.ja.md](0006-document-t
 
 Position-table diagnostics expose raw families and competing byte/unit hypotheses. The existing parser skips six bytes after MarkV.01 as a header; this remains a limitation, not proof that the first item is a header. `mark_tag_stream.rs` and `Document::bookmark_name_candidates` expose names while directory values and navigation coordinates remain undecoded.
 
-The [format-facing record](../../../openjtd-spec/rfc/0006-document-text-position-tables.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0004](https://github.com/OpenJTD/spec/blob/main/rfc/0004-position-tables-and-bookmarks.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

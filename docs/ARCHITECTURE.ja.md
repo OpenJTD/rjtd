@@ -148,6 +148,6 @@ private・利用不可の入力は別に報告する。既存の原本意味と�
 その data model や fallback behavior は形式の契約ではない。
 
 CLI、Rust API、JSON 形状、描画近似、test sweep、実装優先順位は
-[rjtd の研究記録](../rjtd/docs/research/README.ja.md) に置く。形式向け draft は
-[openjtd-spec](../openjtd-spec/README.ja.md) で索引する。この local 分離は共有リポジトリを
-変更せず、draft の共同承認も意味しない。
+[rjtd の研究記録](../rjtd/docs/research/README.ja.md) に置く。共有 RFC とレビュー履歴は
+[OpenJTD/spec](https://github.com/OpenJTD/spec) で管理する。共有検証入力の索引は
+[OpenJTD/corpus](https://github.com/OpenJTD/corpus) を参照する。

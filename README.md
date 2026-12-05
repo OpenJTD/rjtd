@@ -62,8 +62,8 @@ cargo run -p rjtd-cli -- export path/to/document.jtd --format json
 cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 ```
 
-To refresh the local sample PDF artifacts used for visual regression checks,
-run this from the repository root:
+To refresh the local sample PDFs in `rjtd-testdata/pdf-output/`, run this from
+the repository root:
 
 ```sh
 scripts/regenerate-pdf-output.sh
@@ -73,10 +73,8 @@ scripts/regenerate-pdf-output.sh
 
 - [`rjtd/`](rjtd/) - Rust toolset and workspace for the current OpenJTD
   components: core engine, CLI, exporters, WASM wrapper, and test helpers.
-- [`openjtd-spec/`](openjtd-spec/) - public specification notes and RFC records.
 - [`docs/`](docs/) - charter, architecture, roadmap, and research policy.
-- [`openjtd-samples/`](openjtd-samples/) - redistributable sample/output artifacts.
-- [`rjtd-testdata/`](rjtd-testdata/) - test fixtures.
+- [`rjtd-testdata/`](rjtd-testdata/) - Rust regression fixtures, local sample inputs, and generated PDF artifacts.
 - [`openjtd.github.io/`](openjtd.github.io/) - static WASM viewer and GitHub Pages assets.
 
 ## Documentation
@@ -93,7 +91,7 @@ another page instead of copying its task list or results.
 | What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
 | How are the workspace and CLI used? | [Workspace guide](rjtd/README.md); [CLI diagnostics](rjtd/docs/CLI-DIAGNOSTICS.md) |
 | How are interpretation checks reproduced? | [Fixture guide](rjtd-testdata/README.md); [minimum interpretation set](rjtd-testdata/INTERPRETATION.md) |
-| Where are format claims and implementation evidence? | [Local format drafts](openjtd-spec/README.md); [research index](rjtd/docs/research/README.md) |
+| Where are format claims and implementation evidence? | [Shared RFCs](https://github.com/OpenJTD/spec#shared-rfcs) and [rjtd research records](rjtd/docs/research/README.md) |
 
 Keep current capability statements and task status in their owners. Dated
 validation checkpoints and preserved research/backlog records retain their
@@ -102,11 +100,11 @@ historical claims are not refreshed by a move or a newer successful check.
 The [research index](rjtd/docs/research/README.md) distinguishes active profiles
 from historical records.
 
-Future shared consolidation belongs in [OpenJTD/spec](https://github.com/OpenJTD/spec)
-with claim-level evidence and review. Local format drafts and implementation
-records remain separate until that review; their matching numbers do not make
-them duplicate specifications to merge mechanically. Shared policy and corpus
-rights stay with their owning repositories.
+[OpenJTD/spec](https://github.com/OpenJTD/spec) maintains the shared format RFCs.
+Submit shared format findings there with claim-level evidence. The
+[RFC import ledger](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md)
+explains the relationship to the original rjtd drafts. Redistributable shared
+inputs live in [OpenJTD/corpus](https://github.com/OpenJTD/corpus).
 
 ## Design Reference
 

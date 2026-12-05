@@ -20,7 +20,7 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 | M2 | Text extraction | Named and embedded text, ruby base, observed LH5 inner document | General control/paragraph/style semantics remain incomplete |
 | M3 | Document model | Source flow/spans, immutable original CFB archives, retained raw/unknown evidence, source-only model and optional rendering/app facade | Structure-preserving editing/save/reopen unfinished; original archives do not serialize edits |
 | M4 | Exports | Text, Markdown, diagnostic JSON, basic HTML and native PDF | HTML is not full layout; PDF uses bounded source/fallback projections |
-| M5 | Local format research | Format drafts separated from implementation records; RFC 0004 number reserved | Claim-level evidence and independent review remain required; shared documents untouched |
+| M5 | Format research | Shared RFCs in [OpenJTD/spec](https://github.com/OpenJTD/spec), with evidence and Rust behavior in the local research records | Claim-level evidence and independent review remain required |
 | M6 | WASM viewer | Browser-local selection/drop, page navigation, SVG and text | Not a full editor; runtime coverage and deployment availability are separate checks |
 
 ## Bounded Development Profiles

@@ -18,7 +18,7 @@ method の存在、生成 PDF、入力を skip した test は忠実度の証拠
 | M2 | 抽出 | named/embedded text、ruby base、観測 LH5 inner data | 一般 control/paragraph/style は未完成 |
 | M3 | model | source flow/span、不変の原本 CFB archive、保持対象 raw/unknown、source-only model と optional 描画/app facade | 構造保持 edit/save/reopen は未完成。原本 archive は編集内容を直列化しない |
 | M4 | export | text/Markdown/JSON、基本 HTML、native PDF | HTML は full layout でなく PDF は限定 source/fallback |
-| M5 | local 形式研究 | 形式と実装記録を分離し RFC 0004 番号を保持 | 主張別根拠・独立 review が必要。共同文書は未変更 |
+| M5 | 形式研究 | 共有 RFC は [OpenJTD/spec](https://github.com/OpenJTD/spec)、根拠と Rust の動作は実装研究記録で管理 | 主張ごとの根拠と独立レビューが必要 |
 | M6 | WASM viewer | browser-local 選択/drop、page、SVG/text | full editor でなく runtime/deploy は別検証 |
 
 ## 限定した開発 profile

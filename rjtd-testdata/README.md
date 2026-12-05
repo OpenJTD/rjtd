@@ -5,7 +5,9 @@ This space manages fixtures, expected outputs, and regression test data for veri
 Track original sample documents separately from derived expected results.
 
 `local-samples/` is available for personal files used during local manual checks.
-Only redistributable fixtures and derived expected results should be committed.
+[OpenJTD/corpus](https://github.com/OpenJTD/corpus) maintains redistributable
+inputs for shared format research. Keep implementation-specific regression
+fixtures and expected results with the rjtd tests that use them.
 
 ## Verification Tiers
 
@@ -46,12 +48,12 @@ Project-authored text alone does not place the input or reference PDF in a
 public checkout.
 See [validation](../docs/VALIDATION.md) for the recorded 67-pair native batch.
 
-PDF generation checks establish structural plausibility. Fidelity checks also
-need trusted reference PDFs and, for artifact tests, generated output under
-`openjtd-samples/pdf-output/`. The exporter tests retain known pagination and
-orientation divergences as evidence; accepting those known differences does
-not mean layout equivalence. A redistributable minimum corpus and explicit
-executed/skipped reporting remain [planned work](../docs/ROADMAP.md#next-priorities).
+The [regeneration script](../scripts/regenerate-pdf-output.sh) reads top-level
+JTD-family files from `local-samples/` and writes same-stem PDFs to the ignored
+`rjtd-testdata/pdf-output/` directory by default. Artifact tests use those
+outputs. Fidelity checks also need trusted reference PDFs. The exporter tests
+retain known pagination and orientation divergences. See the
+[roadmap](../docs/ROADMAP.md#next-priorities) for expansion of public validation.
 
 ## Rights Boundary
 

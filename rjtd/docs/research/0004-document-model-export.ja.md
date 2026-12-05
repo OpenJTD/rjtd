@@ -8,7 +8,7 @@ English source: [0004-document-model-export.md](0004-document-model-export.md)
 
 Document・DocumentCore・export API・診断 JSON は rjtd の契約。元記録の LF/段落対応と HTML 未実装は初期状態であり現行能力ではない。現在 HTML/PDF 経路は存在する。原本解析・model 所有と出力直列化を分離する。
 
-[形式向け記録](../../../openjtd-spec/rfc/0004-document-model-export.ja.md) は原本観測と未確定解釈を記録する。
+[旧草案の扱い](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0004-document-model-export.ja.md) に rjtd の旧 RFC 0004 を取り下げた経緯を記録している。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

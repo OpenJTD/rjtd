@@ -3,10 +3,10 @@
 CLI、Rust API、model、JSON、描画近似、回帰、資源制限を実装側で管理する。
 番号付き記録の先頭は現在の範囲、後半は分離前の詳細な混合記録である。過去の能力・規定・仮説を
 現行仕様と見なさない。原本観測と反例は削除せず、固定 Git commit への参照も保持する。
-[形式向け draft](../../../openjtd-spec/README.ja.md) と
-[解釈・描画の設計](../../../docs/ARCHITECTURE.ja.md) を参照する。
-
-共有 RFC 0001/0003 の import 履歴は変更しない。新しい共有主張には別途根拠とレビューが必要である。
+共有の形式仕様は [OpenJTD/spec](https://github.com/OpenJTD/spec#shared-rfcs) で管理する。
+旧草案と共有 RFC の関係は [移入記録](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md) を参照する。
+以下の研究番号は rjtd の旧番号を保持する。
+実装の境界は [解釈・描画の設計](../../../docs/ARCHITECTURE.ja.md) を参照する。
 
 ## 現行の実装 profile
 
@@ -22,17 +22,17 @@ layout fidelity、save/reopen は別々の根拠 gate とする。現行作業�
 
 ## 番号付き研究記録
 
-| 元の番号 | English record | 日本語記録 |
-| --- | --- | --- |
-| 0001 | [JTD Container Inventory](0001-container.md) | [JTD Container Inventory](0001-container.ja.md) |
-| 0002 | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.md) | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.ja.md) |
-| 0003 | [DocumentText Content and Associated Records](0003-document-text.md) | [DocumentText Content and Associated Records](0003-document-text.ja.md) |
-| 0004 | [Implementation Model Export Record](0004-document-model-export.md) | [Implementation Model Export Record](0004-document-model-export.ja.md) |
-| 0005 | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.md) | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.ja.md) |
-| 0006 | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.md) | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.ja.md) |
-| 0007 | [Layout Marks and Page Instructions](0007-layout-mark-streams.md) | [Layout Marks and Page Instructions](0007-layout-mark-streams.ja.md) |
-| 0008 | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.md) | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.ja.md) |
-| 0009 | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.md) | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.ja.md) |
+| 元の番号 | English record | 日本語記録 | 関連する共有 RFC |
+| --- | --- | --- | --- |
+| 0001 | [JTD Container Inventory](0001-container.md) | [JTD Container Inventory](0001-container.ja.md) | [共有 RFC 0001](https://github.com/OpenJTD/spec/blob/main/rfc/0001-container.md) |
+| 0002 | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.md) | [Historical Ichitaro Filter Metadata](0002-ichitaro-openoffice-filter.ja.md) | 過去のフィルター調査 |
+| 0003 | [DocumentText Content and Associated Records](0003-document-text.md) | [DocumentText Content and Associated Records](0003-document-text.ja.md) | [共有 RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md) |
+| 0004 | [Implementation Model Export Record](0004-document-model-export.md) | [Implementation Model Export Record](0004-document-model-export.ja.md) | rjtd の実装契約 |
+| 0005 | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.md) | [JTTC JustCompressedDocument Container](0005-jttc-just-compressed-document.ja.md) | [共有 RFC 0003](https://github.com/OpenJTD/spec/blob/main/rfc/0003-compressed-container.md) |
+| 0006 | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.md) | [DocumentText Position Tables and Bookmark Names](0006-document-text-position-tables.ja.md) | [共有 RFC 0004](https://github.com/OpenJTD/spec/blob/main/rfc/0004-position-tables-and-bookmarks.md) |
+| 0007 | [Layout Marks and Page Instructions](0007-layout-mark-streams.md) | [Layout Marks and Page Instructions](0007-layout-mark-streams.ja.md) | [共有 RFC 0005](https://github.com/OpenJTD/spec/blob/main/rfc/0005-layout-marks-and-pages.md) |
+| 0008 | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.md) | [Object Streams, Anchors, and Paint Candidates](0008-object-stream-candidates.ja.md) | [共有 RFC 0006](https://github.com/OpenJTD/spec/blob/main/rfc/0006-object-streams-and-anchors.md)、[共有 RFC 0009](https://github.com/OpenJTD/spec/blob/main/rfc/0009-embedded-payloads.md) |
+| 0009 | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.md) | [DocumentText Record Framing and Ruled-Line Flow](0009-document-text-paragraph-record.ja.md) | [共有 RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md) |
 
 公開比較には利用許可のある入力と十分な再現手順が必要である。local 個人資料の filename や過去の
 sweep 数は public fixture grant ではない。元の混合記録は調査の履歴として読み、公開用の形式主張には

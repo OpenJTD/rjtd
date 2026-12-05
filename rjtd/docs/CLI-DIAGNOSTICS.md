@@ -8,7 +8,7 @@ arguments with your actual permitted inputs.
 
 Outputs are implementation diagnostics, not accepted format semantics.
 Bookmark offsets and fixed-bias probes remain undecoded; see
-[format drafts](../../openjtd-spec/README.md) and
+[shared RFCs](https://github.com/OpenJTD/spec#shared-rfcs) and
 [implementation records](research/README.md). Current capabilities and test
 limits are in [feature status](../../docs/FEATURE-STATUS.md) and
 [validation](../../docs/VALIDATION.md).

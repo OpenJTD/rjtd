@@ -5,7 +5,7 @@
 以下は `rjtd/` で実行し、例の path・optional 引数は許可された入力に置き換える。
 
 出力は実装診断であり承認済み形式意味ではない。bookmark offset と固定 bias probe は未解読。
-[形式 draft](../../openjtd-spec/README.ja.md)、[実装記録](research/README.ja.md)、
+[共有 RFC](https://github.com/OpenJTD/spec#shared-rfcs)、[実装記録](research/README.ja.md)、
 [機能状況](../../docs/FEATURE-STATUS.ja.md)、[検証](../../docs/VALIDATION.ja.md) を参照する。
 
 ## command と診断の意味

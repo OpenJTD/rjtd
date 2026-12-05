@@ -8,8 +8,7 @@ Japanese translation: [0001-container.ja.md](0001-container.ja.md)
 
 `rjtd-core/src/container.rs`; standard CFB access and the bounded lenient fallback. CLI inventory formatting and successful-open sweep counts describe this implementation, not normative JTD requirements.
 
-The [format-facing record](../../../openjtd-spec/rfc/0001-container.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0001](https://github.com/OpenJTD/spec/blob/main/rfc/0001-container.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

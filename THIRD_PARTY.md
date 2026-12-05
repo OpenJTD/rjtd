@@ -12,7 +12,7 @@ such material to a distribution unless its terms permit doing so and all
 required notices are retained.
 
 The local Ichitaro OpenOffice filter reference is documented in
-[RFC 0002](openjtd-spec/rfc/0002-ichitaro-openoffice-filter.md). Its included
+[the historical filter record](rjtd/docs/research/0002-ichitaro-openoffice-filter.md). Its included
 Sun license controls that artifact; it is a clean-room compatibility reference,
 not OpenJTD source code.
 

@@ -32,6 +32,8 @@
 **/*.rs.bk
 
 # Generated sample outputs
+/rjtd-testdata/pdf-output/
+# Outputs retained in older local checkouts
 /openjtd-samples/pdf-output/
 /output/
 

@@ -65,15 +65,16 @@ provenance、sharing basis、許可された相手を記録し、private storage
 | `OpenJTD/corpus-private` | 指定された共同研究者へ共有を許可された入力 |
 | `OpenJTD/rjtd` | 独立 Rust 実装、release 手順、local 研究記録 |
 
-RFC 0001/0003 の共有 import は historical status を維持する。形式主張は
-[rjtd 実装記録](../rjtd/docs/research/README.ja.md) と分離する。共同著作物は Apache-2.0 を基本とし、
-外部文書は個別の元条件と provenance に従う。
+[OpenJTD/spec](https://github.com/OpenJTD/spec) で共有形式 RFC と
+[移入履歴](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md) を管理する。
+[rjtd 実装記録](../rjtd/docs/research/README.ja.md) には Rust 実装とその根拠を記録する。
+共同著作物は Apache-2.0 を基本とし、外部文書には元の利用条件と来歴を保持する。
 
 ## workspace と milestone
 
-`rjtd/` は core/model/export/CLI/WASM/testkit を持つ。root `docs/` は実装方向と境界、
-`openjtd-spec/` は local 形式 draft を管理する。samples/testdata/viewer は別の用途を持ち、任意の
-外部 checkout は architecture/runtime の必須要素ではない。
+`rjtd/` は core/model/export/CLI/WASM/testkit を持つ。root `docs/` は実装方針と境界を管理する。
+`rjtd-testdata/` には fixture の案内、ローカル入力、生成 PDF を置く。ビューアのソースは専用
+ディレクトリに置く。アーキテクチャとランタイムは外部リポジトリの checkout を必要としない。
 
 現在の範囲は [機能状況](FEATURE-STATUS.ja.md)、根拠は [検証](VALIDATION.ja.md)、将来の順序と完了条件は
 [roadmap](ROADMAP.ja.md) が管理する。container、抽出、model/保存、export、

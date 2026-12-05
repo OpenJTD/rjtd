@@ -43,8 +43,10 @@ This file records user-visible changes to the OpenJTD Rust workspace.
   development tasks; retain complete historical research/backlogs.
 - Clarify source interpretation, rendering, and application boundaries and
   keep external implementation references optional.
-- Separate local format drafts from implementation records and align primary
-  English/Japanese documents and local Korean working translations.
+- Use [OpenJTD/spec](https://github.com/OpenJTD/spec) for shared format RFCs
+  and [OpenJTD/corpus](https://github.com/OpenJTD/corpus) for shared public
+  fixtures. Retain the English and Japanese implementation research records.
+- Write generated sample PDFs to the ignored `rjtd-testdata/pdf-output/` directory.
 - Distinguish the completed initial release record from future release preparation;
   version-aware release preflight is implemented and does not publish packages.
 

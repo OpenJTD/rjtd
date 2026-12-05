@@ -8,8 +8,7 @@ Japanese translation: [0003-document-text.ja.md](0003-document-text.ja.md)
 
 Text parsing, source spans, character properties, field/note/TOC candidates, vertical text, ruby, and bookmark names currently cross `document_text`, text-style, and rendering modules. Synthetic bold, substitute-font advances, baseline placement, print-date context, and saved leader paint belong to rendering. General note-area placement and bookmark coordinates remain unimplemented or undecoded.
 
-The [format-facing record](../../../openjtd-spec/rfc/0003-document-text.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

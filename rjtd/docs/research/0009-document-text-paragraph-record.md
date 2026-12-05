@@ -8,8 +8,7 @@ Japanese translation: [0009-document-text-paragraph-record.ja.md](0009-document-
 
 `table_grid`, native control text/line metrics/border helpers, and page-layer generation currently combine source evidence and output projections. Keep continuous source flow and unknown fields in interpretation; move backend glyph measurement, fallback borders, and paint into rendering. Existing native regressions preserve text ownership, empty/merged spans, page flow, and unsupported-profile fallback.
 
-The [format-facing record](../../../openjtd-spec/rfc/0009-document-text-paragraph-record.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

@@ -60,8 +60,8 @@ cargo run -p rjtd-cli -- export path/to/document.jtd --format json
 cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 ```
 
-visual regression checks に使う local sample PDF artifacts を更新するには、repository
-root で次を実行します。
+`rjtd-testdata/pdf-output/` にローカルサンプルの PDF を再生成するには、
+リポジトリのルートで次を実行します。
 
 ```sh
 scripts/regenerate-pdf-output.sh
@@ -71,10 +71,8 @@ scripts/regenerate-pdf-output.sh
 
 - [`rjtd/`](rjtd/) - 現在の OpenJTD 構成要素を作る Rust ツール群とワークスペース。
   コアエンジン、CLI、エクスポータ、WASM ラッパー、テスト補助を含みます。
-- [`openjtd-spec/`](openjtd-spec/) - 公開仕様メモと RFC 記録。
 - [`docs/`](docs/) - 憲章、アーキテクチャ、ロードマップ、調査ポリシー。
-- [`openjtd-samples/`](openjtd-samples/) - 再配布可能なサンプル/出力成果物。
-- [`rjtd-testdata/`](rjtd-testdata/) - テストフィクスチャ。
+- [`rjtd-testdata/`](rjtd-testdata/) - Rust の回帰テスト用 fixture、ローカルサンプル、生成 PDF。
 - [`openjtd.github.io/`](openjtd.github.io/) - 静的 WASM ビューアと GitHub Pages 用資材。
 
 ## ドキュメント
@@ -90,16 +88,17 @@ scripts/regenerate-pdf-output.sh
 | project と code の境界 | [憲章](docs/CHARTER.ja.md)、[architecture](docs/ARCHITECTURE.ja.md) |
 | workspace と CLI の使い方 | [workspace guide](rjtd/README.ja.md)、[CLI 診断](rjtd/docs/CLI-DIAGNOSTICS.ja.md) |
 | 解釈検証の再現方法 | [fixture guide](rjtd-testdata/README.ja.md)、[最小解釈検証](rjtd-testdata/INTERPRETATION.ja.md) |
-| 形式主張と実装根拠の所在 | [local 形式 draft](openjtd-spec/README.ja.md)、[研究索引](rjtd/docs/research/README.ja.md) |
+| 形式主張と実装根拠の所在 | [共有 RFC](https://github.com/OpenJTD/spec#shared-rfcs)、[rjtd の研究記録](rjtd/docs/research/README.ja.md) |
 
 現在の能力と task status はそれぞれの管理文書で更新します。日付付き検証と保存した
 研究・backlog は当時の根拠、件数、未解決仮説、反例を保持します。文書移動や新しい検査の
 成功によって過去の主張を更新しません。[研究索引](rjtd/docs/research/README.ja.md) は
 現行 profile と過去記録を区別します。
 
-今後の共有統合は [OpenJTD/spec](https://github.com/OpenJTD/spec) で主張ごとの根拠と
-review を伴って進めます。それまで local 形式 draft と実装記録を分け、番号が同じという
-理由だけで機械的に併合しません。共有方針と corpus の権利は各管理 repository に保持します。
+共有形式 RFC は [OpenJTD/spec](https://github.com/OpenJTD/spec) で管理します。形式の
+観測は主張ごとの根拠を添えて同リポジトリに提出します。rjtd の旧草案との関係は
+[RFC 移入記録](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md) に記載しています。
+再配布可能な共有入力は [OpenJTD/corpus](https://github.com/OpenJTD/corpus) で管理します。
 
 ## 設計上の参照
 

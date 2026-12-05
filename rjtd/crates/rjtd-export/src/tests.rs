@@ -1312,7 +1312,7 @@ fn local_samples_export_to_valid_pdf_when_available() {
 fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_available() {
     let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let sample_dir = project_root.join("rjtd-testdata/local-samples");
-    let output_dir = project_root.join("openjtd-samples/pdf-output");
+    let output_dir = project_root.join("rjtd-testdata/pdf-output");
     if !sample_dir.exists() || !output_dir.exists() {
         return;
     }
@@ -1519,7 +1519,7 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
 #[test]
 fn local_pdf_output_artifacts_render_visible_content_with_macos_pdfkit_when_available() {
     let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let output_dir = project_root.join("openjtd-samples/pdf-output");
+    let output_dir = project_root.join("rjtd-testdata/pdf-output");
     if !output_dir.exists() {
         return;
     }
@@ -1598,7 +1598,7 @@ fn local_pdf_output_artifacts_render_visible_content_with_macos_pdfkit_when_avai
 fn local_pdf_output_success_data_test_title_rasterizes_with_macos_sips_when_available() {
     let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let pdf_path = project_root
-        .join("openjtd-samples/pdf-output")
+        .join("rjtd-testdata/pdf-output")
         .join("ichitaro-20030228030923-success-002-success_data-test.pdf");
     if !pdf_path.exists() {
         return;
@@ -2581,7 +2581,7 @@ fn local_200307_shanai_lan_exports_json_without_fdm_projection_overflow() {
         .join("rjtd-testdata/local-samples")
         .join("ichitaro-20030706232827-success-001-success_data-shanai_lan.jtd");
     let pdf_output_path = project_root
-        .join("openjtd-samples/pdf-output")
+        .join("rjtd-testdata/pdf-output")
         .join("ichitaro-20030706232827-success-001-success_data-shanai_lan.pdf");
     if !sample_path.exists() || !pdf_output_path.exists() {
         return;

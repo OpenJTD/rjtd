@@ -84,7 +84,10 @@ semantics.
 
 ## Samples and Fixtures
 
-Public fixtures must include enough provenance to verify redistribution:
+Submit redistributable samples for shared format research to
+[OpenJTD/corpus](https://github.com/OpenJTD/corpus). Keep implementation-specific
+regression fixtures with the tests that use them. Public fixtures must include
+enough provenance to verify redistribution:
 
 - original filename and SHA-256;
 - creator and copyright owner;
@@ -108,13 +111,12 @@ Use [ROADMAP](docs/ROADMAP.md) for future sequence,
 [research records](rjtd/docs/research/README.md) for implementation history.
 Keep source claims distinct from parser output and rendering approximations.
 
-Format discoveries belong in `openjtd-spec/rfc/`. A proposal begins as a draft
-pull request and should identify sources, sample provenance, observed facts,
-hypotheses, and unresolved fields. Acceptance requires maintainer review; later
-evidence may supersede an accepted record. English is the source language, and
-the matching Japanese translation should be updated when an existing paired
-RFC changes. Maintain existing local Korean working translations too; the
-current ignore policy keeps those files out of published Git content.
+Submit shared JTD format findings to [OpenJTD/spec](https://github.com/OpenJTD/spec).
+Follow its [contribution guide](https://github.com/OpenJTD/spec/blob/main/CONTRIBUTING.md)
+and record sources, sample provenance, observations, hypotheses, and unresolved
+fields. Keep rjtd-specific API and output behavior, regressions, and local
+research evidence in the implementation records. Local Korean working
+translations are ignored by Git.
 
 ## Security Reports
 

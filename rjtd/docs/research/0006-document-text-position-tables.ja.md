@@ -8,7 +8,7 @@ English source: [0006-document-text-position-tables.md](0006-document-text-posit
 
 position 診断は raw family と byte/unit 仮説を公開する。既存 parser が MarkV.01 後の 6 bytes を飛ばすことは制限であり header の証明ではない。名前 candidate は公開するが directory value と navigation 座標は未解読。
 
-[形式向け記録](../../../openjtd-spec/rfc/0006-document-text-position-tables.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0004](https://github.com/OpenJTD/spec/blob/main/rfc/0004-position-tables-and-bookmarks.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

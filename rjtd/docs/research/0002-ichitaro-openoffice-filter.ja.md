@@ -8,7 +8,7 @@ English source: [0002-ichitaro-openoffice-filter.md](0002-ichitaro-openoffice-fi
 
 package 調査、local artifact、automation、研究優先順位は実装側の記録である。追加解析前に現行研究規定を参照する。この記録は規定を変更しない。
 
-[形式向け記録](../../../openjtd-spec/rfc/0002-ichitaro-openoffice-filter.ja.md) は原本観測と未確定解釈を記録する。
+フィルターに関する過去の観測と根拠の範囲は以下に記録する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

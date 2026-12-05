@@ -8,7 +8,7 @@ English source: [0005-jttc-just-compressed-document.md](0005-jttc-just-compresse
 
 LH5 decoder と inner-container 再利用は解析側。補助 stream の資源計算、wrapper 保持、入力・展開上限を維持する。decoder、非対応 archive、literal-LH5 回帰は実装記録であり exporter は loaded model を利用する。
 
-[形式向け記録](../../../openjtd-spec/rfc/0005-jttc-just-compressed-document.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0003](https://github.com/OpenJTD/spec/blob/main/rfc/0003-compressed-container.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

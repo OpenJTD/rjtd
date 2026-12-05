@@ -6,6 +6,8 @@
 黙って完了・削除したものではない。実行順は [TODO](../../../TODO.ja.md)、実装範囲は
 [機能状況](../../../docs/FEATURE-STATUS.ja.md)、根拠は [検証](../../../docs/VALIDATION.ja.md) を参照する。
 
+以下のディレクトリ名は実験当時のパスである。共有 RFC は [OpenJTD/spec](https://github.com/OpenJTD/spec) にあり、現在の PDF 生成先は `rjtd-testdata/pdf-output/` である。
+
 ## 保存した backlog
 
 # TODO
@@ -751,7 +753,7 @@ Remaining:
 
 Status: 継続中。RFC 0001–0009 を英語・日本語で記録済み。
 
-- [x] 実装と併せて [RFC index](../../../openjtd-spec/README.ja.md) を管理する。
+- [x] 実装と併せて [RFC index](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/README.ja.md) を管理する。
 - [ ] 複数サンプルで意味が証明されたら記録を拡張し、未知の field、棄却した仮説、反例を保持する。
 
 ## M6: WASM Viewer

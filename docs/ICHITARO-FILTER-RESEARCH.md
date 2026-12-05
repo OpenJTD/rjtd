@@ -6,7 +6,7 @@ comparisons of documents authored in Ichitaro 2026; no external implementation
 determines JTD semantics or becomes a required design precedent.
 
 The local `.oxt` is under `third-party/ichitaro-filter/`. Artifact identity and
-metadata observations are recorded in [RFC 0002](../openjtd-spec/rfc/0002-ichitaro-openoffice-filter.md).
+metadata observations are recorded in [the historical filter record](../rjtd/docs/research/0002-ichitaro-openoffice-filter.md).
 
 ## Current Implementation Boundary
 

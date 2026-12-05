@@ -3,7 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 sample_dir="${RJTD_LOCAL_SAMPLE_DIR:-$repo_root/rjtd-testdata/local-samples}"
-output_dir="${RJTD_PDF_OUTPUT_DIR:-$repo_root/openjtd-samples/pdf-output}"
+output_dir="${RJTD_PDF_OUTPUT_DIR:-$repo_root/rjtd-testdata/pdf-output}"
 
 if [ ! -d "$sample_dir" ]; then
   echo "local sample directory not found: $sample_dir" >&2

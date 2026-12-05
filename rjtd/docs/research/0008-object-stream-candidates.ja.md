@@ -8,7 +8,7 @@ English source: [0008-object-stream-candidates.md](0008-object-stream-candidates
 
 object_media は認識・原本対応・SVG 投影が混在する。image 寸法/順序/色、figure slot、保存数式文字は原本候補、glyph advance・合成・baseline 変換は出力側。一般 anchor、inline baseline、数式編集には制限がある。
 
-[形式向け記録](../../../openjtd-spec/rfc/0008-object-stream-candidates.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0006](https://github.com/OpenJTD/spec/blob/main/rfc/0006-object-streams-and-anchors.md)、[共有 RFC 0009](https://github.com/OpenJTD/spec/blob/main/rfc/0009-embedded-payloads.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

@@ -8,8 +8,7 @@ Japanese translation: [0004-document-model-export.ja.md](0004-document-model-exp
 
 `Document`, `DocumentCore`, exporter APIs, and diagnostic JSON are rjtd contracts. The original record described an early LF/paragraph mapping and an HTML-not-implemented stage; those historical statements must not be used as current capability documentation. Current HTML and PDF paths exist. Source parsing/model ownership remain separate from output serialization.
 
-The [format-facing record](../../../openjtd-spec/rfc/0004-document-model-export.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+The [archived disposition](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0004-document-model-export.md) explains the withdrawal of the original rjtd RFC 0004. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

@@ -5,7 +5,7 @@ OpenOffice 一太郎 import filter は、個別の相互運用問題に役立つ
 必須の設計先例を定めない。
 
 local `.oxt` は `third-party/ichitaro-filter/` にある。artifact の識別と metadata は
-[RFC 0002](../openjtd-spec/rfc/0002-ichitaro-openoffice-filter.ja.md) に記録する。
+[過去のフィルター調査記録](../rjtd/docs/research/0002-ichitaro-openoffice-filter.ja.md) に記録する。
 
 ## 現行実装の境界
 

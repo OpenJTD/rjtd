@@ -8,6 +8,10 @@ Open items were not silently completed or discarded. Use [current TODO](../../..
 for the execution order, [feature status](../../../docs/FEATURE-STATUS.md) for
 implemented scope, and [validation](../../../docs/VALIDATION.md) for evidence.
 
+Paths in the preserved entries refer to the original experiments. Use
+[OpenJTD/spec](https://github.com/OpenJTD/spec) for the current shared RFCs and
+`rjtd-testdata/pdf-output/` for newly generated sample PDFs.
+
 ## Preserved Backlog
 
 # TODO
@@ -791,7 +795,7 @@ Remaining:
 
 Status: ongoing; RFCs 0001–0009 are recorded in English and Japanese.
 
-- [x] Maintain the [RFC index](../../../openjtd-spec/README.md) alongside the implementation.
+- [x] Maintain the [RFC index](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/README.md) alongside the implementation.
 - [ ] Extend the records as semantics are proven across samples; retain unknown
   fields, rejected hypotheses, and counterexamples.
 

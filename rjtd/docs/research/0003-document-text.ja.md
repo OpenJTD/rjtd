@@ -8,7 +8,7 @@ English source: [0003-document-text.md](0003-document-text.md)
 
 本文・範囲・文字属性・field/note/TOC・縦書き・ruby・bookmark 名は現在複数 module に分散する。合成 bold、代替 font advance、baseline、印刷日 context、leader paint は描画側。脚注領域と bookmark 座標は未実装・未解読部分を残す。
 
-[形式向け記録](../../../openjtd-spec/rfc/0003-document-text.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

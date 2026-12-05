@@ -8,7 +8,7 @@ English source: [0001-container.md](0001-container.md)
 
 container reader と回復処理。標準 CFB と限定した lenient fallback、CLI 表示、open 成功数は実装動作であり形式要件ではない。
 
-[形式向け記録](../../../openjtd-spec/rfc/0001-container.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0001](https://github.com/OpenJTD/spec/blob/main/rfc/0001-container.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

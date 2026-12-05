@@ -8,8 +8,7 @@ Japanese translation: [0007-layout-mark-streams.ja.md](0007-layout-mark-streams.
 
 Raw layout parsers, source-page candidates, section selection, running-region bindings, and page/SVG/layer APIs are currently coupled through the model facade. Separate interpreted source instructions from DPI conversion, baseline approximation, and SVG/page-layer construction. Do not infer page count from every stored mark row.
 
-The [format-facing record](../../../openjtd-spec/rfc/0007-layout-mark-streams.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0005](https://github.com/OpenJTD/spec/blob/main/rfc/0005-layout-marks-and-pages.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

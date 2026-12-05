@@ -4,7 +4,7 @@ workspace README から移した過去の実装説明。現在の計画や新し
 [機能状況](../../../docs/FEATURE-STATUS.ja.md) と [検証](../../../docs/VALIDATION.ja.md) を参照する。
 元の相対 link は調整した。
 
-限定的な文字範囲の太字・斜体・一本下線候補、半サイズの上付き・下付き、色・サイズ変更、font ID と既定値復帰を保持する。SVG/PDF と viewer は backend の文字送りを run 間で再利用する。flag、font mapping、synthetic paint、添字位置、折返し、native 空白の candidate/fallback 制限は [RFC 0003](../../../openjtd-spec/rfc/0003-document-text.ja.md) を参照。 PDF の synthetic bold は選択可能な文字を一度だけ記録し、同じ解決済み font の glyph outline で stroke を描く。SVG/viewer の paint と model evidence は維持する。候補の太字強度を変えず、PDF text extraction の重複を防ぐ。 PDF の generic family は実在する font を選び、macOS の優先 font と利用可能な Linux fallback を使う。
+限定的な文字範囲の太字・斜体・一本下線候補、半サイズの上付き・下付き、色・サイズ変更、font ID と既定値復帰を保持する。SVG/PDF と viewer は backend の文字送りを run 間で再利用する。flag、font mapping、synthetic paint、添字位置、折返し、native 空白の candidate/fallback 制限は [RFC 0003](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0003-document-text.ja.md) を参照。 PDF の synthetic bold は選択可能な文字を一度だけ記録し、同じ解決済み font の glyph outline で stroke を描く。SVG/viewer の paint と model evidence は維持する。候補の太字強度を変えず、PDF text extraction の重複を防ぐ。 PDF の generic family は実在する font を選び、macOS の優先 font と利用可能な Linux fallback を使う。
 
 補助の脚注・リンク・bookmark tag stream を raw のまま保持する。限定した一 link の脚注 profile は、source に対応した note text 候補を JSON にも公開する。本文、脚注配置、field 評価は分離して扱う。
 
@@ -18,21 +18,21 @@ JTTC model は解凍した inner CFB を補助 layout mark・note/bookmark・obj
 
 統制した単一書式の縦長・横長・縦長 profile は、SVG・page/layer info・PDF・canvas 寸法で page ごとの layout を選ぶ。未知の書式対応や異なる余白・紙 profile は fallback を保ち、他 page typography・一般 section 編集は未解決。
 
-plain `/Header` slot を raw のまま保存し、source に対応する text 候補を公開する。限定した global 横書き profile の header・footer・見開きの切替・表紙非表示・有効な中央 page-number pattern を SVG/PDF と layer info に描画する。slot role、名目 anchor、font metrics、一般的な番号付けは候補のまま。[RFC 0007](../../../openjtd-spec/rfc/0007-layout-mark-streams.ja.md) を参照。
+plain `/Header` slot を raw のまま保存し、source に対応する text 候補を公開する。限定した global 横書き profile の header・footer・見開きの切替・表紙非表示・有効な中央 page-number pattern を SVG/PDF と layer info に描画する。slot role、名目 anchor、font metrics、一般的な番号付けは候補のまま。[RFC 0007](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0007-layout-mark-streams.ja.md) を参照。
 
-統制した modern view profile で横書き・縦書きと source の30mm余白を選ぶ。plain 縦書きは source の列と PageMark pitch を再利用し、既知の字間60% profile と二桁・幅に収めない縦中横 cache を SVG/PDF と layer の共通投影で描画する。数字を本文に復元し、raw control と unknown cache を保全する。他 profile、native font metrics、英字・空白の送り、縦用 glyph 置換は candidate/fallback の制限を残す。[RFC 0003](../../../openjtd-spec/rfc/0003-document-text.ja.md) を参照。
+統制した modern view profile で横書き・縦書きと source の30mm余白を選ぶ。plain 縦書きは source の列と PageMark pitch を再利用し、既知の字間60% profile と二桁・幅に収めない縦中横 cache を SVG/PDF と layer の共通投影で描画する。数字を本文に復元し、raw control と unknown cache を保全する。他 profile、native font metrics、英字・空白の送り、縦用 glyph 置換は candidate/fallback の制限を残す。[RFC 0003](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0003-document-text.ja.md) を参照。
 
-統制した単一 PNG profile の frame/cache/image を関連付け、source 位置・寸法、inline 挿入、両側回避、前面描画を SVG/PDF と layer に反映する。raw data と隠れた本文を保全する。inline baseline と代替 font の回避に差が残り、複数画像・rich/縦書き・別 profile は diagnostic のまま。[RFC 0008](../../../openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
+統制した単一 PNG profile の frame/cache/image を関連付け、source 位置・寸法、inline 挿入、両側回避、前面描画を SVG/PDF と layer に反映する。raw data と隠れた本文を保全する。inline baseline と代替 font の回避に差が残り、複数画像・rich/縦書き・別 profile は diagnostic のまま。[RFC 0008](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
 
-統制した四角形・楕円・直線 profile は source 空白行 anchor、frame geometry、FDM command、fill color、独立に照合した paint order を関連付ける。SVG/PDF と layer は投影を共有し、raw 図形 stream と decoded-false evidence を保全する。一般単位、透明・connector profile、編集可能な図形 semantics は未解決。[RFC 0008](../../../openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
+統制した四角形・楕円・直線 profile は source 空白行 anchor、frame geometry、FDM command、fill color、独立に照合した paint order を関連付ける。SVG/PDF と layer は投影を共有し、raw 図形 stream と decoded-false evidence を保全する。一般単位、透明・connector profile、編集可能な図形 semantics は未解決。[RFC 0008](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
 
-統制した JSEQ/GCI text snapshot は zero-based の最初の frame を関連付け、source 数式文字・italic/添字サイズ・確保した本文行を SVG/PDF と layer に描画する。editable formula と snapshot の文字 packet 一致を要求する。font baseline と一般数式・編集 semantics は候補のまま。[RFC 0008](../../../openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
+統制した JSEQ/GCI text snapshot は zero-based の最初の frame を関連付け、source 数式文字・italic/添字サイズ・確保した本文行を SVG/PDF と layer に描画する。editable formula と snapshot の文字 packet 一致を要求する。font baseline と一般数式・編集 semantics は候補のまま。[RFC 0008](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0008-object-stream-candidates.ja.md) を参照。
 
 統制した global 横長・字間60% profile は、物理 source 行と和文の字間を再利用し、英字 advance は backend に委ねる。SVG/PDF と layer は source span と decoded-false geometry を保つ。他 tracking profile と正確な空白 metrics は未解決。
 
-統制した保存済み目次 profile は、実線・点線 leader と題名に隣接する page label を区別する。完全な title/leader record と空 cache に限定し、一つの区切り cell、本文右端の label、物理 source 行、backend の文字送りを SVG/PDF と layer に反映する。leader metrics と一般 tab/navigation/edit semantics は decoded-false 候補のまま。[RFC 0003](../../../openjtd-spec/rfc/0003-document-text.ja.md) を参照。
+統制した保存済み目次 profile は、実線・点線 leader と題名に隣接する page label を区別する。完全な title/leader record と空 cache に限定し、一つの区切り cell、本文右端の label、物理 source 行、backend の文字送りを SVG/PDF と layer に反映する。leader metrics と一般 tab/navigation/edit semantics は decoded-false 候補のまま。[RFC 0003](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0003-document-text.ja.md) を参照。
 
-標準脚注 marker は本文・脚注の個別 source span と照合済み parent-style 参照を保持する。限定した横書き本文 marker を半サイズの上付きに置き、literal な二段落 profile は一つの source 行間を維持する。parsed ruby base の source span・font advance を保持し、限定した grouped kana 間隔を描画する。SVG/PDF/layer geometry は候補のまま。脚注領域配置と一般 style/ruby 継承は未解明。[RFC 0003](../../../openjtd-spec/rfc/0003-document-text.ja.md) を参照。
+標準脚注 marker は本文・脚注の個別 source span と照合済み parent-style 参照を保持する。限定した横書き本文 marker を半サイズの上付きに置き、literal な二段落 profile は一つの source 行間を維持する。parsed ruby base の source span・font advance を保持し、限定した grouped kana 間隔を描画する。SVG/PDF/layer geometry は候補のまま。脚注領域配置と一般 style/ruby 継承は未解明。[RFC 0003](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0003-document-text.ja.md) を参照。
 
 統制した方向混在の中間 page は、選択した page style の照合済み字間60%を和文に反映する。既知4006/400a profile で同じ font size・100% scale・検証したstyle/page/margin対応を要求する。前後の縦長pageは従来描画を維持し、SVG/PDF/layer は字間basisを公開する。他page typographyと正確なfont/空白metricsは未解明。
 

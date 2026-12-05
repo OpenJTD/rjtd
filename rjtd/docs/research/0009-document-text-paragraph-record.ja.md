@@ -8,7 +8,7 @@ English source: [0009-document-text-paragraph-record.md](0009-document-text-para
 
 table_grid・native text/metrics/border・page layer は原本根拠と出力を混在させる。流路と未知 field を解釈に保持し、glyph 計測・fallback border・paint を描画へ分ける。既存回帰で本文所有、空/merge span、page flow、未知 profile を保護する。
 
-[形式向け記録](../../../openjtd-spec/rfc/0009-document-text-paragraph-record.ja.md) は原本観測と未確定解釈を記録する。
+共有の形式観測と未解決事項は [共有 RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md) を参照する。
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 

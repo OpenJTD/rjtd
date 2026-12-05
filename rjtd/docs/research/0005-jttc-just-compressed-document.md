@@ -8,8 +8,7 @@ Japanese translation: [0005-jttc-just-compressed-document.ja.md](0005-jttc-just-
 
 The observed LH5 decoder and inner-container reuse live in parsing. Auxiliary streams share resource accounting; original wrapper preservation and input/decompression limits remain required. Decoder implementation, unsupported archive methods, and generated literal-LH5 regressions are implementation records. Exporters consume the loaded model.
 
-The [format-facing record](../../../openjtd-spec/rfc/0005-jttc-just-compressed-document.md) retains source
-observations and unresolved interpretations. Rust types, candidate admission,
+See [OpenJTD RFC 0003](https://github.com/OpenJTD/spec/blob/main/rfc/0003-compressed-container.md) for shared format observations and open questions. Rust types, candidate admission,
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 

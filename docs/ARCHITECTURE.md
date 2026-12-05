@@ -179,7 +179,6 @@ behavior are not the format contract.
 
 The implementation's CLI commands, Rust APIs, JSON shapes, renderer choices,
 test sweeps, and implementation priorities belong in
-[rjtd research records](../rjtd/docs/research/README.md). Format-facing drafts
-remain indexed in [openjtd-spec](../openjtd-spec/README.md). This local
-separation does not amend the shared repositories or imply joint acceptance
-of a draft.
+[rjtd research records](../rjtd/docs/research/README.md). The shared RFCs and
+their review history live in [OpenJTD/spec](https://github.com/OpenJTD/spec).
+Shared validation inputs are indexed by [OpenJTD/corpus](https://github.com/OpenJTD/corpus).
