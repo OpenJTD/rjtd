@@ -17,7 +17,7 @@ include = ["src/**/*.rs", "tests/**/*.rs", "tests/fixtures/interpretation/**", "
 [dependencies]
 base64 = { version = "0.22", optional = true }
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"], optional = true }
-rjtd-core = { version = "0.0.1", path = "../rjtd-core" }
+rjtd-core = { version = "0.0.2", path = "../rjtd-core" }
 
 [features]
 default = ["rendering", "bitmap-images"]

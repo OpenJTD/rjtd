@@ -19,8 +19,8 @@ doctest = false
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
-rjtd-core = { version = "0.0.1", path = "../rjtd-core" }
-rjtd-model = { version = "0.0.1", path = "../rjtd-model" }
+rjtd-core = { version = "0.0.2", path = "../rjtd-core" }
+rjtd-model = { version = "0.0.2", path = "../rjtd-model" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pdf-writer = "0.12"

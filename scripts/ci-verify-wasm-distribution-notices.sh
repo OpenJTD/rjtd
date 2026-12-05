@@ -5,7 +5,7 @@ readonly repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly inventory_path="$repository_root/rjtd/licenses/wasm/DEPENDENCIES.lock.tsv"
 readonly notices_path="$repository_root/rjtd/licenses/wasm/THIRD_PARTY_NOTICES.txt"
 readonly cargo_lock_path="$repository_root/rjtd/Cargo.lock"
-readonly source_cutoff="2026-07-16T02:11:35Z"
+readonly source_cutoff="2026-12-05T16:05:36Z"
 readonly registry_source="registry+https://github.com/rust-lang/crates.io-index"
 readonly inventory_header=$'package\tversion\tcargo_lock_checksum\tdeclared_license\tsource_url\tarchive_root_text\tarchive_root_text_sha256'
 

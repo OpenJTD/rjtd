@@ -9,10 +9,10 @@ developer-focused format diagnostics.
 
 ## Developer preview
 
-Version 0.0.1 is an experimental developer preview. Command names, output
+Version 0.0.2 is an experimental developer preview. Command names, output
 schemas, and library behavior may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.1
+The source checkout may include unreleased development after the dated 0.0.2
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The
@@ -29,7 +29,7 @@ diagnostic commands and tabular output are intentionally not a stable API.
 ## Install
 
 ```sh
-cargo install rjtd-cli --version 0.0.1
+cargo install rjtd-cli --version 0.0.2
 ```
 
 ## Common commands

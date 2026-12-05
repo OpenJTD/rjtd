@@ -10,11 +10,11 @@ repository viewer.
 
 ## Developer preview
 
-Version 0.0.1 is an experimental developer preview. All public APIs may change
+Version 0.0.2 is an experimental developer preview. All public APIs may change
 in any later 0.0.x release. The model deliberately exposes diagnostic and
 evidence-preserving types while the JTD format is still being decoded.
 
-The source checkout may include unreleased development after the dated 0.0.1
+The source checkout may include unreleased development after the dated 0.0.2
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The
@@ -115,10 +115,10 @@ interpretation boundaries below.
 
 `DocumentCore::get_document_info()` returns JSON for applications rather than
 a typed, versioned interchange format. Its `version` field is the
-`rjtd-model` package version (0.0.1 here), not the source document's version
+`rjtd-model` package version (0.0.2 here), not the source document's version
 and not a schema version. The related `get_page_layer_tree()` output carries
 its own `schema` object; neither JSON shape is a compatibility promise during
-the 0.0.1 preview.
+the 0.0.2 preview.
 
 ## Example
 
@@ -155,7 +155,7 @@ JSON fields carrying `decoded: false` are evidence boundaries: consume the
 retained bytes or display the diagnostic, but do not promote the field to
 authoritative layout or document meaning. Advanced layout, tables, embedded
 objects, styles, and editing APIs can return conservative fallback results.
-The 0.0.1 model is not a lossless round-trip editing contract.
+The 0.0.2 model is not a lossless round-trip editing contract.
 
 ## Source flow and table projections
 

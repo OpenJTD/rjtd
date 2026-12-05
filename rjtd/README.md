@@ -15,9 +15,9 @@ Shared RFC review takes place in [OpenJTD/spec](https://github.com/OpenJTD/spec)
 
 The overall project charter and ecosystem plan follow the top-level [docs/CHARTER.md](../docs/CHARTER.md).
 
-## 0.0.1 Developer Preview
+## 0.0.2 Developer Preview
 
-The dated 0.0.1 release is an experimental developer preview. Its published
+The dated 0.0.2 release is an experimental developer preview. Its published
 packages are `rjtd-core`, `rjtd-model`, `rjtd-export`, `rjtd-cli`, and
 `rjtd-wasm`; `rjtd-testkit` remains an internal workspace crate. This source
 checkout may contain later unreleased development. See

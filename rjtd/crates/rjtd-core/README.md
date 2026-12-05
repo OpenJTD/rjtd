@@ -8,11 +8,11 @@ live in `rjtd-model`; end-user exports live in `rjtd-export` and `rjtd-cli`.
 
 ## Developer preview
 
-Version 0.0.1 is an experimental developer preview. The implementation is
+Version 0.0.2 is an experimental developer preview. The implementation is
 based on observed files and is not a complete specification of the JTD family.
 All public APIs may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.1
+The source checkout may include unreleased development after the dated 0.0.2
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The

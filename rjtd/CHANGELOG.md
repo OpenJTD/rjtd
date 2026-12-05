@@ -2,7 +2,7 @@
 
 This file records user-visible changes to the OpenJTD Rust workspace.
 
-## Unreleased
+## 0.0.2 - 2026-12-06
 
 ### Document sheets
 
@@ -37,15 +37,18 @@ This file records user-visible changes to the OpenJTD Rust workspace.
 - Add dependency-free stdin/file malformed-input targets and deterministic mutation
   smoke checks. Coverage-guided fuzzing and native layout fidelity remain separate work.
 
-### Documentation
+### Packaging and documentation
 
+- Publish the Rust crates and the browser viewer from the same workspace version.
+- Update the locked `pin-project-lite` dependency and refresh the WASM distribution notices.
 - Separate the forward roadmap, feature status, validation record, and active
   development tasks; retain complete historical research/backlogs.
 - Clarify source interpretation, rendering, and application boundaries and
   keep external implementation references optional.
 - Use [OpenJTD/spec](https://github.com/OpenJTD/spec) for shared format RFCs
   and [OpenJTD/corpus](https://github.com/OpenJTD/corpus) for shared public
-  fixtures. Retain the English and Japanese implementation research records.
+  fixtures. Remove the duplicate specification, sample, and probe folders and
+  retain the English and Japanese implementation research records.
 - Write generated sample PDFs to the ignored `rjtd-testdata/pdf-output/` directory.
 - Distinguish the completed initial release record from future release preparation;
   version-aware release preflight is implemented and does not publish packages.
