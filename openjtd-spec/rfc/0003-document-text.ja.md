@@ -1,340 +1,78 @@
-# RFC 0003: DocumentText Initial Text Extraction
+# RFC 0003: DocumentText Content and Associated Records
 
-Status: draft
+Status: draft for publication preparation; joint review pending
 
-Observed: 2026-06-18
+English source: [0003-document-text.md](0003-document-text.md)
 
-## Summary
+## 範囲と根拠
 
-`/DocumentText` stream には復元可能な body text が含まれる。
+観測した wire form と限定的な解釈を記録する。初期 local 観測と一太郎 2026 の対照文書は
+検証範囲が異なり、歴史的な全 version への適用を証明しない。共同承認前に、主張ごとの公開可能な
+入力 ID、hash、作成手順、独立検証結果が必要である。renderer の出力成功だけでは代わりにならない。
 
-stream は次の ASCII magic で始まる。
+## 本文と inline の境界
 
-```text
-SsmgV.01
-```
+named stream では byte 0 に `SsmgV.01`、byte 20 に `TextV.01`、byte 28 に BE-u32 の
+UTF-16 unit 数がある。本文は byte 32 から `32 + 2 * length` までで、その後が byte-oriented
+style event となる。byte 32 の直後から `0x001f` なしで可視本文が始まる場合もある。count の
+32 bit 全体を使い、header の下位 word を形式 selector と見なさない。
 
-初期抽出では、`0x001F` marker の後に UTF-16BE で encoded された text runs が見える。
+marker-based fragment は named stream 外にもある。physical-file offset と logical-stream
+位置を同一視しない。UTF-16BE と `0x001d ... 0x001e` cache が観測される。可視 base、
+読み仮名、field cache、template instruction を区別する。対照 group-ruby profile では selector
+`3` が base、`0x0082` が kana annotation に対応する。他の形には個別の framing が必要である。
+`/LayoutBoxText` にも bounded `TextV.01` があり、control-only payload の印字可能 word は
+可視本文や所有関係の証拠ではない。
 
-visible text の一部は `0x001D ... 0x001E` で区切られた inline segments の中にも保存されている。
+## 文字属性の対応
 
-これは最初の `rjtd cat <file.jtd>` implementation には十分である。rjtd は現在、観察済み text runs、inline text、control boundaries のための structured `ParsedDocumentText` token layer を持つが、まだ完全な `DocumentText` record parser ではない。
+style-event grammar は RFC 0009。次の対応は検証した source range に限る。
 
-## Implemented Commands
+| Property | 観測した対応 |
+| --- | --- |
+| `2` | BE-u16、0.01 mm 単位。370 は約 10.5 pt、494 は約 14 pt。観測 profile の zero は default 復帰 |
+| `3` | font ID。`0xffff` は default 復帰、ID zero は有効 |
+| `15` | text range の `0x00BBGGRR` 色。`0xffffffff` は automatic/default。table control 全般の意味ではない |
+| `20 = 0x84000000` | bold 選択 |
+| `20 = 0x90000000` | italic 選択 |
+| `20 = 0x80000010`, `13 = 1` | single underline 選択 |
+| `20 = 0x80000c00` / `0x80000400`, `4 = 5 = 50` | 上付き・下付き 1/4 menu、半分の文字寸法 |
 
-```sh
-cargo run -p rjtd-cli -- dump-stream ../rjtd-testdata/local-samples/a5.jtd /DocumentText
-cargo run -p rjtd-cli -- cat ../rjtd-testdata/local-samples/a5.jtd
-cargo run -p rjtd-cli -- text-tokens ../rjtd-testdata/local-samples/a5.jtd
-cargo run -p rjtd-cli -- text-control-context ../rjtd-testdata/local-samples/a5.jtd 0x001c
-cargo run -p rjtd-cli -- text-control-ranges ../rjtd-testdata/local-samples/a5.jtd 0x001c
-cargo run -p rjtd-cli -- text-map ../rjtd-testdata/local-samples/a5.jtd
-cargo run -p rjtd-cli -- cat ../rjtd-testdata/local-samples/setsuden_05.jttc
-cargo run -p rjtd-cli -- cat ../rjtd-testdata/local-samples/ichitaro-20030706231249-success-001-success_data-fujimoto_file.jtd
-```
+既知の sequential view `0x1006` payload は bytes 3–4 に default size、5–6 に default font ID を
+持つ。完全な payload form が必要である。重複 ID、reserved value、mixed range、未知の property
+幅では確定しない。font 名は原本情報であり、代替 font、合成 bold/shear、baseline、PDF paint は実装側で扱う。
 
-`dump-stream` は raw stream bytes を stdout に書く。
+## 保存済み field・脚注・目次
 
-`cat` は `/DocumentText` を読み、`ParsedDocumentText` に parse し、その parser の plain-text projection を出力する。観察済み `.jttc` samples では、まず `/JSCompDocument` `JustCompressedDocument` data を unwrap し、decompressed inner CFB から `/DocumentText` を読む。named `/DocumentText` stream を expose しない観察済み samples では、embedded `SsmgV.01`/`TextV.01` fragments を scan し、plausible text lines を抽出する。
+対照 class-zero field は長さ/tag が印刷日 28/`0x0033`、page number 15/`0x0035`、外部 link
+12/`0x0048`。連続した完全な argument/value wrapper を確認する。`DATE`、`PAGENUMBER`、
+HTTP(S) target が観測される。保存文字列だけでは一般 field 評価や改番規則を定義しない。
 
-`text-tokens` は structured token stream を tab-separated lines として出力する。
+単一 link の `/Footnote` と `/FootnoteLink` は脚注本文・marker と本文 marker を対応付ける。
+property 1 の参照 1/2 と `TextLayoutStyle` slot は当該 typography を裏付けるが、一般継承、
+脚注印刷の ON/OFF、page-end/document-end、区切線、脚注 baseline は未解明である。
 
-```text
-text	銀河
-control	0x001c
-skipped-inline	0x0082	20	ごご
-text	鉄道\n
-```
+目次範囲には class `0x0020` の setting record 対がある。17-unit title context の後の empty cache
+は 5、18-unit leader context の後は 3。raw 値 1/100 は実線/点線選択に対応し、leader record が
+ない variant もある。保存 title・label・範囲は heading level や目次再生成の解読ではない。
 
-`text-map` は同じ tokenization を byte ranges、UTF-16 unit ranges、token kind、selector/control metadata、各 token range 内に raw offsets が入る `MarkV.01` ids とともに出力する。これは `/DocumentText` と `/DocumentTextPositionTables` の diagnostic bridge である。
+## 書字方向・間隔・bookmark
 
-`text-control-context` は各 control boundary を byte/unit range、neighboring map entries、nearest previous/next control boundary とともに出力する。`0x001c` のような optional decimal/hex control-code filter を受け取る。
+既知 `0x1002` margin/direction profile では 32-byte 横書き payload の byte 10 は `0x40`、
+33-byte 縦書きは bytes 10/11 が `0x50,0x01`。他の field と完全な profile の一致が必要であり、
+edit/caret state を方向の識別子にしない。`0x1006` tail `0x0266` と既知 `0x100b` の組は
+UI 字間 60% に対応するが、一般数式は未解読である。no-fit 二桁縦中横は class-zero/tag `0x0047`
+と完全な cache 対を持つ。普通の三桁は任意の数字をこの形へ昇格しない反例となる。
 
-`text-control-ranges` は control delimiters の前、間、後にある intervals を出力する。filter がなければ mapped control boundary すべてが delimiter になり、`0x001c` のような filter があればその code だけが stream を分割し、他の controls は interval 内で count される。各 row には previous/next delimiter metadata、entry index span、byte/unit span、token-kind counts、control-code counts、short text preview が含まれる。
+16-word 段落 header の pitch 1000 は 10 mm と対応し、反復 pitch の table/body profile とは異なる。
+先頭セル空白と可視 label の font property 範囲は異なり得る。font 値だけで glyph advance は決まらない。
+`/MarkTag` と position table は RFC 0006 に記録する。
 
-## Current Structured Token Parser
+## 未解決事項
 
-### Named Text Segment Boundary
+一般の日本語字間・行分散、font/style 継承、field expression、脚注配置、ruby 単位、bookmark
+座標を解明する。原本情報と fallback 計測・描画近似を区別する。
 
-byte 0 に `SsmgV.01`、byte 20 に `TextV.01` がある観測済み stream では、byte 28 の
-big-endian `u32` が UTF-16 unit 単位の content length を示す。本文は byte 32 から始まり、
-宣言した unit 数の後に style section が続く。DocumentText style-section parser も
-同じ境界を使用する。
+## 実装記録と履歴
 
-可視テキストは `0x001f` marker なしに byte 32 から始まる場合がある。統制実験の
-`PAGE 01` family と、独立したローカル `sample_macro` / `toolbox` 文書で確認した。
-header の下位 word を raw/record format の選択値とみなすと先頭テキストを失うため、
-parser と source map は named segment の先頭で text mode に入り、宣言された終端までを
-利用可能な完全な unit 数で制限する。これにより style tail の marker bytes を本文として
-読むことも防ぐ。長さには `u32` の両方の word を使う。
-
-named header のない stream は marker-based recovery を維持する。物理ファイル内の
-embedded fragment は連続した logical stream bytes と仮定できないため、fragment の
-宣言長で後続の復元可能なテキストを破棄せず、既存の上限付き salvage scan を維持する。
-raw bytes は文書モデルに保持する。
-
-### Token Decoding
-
-current parser:
-
-1. `/DocumentText` を big-endian 16-bit units として読む。
-2. 検証できた named segment の先頭、または `0x001F` 後で text run を開始する。
-3. tab、LF、CR を除く C0/C1 control boundaries で text run を停止する。
-4. `0x001D ... 0x001E` に包まれた selected visible inline segments を復元する。
-5. decoded pieces を `TextRun`、`InlineText`、`SkippedInlineText`、`ControlBoundary` elements として保存する。
-6. structured parser の plain-text projection から `cat` output を生成する。
-
-本文、可視 inline、保存する skipped-inline text では、有効な UTF-16 surrogate pair を
-まとめて decode する。source range の単位は UTF-16 のままであり、補助平面の文字は
-2 units を占める。pair は宣言された text segment の境界を越えず、不正な unit は
-従来の boundary 処理を維持する。
-
-`SkippedInlineText` は plain `cat` output には出力しない。selector、decoded text、raw UTF-16BE bytes とともに保持し、source tag `0x001d` を持つ `UnknownObject` として document model に lift する。
-
-skipped inline segments は、matching `0x001E` terminator が `0x001D` 後 256 UTF-16 units 以内に現れる場合だけ保存する。bounded terminator が見つからない場合、parser は大きな binary または formatting region を text として消費せず、ordinary control/text boundaries として残す。これは final format interpretation ではなく、preservation-first safety rule である。
-
-embedded fallback は raw `SsmgV.01` fragments を見つけた後、同じ heuristic を使う。意図的に制限されている。
-
-- named `/DocumentText` と supported `/JSCompDocument` paths がない場合だけ実行する。
-- 各 fragment は next `SsmgV.01` marker または 64 KiB までに bound する。
-- implausible noise lines は conservative character filter で落とす。
-- document model は source を `/EmbeddedDocumentText` として記録する。
-
-## Observed Font Size Sources
-
-統制実験の文字サイズ変更では、property `2` の big-endian `u16` が 1/100 mm 単位の
-サイズを示す。`370` は約 10.5 pt、`494` は約 14 pt に対応する。
-`053_font_size_table_plus` のセル範囲と `054_font_size_paragraph_plus` /
-`082_plain_paragraph_font_size_plus` の本文範囲が大きい値を持つ。参照 PDF は
-10.44/14.04 pt を使い、printer の量子化と整合するが、正確な device rounding は未解読。
-
-対応する `/DocumentViewStyles` sequential `0x1006` profile は 20 または 21 byte の
-payload が `1f 00 00` で始まり、payload byte 3–4 に同じ単位の既定サイズを持つ。
-他の profile は未対応。property `2 = 0` は既定値へ戻す。欠落、不正、混在、未被覆の
-property 範囲を一様な明示サイズとみなしてはならない。予約値 `0xfffd..0xffff` は
-巨大なフォントとして描画しない。
-
-model renderer は対応する明示・既定サイズとその根拠を SVG/PDF、layer-tree の text run
-へ渡す。文字送りと折返しはまだ fallback metrics を使うため、完全な font shaping や
-レイアウト再現を意味しない。
-
-## LayoutBoxText Content
-
-`/LayoutBoxText` にも長さで区切られた `TextV.01` block がある。区切られた content は
-先頭から text mode で map し、先頭テキストと UTF-16 surrogate pair も保持する。
-可視 text/inline だけを投影し、skipped inline annotation は raw stream に保持する。
-
-制御だけの block で printable な payload word をすべて文字として読む fallback は
-使わない。`054_font_size_paragraph_plus` の最初の block はタイトルではなく object
-reference を持ち、以前の fallback は誤った `0ԇ` を出力した。この fallback は削除した。
-テキストの復元だけでは、後続セル block の位置や所有関係は証明されない。
-
-## Inline Segment Observation
-
-local samples は repeated inline segment contexts を示す。
-
-```text
-001C 0001 0007 0000 0000 0003 001D <visible base text> 001E
-001C 0001 0007 0000 0001 0082 001D <phonetic annotation> 001E
-```
-
-first form は `午后`、`天気輪`、`捕`、`切符` など visible ruby base text を保持しているように見える。
-
-second form は `ごご`、`てんきりん`、`と`、`きっぷ` など phonetic annotation text を保持しているように見える。
-
-plain `cat` output は現在 visible base text を出力し、phonetic annotation text を skip する。
-
-template samples には次も見える。
-
-```text
-001C 0001 0007 0000 0000 0001 001D <visible placeholder text> 001E
-001C 0001 0007 0000 0001 0000 001D <template instruction text> 001E
-```
-
-plain `cat` output は `○○○` のような visible placeholders を出力し、template instruction text を skip する。
-
-skipped inline segments は reverse-engineering のために保存される。たとえば local `a5.jtd` は次のような rows を expose する。
-
-```text
-skipped-inline	0x0082	20	ごご
-skipped-inline	0x0082	26	てんきりん
-skipped-inline	0x0082	22	きっぷ
-```
-
-## Control Boundary Observation
-
-`text-control-context` と `text-control-ranges` は、`TCntV.01` range diagnostics が `0x0202` chosen byte ranges に `/DocumentText` controls が繰り返し含まれることを示した後に追加された。現在の local samples 61 件では、context command は error なく動き、60 files が mapped control boundaries を含む。
-
-Top observed control codes:
-
-| Control code | Rows | Files |
-| --- | ---: | ---: |
-| `0x001c` | 51,971 | 60 |
-| `0x000e` | 6,621 | 41 |
-| `0x001d` | 1,156 | 32 |
-| `0x0000` | 682 | 57 |
-| `0x000c` | 166 | 24 |
-| `0x0090` | 99 | 13 |
-
-current `TCntV.01` work に最も関連する二つの controls は異なる local context profiles を持つ。
-
-| Code | Most common previous/next map-entry kinds | Count |
-| --- | --- | ---: |
-| `0x001c` | text -> text | 16,717 |
-| `0x001c` | text -> control | 10,329 |
-| `0x001c` | control -> text | 7,191 |
-| `0x001c` | control -> control | 6,561 |
-| `0x000e` | control -> control | 3,338 |
-| `0x000e` | text -> control | 1,832 |
-| `0x000e` | text -> skipped-inline | 844 |
-| `0x000e` | control -> text | 356 |
-
-これにより `0x001c` は現在最も強い generic delimiter candidate になる。visible text runs を他の visible text や control clusters から分けることが多い。`0x000e` はより control-cluster-like で、別の control boundary の直隣や skipped inline content の前に置かれることが多い。これは observation にすぎず、どちらにも final semantic name はまだない。
-
-synthetic tests cover:
-
-- `0x001F` 後の text-run extraction。
-- first text marker 前の bytes は無視される。
-- `0x0090` のような C1 control values は boundaries として扱われる。
-- visible inline ruby base text は出力され、phonetic annotations は skip される。
-- visible template placeholders は出力され、template instructions は skip される。
-- `ParsedDocumentText` は plain-text projection の前に observed text runs、inline text segments、control boundaries を保存する。
-- `text-control-context` は previous/next map entries と nearest previous/next control boundaries を報告し、optional code filtering を含む。
-- `text-control-ranges` は control-delimited intervals を報告し、filtered ranges 内の non-delimiter controls を preserve/count する。
-- skipped phonetic/template inline segments は `SkippedInlineText` tokens と document-model `UnknownObject` payloads として保存される。
-- observed ruby base と phonetic annotation の pair は document-model `Inline::Ruby` に promote され、visible text output は base text を使いつつ annotation text と raw payload を保存する。
-- unbounded inline starts は large control または binary region の残りを `SkippedInlineText` として消費しない。
-- `/JSCompDocument` payloads with `JustCompressedDocument` は observed `-lh5-` profile と一致すると decompressed される。
-- invalid synthetic compressed payloads は明確に失敗する。
-- `/DocumentText` がない場合に embedded `SsmgV.01` fragments が復元される。
-
-## Local Sample Results
-
-| Sample | `/DocumentText` bytes | `cat` output characters |
-| --- | ---: | ---: |
-| `46.jtd` | 239844 | 39281 |
-| `a5.jtd` | 240104 | 39348 |
-| `a6.jtd` | 239324 | 39394 |
-| `b6.jtd` | 239324 | 39333 |
-| `ichitaro-success-report-20030316045810.jtd` | 14604 | 5997 |
-| `shinsyo.jtd` | 239064 | 39319 |
-| `fax02.jtt` | 1864 | 159 |
-| `raihoumemo01.jtt` | 6804 | 273 |
-| `syojo01.jtt` | 1084 | 74 |
-| `setsuden_05.jttc` | 564 | 38 |
-| `setsuden_06.jttc` | 564 | 39 |
-| `ichitaro-20030706231249-success-001-success_data-fujimoto_file.jtd` | embedded | 641 |
-| `ichitaro-20030706231543-success-001-success_data-iwata_file.jtd` | embedded | 8178 |
-
-extracted text は次で始まる。
-
-```text
-銀河鉄道の夜				宮沢 賢治
-
-目次
-```
-
-samples は宮沢賢治「銀河鉄道の夜」の text を含んでいるように見える。
-
-inline base-text recovery 後、table of contents は次のように始まる。
-
-```text
-一、午后の授業
-二、活版所
-三、家
-四、ケンタウル祭の夜
-五、天気輪の柱
-```
-
-template `.jtt` samples も `/DocumentText` を expose し、同じ command で読める。
-
-`.jttc` samples は `/DocumentText` を直接 expose しない。`/JSCompDocument` streams は次で始まる。
-
-```text
-2600 4a75 7374 436f 6d70 7265 7373 6564 446f 6375 6d65 6e74
-```
-
-これは length-prefixed marker `JustCompressedDocument` と decode され、observed payload では後続に LHA `-lh5-` member がある。その member を decompress すると own `/DocumentText` stream を持つ inner CFB file が得られる。
-
-observed `.jttc` template samples は plain text extraction 後、ほぼ blank/control-heavy である。現在は non-empty document model blocks を生成しない。
-
-二つの local `.jtd` samples は `cfb-embedded-document-text` として開く。named `/DocumentText` stream は expose しないが、raw file bytes には repeated `SsmgV.01` と `TextV.01` markers が含まれる。recovered text には次のような visible document content が含まれる。
-
-```text
-参加者募集中団体名氏　名
-ハイキングクラブ会報・第２０号
-```
-
-## COM Text Export Observation
-
-`JXW.Application` COM automation（`TaroLibrary.SaveDocument`、`filterNo=10`）による plain-text export は、Ichitaro テーブル構造を表現するために Unicode U+2500 系の罫線文字を使用した出力を生成する。これは local samples で観察された DocumentText control code の割り当てを独立に裏付ける。
-
-### Table Cell Delimiter Corroboration
-
-COM text export は隣接するテーブルセル間の列区切りとして U+2502 VERTICAL LINE（`│`）を使用する。
-
-```text
-項目│値
-合計│100
-```
-
-これは観察済み DocumentText control code `0x001c`（local sample ファイル 60 件で 51,971 回出現）と一致し、テーブルセル境界としての役割を確認する。このコードは rjtd-core で次のように定義されている。
-
-```rust
-pub const TABLE_CELL_DELIMITER_CONTROL: u16 = 0x001c;
-```
-
-### Table Row Delimiter Corroboration
-
-COM text export は水平テーブル罫線に次の罫線文字を使用する。
-
-```text
-┌─┬─┐   (上端)
-├─┼─┤   (行間区切り)
-└─┴─┘   (下端)
-```
-
-使用文字：U+2500（`─`）、U+250C（`┌`）、U+251C（`├`）、U+253C（`┼`）、U+2514（`└`）、U+2524（`┤`）、U+252C（`┬`）、U+2510（`┐`）、U+2534（`┴`）
-
-これは観察済み DocumentText control code `0x000e`（local sample ファイル 41 件で 6,621 回出現）と一致する。このコードは control-cluster コンテキスト（`control -> control` が最頻ペア）で頻繁に現れる。rjtd-core での定義は次のとおり。
-
-```rust
-pub const TABLE_ROW_DELIMITER_CONTROL: u16 = 0x000e;
-```
-
-### Page Break Corroboration
-
-COM VBA スクリプトは、エクスポートテキストの検索や分割時に `Chr(12)`（ASCII フォームフィード、`0x0C`）を改ページ文字として使用する。これにより DocumentText control code `0x000c`（local sample ファイル 24 件で 166 回出現）が確認される。
-
-```rust
-pub const DOCUMENT_TEXT_PAGE_BREAK_CONTROL: u16 = 0x000c;
-```
-
-### Confidence Level
-
-これらの裏付けは強力だが網羅的ではない。
-
-- VBA → 罫線文字 → DocumentText control code のマッピングは観察データすべてと一致する。
-- VBA automation corpus は複数のドキュメントタイプ（`.jtd`、`.jtt`）をカバーしていた。
-- 正確な全文エクスポートには `基本` タブモードが必要であり、他のタブモードでは構造的に異なる DocumentText コンテンツが生成される場合がある。
-- セマンティック命名（TABLE_CELL_DELIMITER vs TABLE_ROW_DELIMITER）は、control-code パターン分析だけでなく独立したクロスフォーマット証拠によって確認された。
-
-## Known Gaps
-
-- inline segment rules はまだ heuristic であり、observed local samples に基づく。
-- structured token layer は full record parser ではなく、styles、full ruby semantics、tables、layout objects をまだ復元しない。
-- embedded fragment recovery は heuristic で、proper object/stream boundary parsing に置き換えるべきである。
-- `DocumentText` record boundaries は observed token/control boundaries を超えてまだ decode されていない。
-- `0x001c` と `0x000e` は high-priority delimiter candidates だが、exact record/table/object/paragraph semantics は未解読。
-- `/DocumentText` と `/DocumentTextPositionTables` の関係は `text-map` と `text-position-context` で検査可能になったが、stable coordinate rule はまだ証明されていない。
-- JTTC support は observed `JustCompressedDocument` plus single `-lh5-` member profile に限定される。
-- initial LH5 decoder は LHA header checksums や CRC values をまだ検証しない。
-
-## Next Steps
-
-- current token layer を超えて true `DocumentText` records を decode する。
-- `0x001C`、`0x000E`、`0x001D`、`0x001E`、`0x001F` 周辺の record または token meanings を特定する。
-- `/DocumentTextPositionTables` が text layout に参加するなら、missing または reordered text の復元に使う。
-- embedded `SsmgV.01` fragments を所有する container/object boundary を特定する。
-- より多くの `.jttc` samples が観察されたら `JustCompressedDocument` documentation を拡張する。
-- plain-text line breaks から model blocks を derive する代わりに、surrounding streams から paragraph boundaries と style references を復元する。
+[実装の command・API・出力・過去の詳細記録](../../rjtd/docs/research/0003-document-text.ja.md).

@@ -142,6 +142,10 @@ impl UnknownStyle {
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }
+    /// Diagnostic source record framing; unknown payload and decoded status remain unchanged.
+    pub fn record_summary(&self) -> rjtd_core::style_stream::StyleStreamSummary {
+        rjtd_core::style_stream::summarize_style_stream(&self.payload)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,12 +329,13 @@ impl DocumentTextModelBuilder {
         };
 
         let base_text = std::mem::take(&mut base_run.text);
-        let annotation = RubyAnnotation::new(
+        let mut annotation = RubyAnnotation::new(
             base_text,
             segment.text(),
             DOCUMENT_TEXT_RUBY_TEXT_SELECTOR,
             unknown_object_from_skipped_inline(segment),
         );
+        annotation.base_source_span = base_run.source_span.take();
         *inline = Inline::Ruby(annotation);
         self.can_merge_current_text_run = false;
         true
@@ -341,8 +346,10 @@ pub(crate) fn reserve_and_verify_cfb_streams(
     data: &[u8],
     budget: &mut ResourceBudget,
 ) -> Result<()> {
-    let Ok((entries, mode)) = inspect_cfb_entries_with_mode(data) else {
-        return Ok(());
+    let (entries, mode) = match inspect_cfb_entries_with_mode(data) {
+        Ok(entries) => entries,
+        Err(error @ Error::ResourceLimit { .. }) => return Err(error),
+        Err(_) => return Ok(()),
     };
     let mut streams = BTreeMap::new();
 
@@ -408,6 +415,7 @@ pub(crate) fn decode_utf16le_c_string(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
+#[cfg(feature = "rendering")]
 pub(crate) fn permille(numerator: usize, denominator: usize) -> Option<usize> {
     numerator.saturating_mul(1000).checked_div(denominator)
 }

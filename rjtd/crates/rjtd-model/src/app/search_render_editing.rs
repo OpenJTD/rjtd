@@ -416,6 +416,15 @@ impl DocumentCore {
     }
 
     pub fn render_page_svg(&self, page_num: u32) -> Result<String> {
+        self.render_page_svg_with_text_widths(page_num, &BTreeMap::new())
+    }
+
+    /// Font advances supplied by the paint backend, not reference-PDF coordinates.
+    pub fn render_page_svg_with_text_widths(
+        &self,
+        page_num: u32,
+        widths: &BTreeMap<usize, f32>,
+    ) -> Result<String> {
         let index = page_num as usize;
         let lines = self.page_lines(page_num)?;
         let decoration = self.page_decoration(index);
@@ -424,11 +433,87 @@ impl DocumentCore {
             lines,
             index + 1,
             self.page_count() as usize,
-            self.page_layout,
+            self.page_layout_for(index),
             self.writing_mode,
             &self.document,
             decoration.as_ref(),
+            widths,
+            self.print_date.as_deref(),
         ))
+    }
+
+    /// Source text runs requesting backend glyph advances for horizontal placement.
+    pub fn page_text_advance_targets(&self, page_num: u32) -> Result<Vec<usize>> {
+        let lines = self.page_lines(page_num)?;
+        if self.writing_mode.is_vertical() {
+            return Ok(Vec::new());
+        }
+        if let Some(runs) = native_tracking_projection(
+            &self.document,
+            self.page_layout_for(page_num as usize),
+            page_num as usize + 1,
+            self.writing_mode,
+            lines,
+            &BTreeMap::new(),
+        ) {
+            return Ok(native_tracking_units(&runs));
+        }
+        if let Some(projection) = native_image_projection(
+            &self.document,
+            self.page_layout_for(page_num as usize),
+            page_num as usize + 1,
+            self.writing_mode,
+            lines,
+            &BTreeMap::new(),
+        ) {
+            return Ok(native_image_text_units(&projection));
+        }
+        let resolver = document_text_style_resolver(&self.document);
+        Ok(lines
+            .iter()
+            .flat_map(|line| {
+                page_text_line_style_fragments(&self.document, line, resolver.as_ref())
+            })
+            .filter_map(|fragment| fragment.source_span.map(|span| span.unit_start()))
+            .collect())
+    }
+
+    /// Source widths requesting English word justification. Glyph metrics remain backend-owned.
+    pub fn page_word_justification_targets(&self, page_num: u32) -> Result<Vec<(usize, f32)>> {
+        self.page_lines(page_num)?;
+        let page = page_num as usize + 1;
+        let tables = native_control_table_text_projections(
+            &self.document,
+            self.page_layout,
+            page,
+            self.writing_mode,
+        );
+        let interstitial = native_control_flow_text_projection(
+            &self.document,
+            self.page_layout,
+            page,
+            self.writing_mode,
+            &tables,
+        );
+        Ok(native_rule_flow_text_projection(
+            &self.document,
+            self.page_layout,
+            page,
+            self.writing_mode,
+            &tables,
+            interstitial.as_ref(),
+        )
+        .map(|projection| {
+            projection
+                .slots
+                .into_iter()
+                .filter_map(|slot| {
+                    slot.word_justification_width_px
+                        .map(|width| (slot.source_span.unit_start(), width))
+                })
+                .collect()
+        })
+        .unwrap_or_default())
     }
 
     pub fn render_page_svg_native(&self, page_num: u32) -> Result<String> {

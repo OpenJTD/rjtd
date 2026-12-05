@@ -1,11 +1,5 @@
 use super::*;
 
-pub(super) const LAYOUT_BOX_PATH: &str = "/LayoutBox";
-
-pub(super) const LAYOUT_MAP_DELTA_MIN: isize = -4096;
-
-pub(super) const LAYOUT_MAP_DELTA_MAX: isize = 4096;
-
 pub(super) const APP_PAGE_WIDTH_PX: f32 = 794.0;
 
 pub(super) const APP_PAGE_HEIGHT_PX: f32 = 1123.0;
@@ -22,16 +16,6 @@ pub(super) const SHANAI_LAN_REFERENCE_PAGE_WIDTH_PX: f32 = 1122.5;
 
 pub(super) const SHANAI_LAN_REFERENCE_PAGE_HEIGHT_PX: f32 = 793.7;
 
-pub(super) const LAYOUT_BOX_RECORD_PREFIX: &[u8; 4] = &[0x02, 0x01, 0x00, 0x08];
-
-pub(super) const LAYOUT_BOX_RECORD_ORIGIN_FIELD_OFFSET: usize = 20;
-
-pub(super) const LAYOUT_BOX_RECORD_Y_FIELD_OFFSET: usize = 24;
-
-pub(super) const LAYOUT_BOX_RECORD_WIDTH_FIELD_OFFSET: usize = 72;
-
-pub(super) const LAYOUT_BOX_RECORD_X_FIELD_OFFSET: usize = 84;
-
 pub(super) const PAGE_FRAME_MIN_PATTERN_BAR_WIDTH_RATIO: f32 = 0.5;
 
 pub(super) const PAGE_FRAME_MIN_PATTERN_BAR_Y_PX: f32 = 96.0;
@@ -44,22 +28,6 @@ pub(super) const PAGE_FRAME_PATTERN_DOT_RADIUS_PX: f32 = 0.75;
 
 pub(super) const PAGE_FRAME_TIME_CAPTION_GAP_PX: f32 = 4.0;
 
-pub(super) const DOCUMENT_VIEW_STYLES_PAGE_WIDTH_OFFSET: usize = 16;
-
-pub(super) const DOCUMENT_VIEW_STYLES_PAGE_HEIGHT_OFFSET: usize = 20;
-
-pub(super) const PAGE_LAYOUT_STYLE_RECORD_CODE: u16 = 0x4444;
-
-pub(super) const PAGE_LAYOUT_STYLE_PAGE_SIZE_SUBRECORD_CODE: u16 = 0x4001;
-
-pub(super) const PAGE_LAYOUT_STYLE_PAGE_SIZE_WIDTH_OFFSET: usize = 4;
-
-pub(super) const PAGE_LAYOUT_STYLE_PAGE_SIZE_HEIGHT_OFFSET: usize = 8;
-
-pub(super) const PAGE_LAYOUT_STYLE_PAYLOAD_WIDTH_OFFSET: usize = 24;
-
-pub(super) const PAGE_LAYOUT_STYLE_PAYLOAD_HEIGHT_OFFSET: usize = 28;
-
 pub(super) fn page_layout_is_close_to_mm(
     layout: PageLayout,
     width_mm: f32,
@@ -71,6 +39,18 @@ pub(super) fn page_layout_is_close_to_mm(
 }
 
 pub(super) fn page_layout_from_document(document: &Document) -> PageLayout {
+    if !document
+        .unknown_styles()
+        .iter()
+        .any(|style| style.name() == Some(PAGE_LAYOUT_STYLE_PATH))
+        && let Some(layout) = document
+            .unknown_styles()
+            .iter()
+            .find(|style| style.name() == Some(DOCUMENT_VIEW_STYLES_PATH))
+            .and_then(|style| modern_document_view_layout(style.payload()))
+    {
+        return layout;
+    }
     decoded_page_layout_from_styles(document.unknown_styles())
         .unwrap_or_default()
         .with_portrait_orientation()
@@ -80,57 +60,8 @@ pub(super) fn page_layout_with_source_margins(
     document: &Document,
     mut layout: PageLayout,
 ) -> PageLayout {
-    let page_style = document
-        .unknown_styles()
-        .iter()
-        .find(|style| style.name() == Some(PAGE_LAYOUT_STYLE_PATH));
-    let margins = page_style
-        .and_then(|style| {
-            let summary = summarize_style_stream(style.payload());
-            let mut records = summary
-                .records()
-                .iter()
-                .filter(|r| r.code() == PAGE_LAYOUT_STYLE_RECORD_CODE);
-            let record = records.next()?;
-            if records.next().is_some() {
-                return None;
-            }
-            let payload = record
-                .subrecords()
-                .iter()
-                .find(|s| s.code() == 0x4002)?
-                .payload();
-            if payload.len() != 39 || payload.get(..3) != Some(&[0xfe, 0x80, 0]) {
-                return None;
-            }
-            page_margins_at(payload, 3)
-        })
-        .or_else(|| {
-            // An explicit page-layout margin record has authority over the view defaults.
-            if page_style.is_some_and(|style| {
-                summarize_style_stream(style.payload())
-                    .records()
-                    .iter()
-                    .any(|r| r.subrecords().iter().any(|s| s.code() == 0x4002))
-            }) {
-                return None;
-            }
-            let bytes = document
-                .unknown_styles()
-                .iter()
-                .find(|style| style.name() == Some(DOCUMENT_VIEW_STYLES_PATH))?
-                .payload();
-            let summary = summarize_style_stream(bytes);
-            let record = summary.records().iter().find(|r| r.code() == 0x1002)?;
-            let start = record.offset().checked_add(4)?;
-            let payload = bytes.get(start..start.checked_add(record.payload_len())?)?;
-            let offset = match (payload.len(), payload.get(..2)) {
-                (32, Some([0, 0xd8])) => 2,
-                (33, Some([0, 0xd9])) if payload.get(2) == Some(&1) => 3,
-                _ => return None,
-            };
-            page_margins_at(payload, offset)
-        });
+    let margins = document_source_margins_mm100(document)
+        .map(|margins| margins.map(|value| hundredth_millimeters_to_css_px(u32::from(value))));
     if let Some(margins) = margins
         && margins[0] + margins[1] < layout.width_px()
         && margins[2] + margins[3] < layout.height_px()
@@ -138,20 +69,6 @@ pub(super) fn page_layout_with_source_margins(
         layout.source_margins = Some(margins);
     }
     layout
-}
-
-fn page_margins_at(bytes: &[u8], offset: usize) -> Option<[f32; 4]> {
-    let top = read_be16_at(bytes, offset)?;
-    let bottom = read_be16_at(bytes, offset + 2)?;
-    let left = read_be16_at(bytes, offset + 4)?;
-    let right = read_be16_at(bytes, offset + 6)?;
-    if [top, bottom, left, right]
-        .iter()
-        .any(|value| *value >= 0xfffd)
-    {
-        return None;
-    }
-    Some([left, right, top, bottom].map(|value| hundredth_millimeters_to_css_px(u32::from(value))))
 }
 
 pub(super) fn decoded_page_layout_from_styles(styles: &[UnknownStyle]) -> Option<PageLayout> {
@@ -167,90 +84,29 @@ pub(super) fn decoded_page_layout_from_styles(styles: &[UnknownStyle]) -> Option
         })
 }
 
-pub(super) fn page_layout_from_document_view_styles(bytes: &[u8]) -> Option<PageLayout> {
-    page_layout_from_encoded_mm100_shift8(
-        read_be32_at(bytes, DOCUMENT_VIEW_STYLES_PAGE_WIDTH_OFFSET)?,
-        read_be32_at(bytes, DOCUMENT_VIEW_STYLES_PAGE_HEIGHT_OFFSET)?,
+pub(crate) fn page_layout_from_size_mm100((width, height): (u32, u32)) -> PageLayout {
+    PageLayout::new(
+        hundredth_millimeters_to_css_px(width),
+        hundredth_millimeters_to_css_px(height),
     )
 }
 
-pub(super) fn page_layout_from_page_layout_style(bytes: &[u8]) -> Option<PageLayout> {
-    summarize_style_stream(bytes)
-        .records()
-        .iter()
-        .filter(|record| record.code() == PAGE_LAYOUT_STYLE_RECORD_CODE)
-        .find_map(|record| {
-            if let Some(layout) = record
-                .subrecords()
-                .iter()
-                .find(|subrecord| subrecord.code() == PAGE_LAYOUT_STYLE_PAGE_SIZE_SUBRECORD_CODE)
-                .and_then(|subrecord| {
-                    page_layout_from_encoded_mm100_shift8(
-                        read_be32_at(
-                            subrecord.payload(),
-                            PAGE_LAYOUT_STYLE_PAGE_SIZE_WIDTH_OFFSET,
-                        )?,
-                        read_be32_at(
-                            subrecord.payload(),
-                            PAGE_LAYOUT_STYLE_PAGE_SIZE_HEIGHT_OFFSET,
-                        )?,
-                    )
-                })
-            {
-                return Some(layout);
-            }
-
-            let payload_start = record.offset().checked_add(4)?;
-            page_layout_from_encoded_mm100_shift8(
-                read_be32_at(
-                    bytes,
-                    payload_start.checked_add(PAGE_LAYOUT_STYLE_PAYLOAD_WIDTH_OFFSET)?,
-                )?,
-                read_be32_at(
-                    bytes,
-                    payload_start.checked_add(PAGE_LAYOUT_STYLE_PAYLOAD_HEIGHT_OFFSET)?,
-                )?,
-            )
-        })
-}
-
-pub(super) fn page_layout_from_encoded_mm100_shift8(
-    width_field: u32,
-    height_field: u32,
-) -> Option<PageLayout> {
-    let width_mm100 = width_field >> 8;
-    let height_mm100 = height_field >> 8;
-    if !paper_size_mm100_is_plausible(width_mm100) || !paper_size_mm100_is_plausible(height_mm100) {
-        return None;
-    }
-    Some(PageLayout::new(
-        hundredth_millimeters_to_css_px(width_mm100),
-        hundredth_millimeters_to_css_px(height_mm100),
+pub(super) fn page_layout_from_document_view_styles(bytes: &[u8]) -> Option<PageLayout> {
+    Some(page_layout_from_size_mm100(
+        page_size_mm100_from_document_view_styles(bytes)?,
     ))
 }
 
-pub(super) fn layout_map_bases() -> &'static [LayoutMapBase] {
-    &[
-        LayoutMapBase::Unit,
-        LayoutMapBase::UnitTimes2,
-        LayoutMapBase::UnitDiv2Floor,
-        LayoutMapBase::UnitDiv2Ceil,
-    ]
+pub(super) fn modern_document_view_layout(bytes: &[u8]) -> Option<PageLayout> {
+    Some(page_layout_from_size_mm100(
+        modern_document_view_size_mm100(bytes)?,
+    ))
 }
 
-pub(super) fn page_be32_field_points(page_mark: &PageMark) -> Vec<usize> {
-    page_mark
-        .entries()
-        .iter()
-        .flat_map(|entry| {
-            entry
-                .raw()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize)
-        })
-        .collect()
+pub(super) fn page_layout_from_page_layout_style(bytes: &[u8]) -> Option<PageLayout> {
+    Some(page_layout_from_size_mm100(
+        page_size_mm100_from_page_layout_style(bytes)?,
+    ))
 }
 
 pub(super) fn document_page_decoration_paired_slot_pairs(document: &Document) -> Vec<(u16, u16)> {
@@ -534,8 +390,30 @@ pub(super) fn page_layer_tree_json(
     profile: &str,
     page_num: u32,
 ) -> String {
-    let layout = core.page_layout;
+    let layout = core.page_layout_for(page_num as usize);
     let font_family = document_font_family_css(&core.document);
+    let fields = core.document.text_field_candidates();
+    let native_figures = native_figure_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+    );
+    let native_equation = native_equation_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+        lines,
+    );
+    let native_image = native_image_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+        lines,
+        &BTreeMap::new(),
+    );
     let mut output = format!(
         "{{\"schemaVersion\":1,\"schemaMinorVersion\":0,\"schema\":{{\"major\":1,\"minor\":0}},\"resourceTableVersion\":1,\"resourceTableMinorVersion\":0,\"resourceTable\":{{\"major\":1,\"minor\":0}},\"unit\":\"px\",\"coordinateSystem\":\"page\",\"profile\":{},\"writingMode\":\"{}\",\"writingModeDecoded\":false,\"outputOptions\":{{\"showParagraphMarks\":{},\"showControlCodes\":{},\"showTransparentBorders\":{},\"clipEnabled\":{},\"debugOverlay\":false}},\"pageWidth\":{:.1},\"pageHeight\":{:.1},\"root\":{{\"kind\":\"leaf\",\"bounds\":{{\"x\":0.0,\"y\":0.0,\"width\":{:.1},\"height\":{:.1}}},\"ops\":[",
         json_string(profile),
@@ -552,7 +430,9 @@ pub(super) fn page_layer_tree_json(
     let mut text_sources = Vec::new();
     push_page_layer_page_background_json(&mut output, layout);
     let page_frame_projection =
-        page_frame_projection(&core.document, layout, page_num as usize + 1);
+        page_frame_projection(&core.document, layout, page_num as usize + 1).filter(|_| {
+            native_image.is_none() && native_figures.is_none() && native_equation.is_none()
+        });
     if let Some(projection) = &page_frame_projection {
         for shape in &projection.shapes {
             output.push(',');
@@ -622,7 +502,10 @@ pub(super) fn page_layer_tree_json(
             output.push(',');
             push_page_layer_visual_list_diagnostic_json(&mut output, layout, diagnostic);
         }
-        for diagnostic in embedding_frame_diagnostics(&core.document) {
+        for diagnostic in embedding_frame_diagnostics(&core.document)
+            .into_iter()
+            .filter(|_| native_equation.is_none())
+        {
             if embedding_frame_render_bbox(layout, lines, &core.document, diagnostic).is_some() {
                 output.push(',');
                 push_page_layer_embedding_frame_diagnostic_json(
@@ -648,7 +531,12 @@ pub(super) fn page_layer_tree_json(
                 }
             }
         }
-        for diagnostic in fdm_frame_diagnostics(&core.document) {
+        for diagnostic in fdm_frame_diagnostics(&core.document)
+            .into_iter()
+            .filter(|_| {
+                native_image.is_none() && native_figures.is_none() && native_equation.is_none()
+            })
+        {
             if fdm_frame_diagnostic_bbox(layout, diagnostic).is_some() {
                 output.push(',');
                 push_page_layer_fdm_frame_diagnostic_json(&mut output, layout, diagnostic);
@@ -848,6 +736,20 @@ pub(super) fn page_layer_tree_json(
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
 
+    let native_rule_borders = native_rule_border_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+    )
+    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
+    if let Some(segments) = &native_rule_borders {
+        for segment in segments {
+            output.push(',');
+            output.push_str(&native_rule_border_layer_json(segment));
+        }
+    }
+
     if let Some(projection) = &shanai_lan_text_projection {
         output.push(',');
         push_page_layer_shanai_lan_text_style_evidence_summary_json(
@@ -1016,7 +918,46 @@ pub(super) fn page_layer_tree_json(
             push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
         }
     }
-    if shanai_lan_text_projection.is_none() && form_projection.is_none() {
+    if let Some(projection) = &native_image {
+        push_native_image_layer_json(&mut output, &mut text_sources, projection);
+    }
+    if let Some(shapes) = &native_figures {
+        push_native_figure_layer_json(&mut output, shapes);
+    }
+    if let Some(projection) = &native_equation {
+        push_native_equation_layer_json(&mut output, &mut text_sources, projection, &core.document);
+    }
+    let native_tracking = native_tracking_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+        lines,
+        &BTreeMap::new(),
+    )
+    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
+    if let Some(runs) = &native_tracking {
+        push_native_tracking_layer_json(&mut output, &mut text_sources, runs);
+    }
+    let native_vertical = native_vertical_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        lines,
+        core.writing_mode,
+    )
+    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
+    if let Some(projection) = &native_vertical {
+        push_native_vertical_layer_json(&mut output, &mut text_sources, projection, &font_family);
+    }
+    if shanai_lan_text_projection.is_none()
+        && form_projection.is_none()
+        && native_vertical.is_none()
+        && native_image.is_none()
+        && native_figures.is_none()
+        && native_equation.is_none()
+        && native_tracking.is_none()
+    {
         let style_resolver = document_text_style_resolver(&core.document);
         let default_font_size = document_default_font_size_px(&core.document);
         let mut fallback_visual_line_index = 0usize;
@@ -1029,6 +970,19 @@ pub(super) fn page_layer_tree_json(
                 page_num as usize + 1,
                 line,
             ) {
+                continue;
+            }
+
+            if let Some(row) = native_toc_row(
+                &core.document,
+                layout,
+                page_num as usize + 1,
+                core.writing_mode,
+                line,
+                &BTreeMap::new(),
+            ) {
+                push_native_toc_layer_json(&mut output, &mut text_sources, &row);
+                fallback_visual_line_index += 1;
                 continue;
             }
 
@@ -1052,6 +1006,9 @@ pub(super) fn page_layer_tree_json(
                 frame_text_placement
                     .map(|placement| placement.x)
                     .or_else(|| {
+                        native_paragraph_line_x(&core.document, layout, line).map(f64::from)
+                    })
+                    .or_else(|| {
                         fallback_text_origin(layout, &core.document).map(|origin| origin.0 as f64)
                     })
                     .unwrap_or(layout.margin_left_px() as f64)
@@ -1061,6 +1018,15 @@ pub(super) fn page_layer_tree_json(
             } else {
                 frame_text_placement
                     .map(|placement| placement.y)
+                    .or_else(|| {
+                        linked_footnote_body_line_top(
+                            &core.document,
+                            layout,
+                            page_num as usize + 1,
+                            line,
+                        )
+                        .map(f64::from)
+                    })
                     .or_else(|| {
                         fallback_text_origin(layout, &core.document).map(|origin| {
                             origin.1 as f64 + line_index as f64 * APP_LINE_HEIGHT_PX as f64
@@ -1079,7 +1045,17 @@ pub(super) fn page_layer_tree_json(
                     .unwrap_or(y + APP_FONT_SIZE_PX as f64)
             };
 
-            for fragment in page_text_line_fragments(&core.document, line) {
+            let fragments =
+                page_text_line_style_fragments(&core.document, line, style_resolver.as_ref());
+            let line_font_size =
+                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size);
+            for mut fragment in fragments {
+                apply_print_date(&mut fragment, &fields, core.print_date.as_deref());
+                let field = fragment
+                    .source_span
+                    .as_ref()
+                    .and_then(|span| field_for_span(&fields, span));
+                let paint_span = field_paint_span(field, fragment.source_span.as_ref());
                 if fragment.text.is_empty() {
                     continue;
                 }
@@ -1104,7 +1080,7 @@ pub(super) fn page_layer_tree_json(
                 first_op = false;
                 let source_color = style_resolver
                     .as_ref()
-                    .zip(fragment.source_span.as_ref())
+                    .zip(paint_span.as_ref())
                     .and_then(|(resolver, span)| document_text_foreground_color(resolver, span));
                 let fill_color = source_color
                     .as_deref()
@@ -1115,27 +1091,86 @@ pub(super) fn page_layer_tree_json(
                     .and_then(|(resolver, span)| {
                         document_text_font_size(resolver, span, default_font_size)
                     });
+                let unscaled_font_size = font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
+                let mut character_style = style_resolver
+                    .as_ref()
+                    .zip(paint_span.as_ref())
+                    .map(|(resolver, span)| {
+                        document_text_character_style(&core.document, resolver, span)
+                    })
+                    .unwrap_or_default();
+                if core.writing_mode.is_vertical() {
+                    character_style.script = None;
+                    character_style.script_basis = None;
+                }
+                let run_font_family = character_style
+                    .font
+                    .as_ref()
+                    .map_or(font_family.as_str(), |(_, family)| family.as_str());
+                let font_size = font_size.map(|size| DocumentTextFontSize {
+                    px: size.px * character_style.font_scale(),
+                    basis: size.basis,
+                });
                 let font_scale = f64::from(
                     font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) / APP_FONT_SIZE_PX,
                 );
-                let styled_baseline = baseline
-                    + f64::from(
-                        font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) - APP_FONT_SIZE_PX,
-                    );
+                let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
+                let native_body_top = line
+                    .native_line_mark_index
+                    .and_then(|record| native_rule_line_placement(&core.document, layout, record))
+                    .filter(|(page, _, _)| *page == page_num as usize + 1)
+                    .map(|(_, top, _)| top)
+                    .or_else(|| {
+                        fragment.source_span.as_ref().and_then(|span| {
+                            native_rule_body_top_y(
+                                &core.document,
+                                layout,
+                                native_rule_flow.is_some()
+                                    || native_rule_borders.is_some()
+                                    || !native_control_tables.is_empty(),
+                                span,
+                            )
+                        })
+                    });
                 push_page_layer_text_run_json(
                     &mut output,
                     source_id,
                     PageLayerTextPlacement {
                         x,
-                        y,
-                        baseline: styled_baseline,
+                        y: if core.writing_mode.is_vertical() {
+                            y
+                        } else {
+                            native_body_top
+                                .map(|top| f64::from(top + line_font_size))
+                                .unwrap_or(styled_baseline)
+                                + f64::from(character_style.baseline_shift(unscaled_font_size))
+                                - f64::from(font_size.map_or(APP_FONT_SIZE_PX, |size| size.px))
+                        },
+                        baseline: native_body_top
+                            .map(|top| f64::from(top + line_font_size))
+                            .unwrap_or(styled_baseline)
+                            + f64::from(character_style.baseline_shift(unscaled_font_size)),
                     },
                     layout,
                     core.writing_mode,
                     font_size,
-                    &font_family,
+                    run_font_family,
                     fill_color,
                     &fragment,
+                    line.native_line_mark_index,
+                    &character_style,
+                    field,
+                    if core.writing_mode.is_vertical() {
+                        None
+                    } else {
+                        linked_footnote_body_line_top(
+                            &core.document,
+                            layout,
+                            page_num as usize + 1,
+                            line,
+                        )
+                        .map(|_| "linked-footnote-literal-rows")
+                    },
                 );
                 push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
                 if core.writing_mode.is_vertical() {
@@ -1154,6 +1189,14 @@ pub(super) fn page_layer_tree_json(
         output.push(',');
         push_page_layer_decoration_json(&mut output, layout, &decoration);
     }
+    if let Some(items) = native_running_text(
+        &core.document,
+        layout,
+        core.writing_mode,
+        page_num as usize + 1,
+    ) {
+        push_native_running_layer_json(&mut output, &items, &font_family);
+    }
 
     if page_num == 0 {
         let mut overlay_index = 0usize;
@@ -1169,8 +1212,9 @@ pub(super) fn page_layer_tree_json(
                 lines,
                 overlay_index,
                 (candidate, &grid),
-                native_control_flow_text_projection_overlaps_candidate(
-                    native_rule_flow.as_ref(),
+                native_control_text_projections_overlap_candidate(
+                    &native_control_tables,
+                    [native_rule_flow.as_ref(), native_control_flow.as_ref()],
                     candidate,
                 ),
             );
@@ -1179,6 +1223,7 @@ pub(super) fn page_layer_tree_json(
 
         for (overlay_index, diagnostic) in image_payload_diagnostics(&core.document)
             .into_iter()
+            .filter(|_| native_image.is_none())
             .take(APP_IMAGE_DIAGNOSTIC_MAX_OVERLAYS)
             .enumerate()
         {

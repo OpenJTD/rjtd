@@ -2,8 +2,8 @@
 
 Low-level parsers and diagnostics for Ichitaro JTD compound documents.
 
-`rjtd-core` is the container and stream layer of
-[OpenJTD](https://github.com/OpenJTD/rjtd). Higher-level document semantics
+`rjtd-core` is the container and stream layer of the
+[rjtd implementation](https://github.com/OpenJTD/rjtd). Higher-level document semantics
 live in `rjtd-model`; end-user exports live in `rjtd-export` and `rjtd-cli`.
 
 ## Developer preview
@@ -11,6 +11,13 @@ live in `rjtd-model`; end-user exports live in `rjtd-export` and `rjtd-cli`.
 Version 0.0.1 is an experimental developer preview. The implementation is
 based on observed files and is not a complete specification of the JTD family.
 All public APIs may change in any later 0.0.x release.
+
+The source checkout may include unreleased development after the dated 0.0.1
+release. See [feature status](../../../docs/FEATURE-STATUS.md) and
+[validation](../../../docs/VALIDATION.md) for current scope, and the
+[changelog](../../CHANGELOG.md) for the release record. The
+[architecture](../../../docs/ARCHITECTURE.md) describes planned interpretation/
+rendering separation; this documentation does not implement that migration.
 
 ## What it provides
 
@@ -57,6 +64,27 @@ header-derived image width/height/pixels, and constructed page/page-line
 output are charged with checked cumulative arithmetic. Low-level helpers that
 accept caller-owned slices remain compositional APIs; use the higher-level
 `*_with_limits` or `*_with_budget` entry points when parsing untrusted input.
+
+`read_cfb_stream_by_id_with_limit` recovers a physical directory entry's logical
+bytes independently of its reconstructed path. It handles duplicate/nameless
+entries and returns chain status with the bytes; check `is_complete()` before
+treating a damaged stream as fully recovered. Its limit covers recovered payload
+allocation, not input/CFB inspection overhead. Bound the supplied CFB separately.
+Exact container retention belongs to `rjtd-model::SourceContainer`.
+
+CFB path reconstruction is iterative and limits aggregate path bytes to eight
+times the supplied container size in both strict and lenient inventories. The
+resulting resource-limit error propagates through model loading. A chain ending
+in a free/FAT/DIFAT marker is not reported as complete.
+Lenient DIFAT traversal visits a physical sector at most once, regardless of the
+declared count; duplicate FAT-sector inventories are rejected before table growth.
+
+`patch_cfb_stream_by_id_with_limit` provides a conservative equal-length byte
+patch with exact expected bytes. It accepts strict CFB inputs, checks complete
+allocation chains and rejects shared/metadata allocations. Only the returned
+physical file ranges may change. The output-size bound excludes inspection
+overhead. It does not establish JTD edit semantics or native application support;
+use the model's restricted experimental source-text preparation API for that profile.
 
 Types and fields named `Unknown`, `Candidate`, `Diagnostic`, or otherwise
 marked as undecoded are evidence-preserving surfaces, not stable semantic

@@ -28,6 +28,26 @@ fn count_pdf_eof_markers(pdf: &[u8]) -> usize {
         .count()
 }
 
+#[test]
+fn bookmark_names_export_as_source_candidates_without_inventing_positions() {
+    let mut bytes = b"MarkV.01".to_vec();
+    bytes.extend(1_u16.to_be_bytes());
+    bytes.extend(0x10000_u32.to_be_bytes());
+    let name = "P\"😀";
+    bytes.extend((name.encode_utf16().count() as u16).to_be_bytes());
+    bytes.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+    let mut document = Document::from_plain_text("BODY");
+    document.push_raw_stream(RawStream::new("/MarkTag", bytes.clone()));
+    let json = to_json(&document);
+    assert!(json.contains(
+        "\"bookmarkNameCandidates\":[{\"sourceStream\":\"/MarkTag\",\"entryValueCandidate\":65536"
+    ));
+    assert!(json.contains("\"name\":\"P\\\"😀\""));
+    assert!(json.contains("\"directoryValueDecoded\":false,\"positionDecoded\":false"));
+    assert_eq!(document.raw_streams()[0].bytes(), bytes);
+    assert_eq!(to_plain_text(&document), "BODY\n");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy)]
 struct PdfMediaBox {
@@ -458,7 +478,7 @@ fn exports_pdf_does_not_apply_layout_hints_from_filename_only() {
 #[test]
 fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#fff"/><circle cx="60" cy="40" r="24" fill="#123456"/></svg>"##;
-    let pdf = svgs_to_pdf(&[svg.to_string()]).unwrap();
+    let pdf = svgs_to_pdf(&[svg.to_string()], None).unwrap();
     let pdf_text = String::from_utf8_lossy(&pdf);
 
     assert!(pdf.starts_with(b"%PDF-1.4"));
@@ -475,6 +495,88 @@ fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
     assert!(pdf_preview_safety_issues(&pdf).is_empty());
     assert_eq!(count_pdf_eof_markers(&pdf), 1);
     assert!(pdf.ends_with(b"%%EOF"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
+    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    use crate::pdf::fonts::create_fontdb;
+    let options = usvg::Options {
+        fontdb: std::sync::Arc::new(create_fontdb()),
+        ..Default::default()
+    };
+    // Exercise escaping, a surrounding transform, skew, color and distinct IDs.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><g transform="translate(7 3)"><text x="10" y="30" font-family="sans-serif" font-size="20" fill="#cc0000" stroke="#cc0000" stroke-width="0.5" stroke-linejoin="round" transform="matrix(1 0 -0.25 1 7.5 0)" id="run" data-bold-paint-candidate="true">B&amp;D</text><text x="10" y="60" font-family="sans-serif" font-size="20" fill="#111111" stroke="#111111" stroke-width="0.5" id="second" data-bold-paint-candidate="true">X</text></g></svg>"##;
+    let resolved = outline_synthetic_bold_strokes(svg, &options).unwrap();
+    let tree = usvg::Tree::from_str(&resolved, &options).unwrap();
+    let original = usvg::Tree::from_str(svg, &options).unwrap();
+    for id in ["run", "second"] {
+        let Some(usvg::Node::Text(text)) = tree.node_by_id(id) else {
+            panic!("selectable text lost: {id}");
+        };
+        assert!(
+            text.chunks()
+                .iter()
+                .flat_map(|chunk| chunk.spans())
+                .all(|span| span.fill().is_some() && span.stroke().is_none())
+        );
+        let Some(usvg::Node::Text(before)) = original.node_by_id(id) else {
+            panic!("fixture text missing: {id}");
+        };
+        assert_eq!(text.bounding_box(), before.bounding_box());
+        assert_eq!(text.abs_transform(), before.abs_transform());
+    }
+    assert!(resolved.contains("<path"));
+    assert!(resolved.contains("stroke=\"#cc0000\""));
+    assert!(resolved.contains("rjtd-bold-outline-0-"));
+    assert!(resolved.contains("rjtd-bold-outline-1-"));
+    let (chunk, _) = svg2pdf::to_chunk(
+        &tree,
+        svg2pdf::ConversionOptions {
+            compress: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes = chunk.as_bytes();
+    // Each ordinary glyph has one Tj; an outlined stroke has none.
+    assert_eq!(pdf_byte_pattern_count(bytes, b" Tj"), 4);
+    assert!(pdf_byte_pattern_count(bytes, b"\nS\n") >= 2);
+    let pdf = svgs_to_pdf(&[svg.to_owned()], None).unwrap();
+    assert!(pdf_preview_safety_issues(&pdf).is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn bold_outline_preparation_leaves_unmarked_svg_text_unchanged() {
+    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    let svg = r#"<svg width="100" height="80"><text x="1" y="20" fill="red" stroke="blue">ordinary &amp; outlined</text></svg>"#;
+    assert_eq!(
+        outline_synthetic_bold_strokes(svg, &usvg::Options::default()).unwrap(),
+        svg
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn generic_pdf_font_families_resolve_to_installed_faces() {
+    let fontdb = crate::pdf::fonts::create_fontdb();
+    for family in [
+        usvg::fontdb::Family::Serif,
+        usvg::fontdb::Family::SansSerif,
+        usvg::fontdb::Family::Monospace,
+    ] {
+        assert!(
+            fontdb
+                .query(&usvg::fontdb::Query {
+                    families: &[family],
+                    ..Default::default()
+                })
+                .is_some(),
+            "generic PDF family has no installed face: {family:?}"
+        );
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1708,7 +1810,7 @@ fn exports_json_from_document_model() {
 
     assert_eq!(
         to_json(&document),
-        "{\"metadata\":{\"title\":\"sample\"},\"blocks\":[{\"type\":\"paragraph\",\"style\":null,\"inlines\":[{\"type\":\"text\",\"text\":\"hello\\n\\\"\",\"style\":null}]}],\"unknownStyles\":[],\"unknownObjects\":[],\"objectStreamCandidates\":[],\"objectFrameRecords\":[],\"objectEmbeddingFrames\":[],\"textCountRanges\":[],\"textControlBoundaries\":[],\"textBoundaryCandidates\":[],\"textParagraphBoundaryCandidates\":[],\"tableCandidates\":[],\"autoTextCandidates\":[],\"tocEntries\":[],\"pageMarks\":[],\"paperMarks\":[],\"rawStreams\":[],\"fonts\":[]}"
+        "{\"metadata\":{\"title\":\"sample\"},\"blocks\":[{\"type\":\"paragraph\",\"style\":null,\"inlines\":[{\"type\":\"text\",\"text\":\"hello\\n\\\"\",\"style\":null}]}],\"unknownStyles\":[],\"unknownObjects\":[],\"objectStreamCandidates\":[],\"objectFrameRecords\":[],\"objectEmbeddingFrames\":[],\"textCountRanges\":[],\"textControlBoundaries\":[],\"textBoundaryCandidates\":[],\"textParagraphBoundaryCandidates\":[],\"tableCandidates\":[],\"documentTextFlow\":null,\"englishJustificationCandidate\":null,\"autoTextCandidates\":[],\"tocEntries\":[],\"pageMarks\":[],\"paperMarks\":[],\"rawStreams\":[],\"fonts\":[]}"
     );
 }
 

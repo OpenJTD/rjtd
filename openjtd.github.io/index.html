@@ -376,7 +376,7 @@
 </div>
 
 <script type="module">
-import init, { HwpDocument } from './pkg/rjtd_wasm.js';
+import init, { JtdDocument } from './rjtd.mjs';
 
 let doc = null;
 let currentPage = 0;
@@ -402,6 +402,19 @@ function renderPage() {
   const svgContainer = document.getElementById('svg-container');
   try {
     svgContainer.innerHTML = doc.renderPageSvg(currentPage);
+    const renderedDoc = doc, page = currentPage;
+    if (typeof doc.renderPageSvgWithTextWidths === 'function') {
+      document.fonts.ready.then(() => {
+        if (doc !== renderedDoc || currentPage !== page || currentTab !== 'svg') return;
+        const runs = [...svgContainer.querySelectorAll('text[data-word-justification-width], text[data-text-advance-candidate]')];
+        if (!runs.length) return;
+        const units = Uint32Array.from(runs, run => Number(run.dataset.sourceUnitStart));
+        const widths = Float32Array.from(runs, run => run.getComputedTextLength());
+        svgContainer.innerHTML = renderedDoc.renderPageSvgWithTextWidths(page, units, widths);
+      }).catch(error => {
+        if (doc === renderedDoc && currentPage === page) setStatus(`エラー: ${error}`);
+      });
+    }
   } catch (e) {
     svgContainer.innerHTML = `<p style="color:#c00;padding:16px">レンダリングエラー: ${e}</p>`;
   }
@@ -429,7 +442,12 @@ async function openFile(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   try {
     if (doc) { doc.free(); doc = null; }
-    doc = new HwpDocument(bytes);
+    doc = new JtdDocument(bytes);
+    if (typeof doc.setPrintDate === 'function') {
+      const now = new Date();
+      const date = `${String(now.getFullYear()).padStart(4, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+      doc.setPrintDate(date);
+    }
     doc.setFileName(file.name);
     totalPages = doc.pageCount();
     currentPage = 0;

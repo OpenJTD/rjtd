@@ -81,47 +81,60 @@ scripts/regenerate-pdf-output.sh
 
 ## Documentation
 
-- [`rjtd/README.md`](rjtd/README.md) describes the `rjtd` Rust workspace, CLI,
-  exporter, and diagnostic command surface.
-- [`openjtd-spec/README.md`](openjtd-spec/README.md) indexes the specification work and
-  RFC process.
-- [`docs/CHARTER.md`](docs/CHARTER.md) defines the long-term vision and research policy.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) defines engine layers and model boundaries.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) owns the current milestone summary, next
-  priorities, and completion criteria.
-- [`TODO.md`](TODO.md) retains the detailed backlog and historical experiments;
-  completed diagnostic tasks do not imply decoded format semantics.
-- [`rjtd-testdata/README.md`](rjtd-testdata/README.md) explains fixture provenance
-  and the distinction between portable checks and local reference validation.
+Start with feature status, the latest validation checkpoint, and TODO. Each
+document below owns one kind of information; link to that owner when updating
+another page instead of copying its task list or results.
+
+| Question | Maintained document |
+| --- | --- |
+| What works, and within which limits? | [Feature status](docs/FEATURE-STATUS.md) |
+| What was actually checked? | [Validation](docs/VALIDATION.md#latest-checkpoint-2026-10-18) |
+| What should be done next? | [TODO](TODO.md); [roadmap](docs/ROADMAP.md) owns sequence and acceptance criteria |
+| What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
+| How are the workspace and CLI used? | [Workspace guide](rjtd/README.md); [CLI diagnostics](rjtd/docs/CLI-DIAGNOSTICS.md) |
+| How are interpretation checks reproduced? | [Fixture guide](rjtd-testdata/README.md); [minimum interpretation set](rjtd-testdata/INTERPRETATION.md) |
+| Where are format claims and implementation evidence? | [Local format drafts](openjtd-spec/README.md); [research index](rjtd/docs/research/README.md) |
+
+Keep current capability statements and task status in their owners. Dated
+validation checkpoints and preserved research/backlog records retain their
+original evidence, counts, unresolved hypotheses, and counterexamples; their
+historical claims are not refreshed by a move or a newer successful check.
+The [research index](rjtd/docs/research/README.md) distinguishes active profiles
+from historical records.
+
+Future shared consolidation belongs in [OpenJTD/spec](https://github.com/OpenJTD/spec)
+with claim-level evidence and review. Local format drafts and implementation
+records remain separate until that review; their matching numbers do not make
+them duplicate specifications to merge mechanically. Shared policy and corpus
+rights stay with their owning repositories.
 
 ## Design Reference
 
-OpenJTD's repository layout and engine boundaries take inspiration from the
-`rhwp` project. JTD source evidence governs its internal model; full rhwp Studio
-compatibility is not a required milestone. See the
-[rhwp reference and integration scope](docs/RHWP-COMPATIBILITY.md).
+JTD source data and reproducible observations govern the model and behavior.
+Other office implementations may be consulted when useful and permitted;
+their architecture, addressing, dependencies, and API coverage are not project
+requirements. See the [architecture](docs/ARCHITECTURE.md) for interpretation,
+rendering, and application boundaries.
 
 ## Project Status
 
-OpenJTD is in the reverse-engineering and component-building stage. It is not
-yet a complete JTD rendering engine or editor, and the `rjtd` APIs, data model,
-and diagnostic commands may still change.
+The development tree provides bounded reading/rendering profiles and basic
+body editing; general layout fidelity and structure-preserving editing/save
+remain unfinished. The dated registry release and the current development
+checkout may differ. See [feature status](docs/FEATURE-STATUS.md) for capability
+scope and [validation](docs/VALIDATION.md) for experiments and divergences.
 
-Text extraction works for observed files, but full paragraph semantics, layout
-fidelity, styles, tables, ruby annotations, images, and native editing behavior
-are incomplete. PDF and SVG combine text-oriented fallback layout with limited
-source- or reference-backed projections; native layout fidelity is not guaranteed.
-Basic body-text editing exists, but structure-preserving editing and saving
-back to JTD remain unfinished.
-
-The next goal is reproducible reading and rendering of horizontal body text and
-a simple table on one page. See the [roadmap](docs/ROADMAP.md#next-priorities) for
-acceptance criteria and the path toward broader layout and editing support.
+Interpretation/rendering separation is complete within the current model
+features. A [portable minimum interpretation set](rjtd-testdata/INTERPRETATION.md)
+now runs without private inputs. Next work expands native/version evidence,
+resolves remaining source rules, and builds structure-preserving editing/save.
+See the [roadmap](docs/ROADMAP.md).
 
 ## Translations
 
 English is the default documentation language. Japanese translations use
-`*.ja.md`.
+`*.ja.md`. Korean working translations use `*.ko.md` and remain ignored local
+files under the current repository policy; local updates do not publish them.
 
 ## Contributing and Security
 

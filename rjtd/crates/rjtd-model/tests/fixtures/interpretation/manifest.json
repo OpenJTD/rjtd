@@ -1,0 +1,74 @@
+{
+  "scope": "rjtd-local-interpretation-v1",
+  "license": "Apache-2.0",
+  "provenance": "Self-authored literal bytes and text, generated on 2026-10-18. No native application, imported document, external document bytes, or fonts were used. This is an implementation regression set, not a shared OpenJTD observation schema.",
+  "fixtures": [
+    {
+      "id": "marker-unicode",
+      "path": "marker-unicode.bin",
+      "sha256": "0409465d002d2b29ac4a52ca0dd8950ad5a693170b437fcfef590c082b523394",
+      "size_bytes": 30,
+      "kind": "synthetic-stream",
+      "authoring_version": null,
+      "recipe": "ASCII SsmgV.01, 001f marker, then UTF-16BE 始点 A😀B\\n終点. No trailing padding."
+    },
+    {
+      "id": "named-style-tail",
+      "path": "named-style-tail.bin",
+      "sha256": "c31ba40edb0a507719b300772969eb09f5e0bc634a7e759e6d92d58ff6c5011a",
+      "size_bytes": 40,
+      "kind": "synthetic-stream",
+      "authoring_version": null,
+      "recipe": "32-byte zero header with SsmgV.01 at 0, TextV.01 at 20, big-endian u32 length 2 at 28; append hex 001f0041001f0042."
+    }
+  ],
+  "checks": [
+    {
+      "id": "unicode-source-ranges",
+      "target": "portable_interpretation",
+      "test": "reads_portable_unicode_text_and_utf16_source_ranges",
+      "fixtures": ["marker-unicode"],
+      "expected": "Text 始点 A😀B\\n終点; one text entry at bytes [10,30), UTF-16 units [5,15), including a surrogate pair."
+    },
+    {
+      "id": "declared-content-boundary",
+      "target": "portable_interpretation",
+      "test": "excludes_portable_style_tail_from_declared_content",
+      "fixtures": ["named-style-tail"],
+      "expected": "Text A at bytes [34,36); declared units [16,18). Counterexample: the B marker outside that range must not become body text."
+    },
+    {
+      "id": "owned-source-and-unknown-data",
+      "target": "portable_interpretation",
+      "test": "preserves_portable_source_flow_and_unknown_auxiliary_bytes",
+      "fixtures": ["named-style-tail"],
+      "expected": "Wrap the stream and literal ff0055 /Footnote bytes in a synthetic CFB using the existing cfb dev dependency. Retain these supported streams verbatim, source text/ranges, and the absence of unproven page/bookmark/note candidates. The CFB is not native-authored JTD; arbitrary unrecognized CFB streams are outside this retention check."
+    },
+    {
+      "id": "source-style-units",
+      "target": "source_inspection",
+      "test": "source_style_inspection_retains_units_font_identity_and_raw_data",
+      "fixtures": [],
+      "expected": "Existing styled_document() literal-byte recipe retains A😀B, mm100 size 370, font index 2/MS Mincho, raw data, and bounded flags. Font identity is inspected without loading a font."
+    },
+    {
+      "id": "ambiguous-source-counterexamples",
+      "target": "source_inspection",
+      "test": "source_style_inspection_rejects_inconsistent_outside_and_ambiguous_spans",
+      "fixtures": [],
+      "expected": "Existing styled_document() recipe rejects inconsistent/outside/empty spans and duplicate DocumentText streams instead of selecting an arbitrary source."
+    },
+    {
+      "id": "no-invented-layout",
+      "target": "source_inspection",
+      "test": "source_queries_do_not_invent_layout_or_discard_unknown_records",
+      "fixtures": [],
+      "expected": "Existing plain-text model plus literal ff0055 unknown style has no source page/layout candidates and is unchanged by read-only queries."
+    }
+  ],
+  "unsupported": [
+    "Native layout/PDF fidelity and cross-version applicability",
+    "Note-area placement/separators, general Japanese tracking, bookmark navigation, inline image baseline",
+    "Structure-preserving editing, JTD serialization and save/reopen"
+  ]
+}

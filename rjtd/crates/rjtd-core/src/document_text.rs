@@ -314,6 +314,7 @@ pub struct DocumentTextPayload {
     bytes: Vec<u8>,
     parsed_text: ParsedDocumentText,
     text: String,
+    decompressed_container: Option<Vec<u8>>,
 }
 
 impl DocumentTextPayload {
@@ -328,6 +329,7 @@ impl DocumentTextPayload {
             bytes,
             parsed_text,
             text,
+            decompressed_container: None,
         }
     }
 
@@ -337,6 +339,17 @@ impl DocumentTextPayload {
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// Validated inner CFB already reached by the shared decompression budget.
+    /// Model loaders can reuse it for auxiliary streams without another decode.
+    pub fn decompressed_container(&self) -> Option<&[u8]> {
+        self.decompressed_container.as_deref()
+    }
+
+    /// Transfers the already decoded inner CFB without copying or decompressing it again.
+    pub fn into_decompressed_container(self) -> Option<Vec<u8>> {
+        self.decompressed_container
     }
 
     pub fn parsed_text(&self) -> &ParsedDocumentText {
@@ -405,11 +418,9 @@ fn read_compressed_or_embedded_document_text(
     let inner_document = decompress_just_compressed_document_with_budget(&stream, budget)?;
     let bytes = read_cfb_stream(&inner_document, DOCUMENT_TEXT_PATH)?;
     let parsed_text = parse_document_text(&bytes);
-    Ok(DocumentTextPayload::new(
-        DOCUMENT_TEXT_PATH,
-        bytes,
-        parsed_text,
-    ))
+    let mut payload = DocumentTextPayload::new(DOCUMENT_TEXT_PATH, bytes, parsed_text);
+    payload.decompressed_container = Some(inner_document);
+    Ok(payload)
 }
 
 pub fn has_embedded_document_text(data: &[u8]) -> bool {
@@ -606,7 +617,7 @@ fn parse_document_text_range(
                 elements.push(DocumentTextElement::ControlBoundary(
                     DocumentTextControl::new(code),
                 ));
-                reading_text = code == TEXT_ROW_DELIMITER;
+                reading_text = code == TEXT_ROW_DELIMITER || (code == 0x000c && range.is_some());
             }
         }
 
@@ -685,7 +696,7 @@ fn map_document_text_range(data: &[u8], range: Option<std::ops::Range<usize>>) -
             } else {
                 push_map_run(&mut entries, &mut run, run_start, index);
                 push_map_control(&mut entries, index, code);
-                reading_text = code == TEXT_ROW_DELIMITER;
+                reading_text = code == TEXT_ROW_DELIMITER || (code == 0x000c && range.is_some());
             }
         }
 
@@ -1246,6 +1257,36 @@ mod tests {
             "should contain 'sto' but got: {text:?}"
         );
         assert!(text.contains('て'), "should contain 'て' but got: {text:?}");
+    }
+
+    #[test]
+    fn preserves_named_text_after_explicit_page_boundaries_without_unbounded_salvage() {
+        let units = "PAGE-A\u{c}PAGE-B\u{c}PAGE-C"
+            .encode_utf16()
+            .collect::<Vec<_>>();
+        let bytes = text_segment_fixture(&units, 1);
+        assert_eq!(extract_document_text(&bytes), "PAGE-APAGE-BPAGE-C");
+        let map = map_document_text(&bytes);
+        assert_eq!(
+            map.entries()
+                .iter()
+                .filter(|entry| entry.kind() == DocumentTextMapKind::TextRun)
+                .map(|entry| entry.text())
+                .collect::<Vec<_>>(),
+            ["PAGE-A", "PAGE-B", "PAGE-C"]
+        );
+        assert_eq!(
+            map.entries()
+                .iter()
+                .filter(|entry| entry.code() == Some(12))
+                .count(),
+            2
+        );
+        let mut unnamed = vec![0, 0x1f];
+        for unit in units {
+            unnamed.extend(unit.to_be_bytes());
+        }
+        assert_eq!(extract_document_text(&unnamed), "PAGE-A");
     }
 
     fn text_segment_fixture(content: &[u16], segment_count: u16) -> Vec<u8> {

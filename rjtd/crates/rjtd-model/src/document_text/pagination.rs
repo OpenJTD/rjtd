@@ -6,6 +6,9 @@ pub(crate) fn paginate_document_text(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> Vec<Vec<PageTextLine>> {
+    if let Some(plan) = native_page_line_plan(document, layout, writing_mode) {
+        return native_pages_from_plan(document, &plan);
+    }
     let wrap_columns = layout.wrap_columns(writing_mode);
     let lines_per_page = layout.lines_per_page(writing_mode);
     let forced_breaks = projected_page_breaks(document);
@@ -277,20 +280,6 @@ pub(crate) fn paginate_selected_paragraphs(
     }
 
     pages
-}
-
-pub(crate) fn paragraph_text(paragraph: &Paragraph) -> String {
-    let mut text = String::new();
-
-    for inline in paragraph.inlines() {
-        match inline {
-            Inline::Text(run) => text.push_str(run.text()),
-            Inline::Ruby(ruby) => text.push_str(ruby.base_text()),
-            Inline::Unknown(_) => {}
-        }
-    }
-
-    text
 }
 
 pub(crate) fn wrap_text_line(

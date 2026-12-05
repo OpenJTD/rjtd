@@ -20,7 +20,15 @@ impl<'a> DocumentTextSourceSpans<'a> {
         while let Some(entry) = self.entries.get(self.index) {
             self.index += 1;
             if entry.kind() == kind && (text.is_empty() || entry.text() == text) {
-                return Some(TextSourceSpan::from_document_text_entry(entry));
+                let span = TextSourceSpan::from_document_text_entry(entry);
+                if kind == DocumentTextMapKind::InlineText {
+                    let length = span.unit_end().checked_sub(span.unit_start())?;
+                    if length != entry.text().encode_utf16().count().checked_add(2)? {
+                        return None;
+                    }
+                    return Some(span.subspan_by_units(1, length - 1));
+                }
+                return Some(span);
             }
         }
         None
@@ -382,6 +390,7 @@ pub(crate) fn range_visible_text(
         .collect()
 }
 
+#[cfg(feature = "rendering")]
 pub(crate) fn range_overlaps_entry_for_basis(
     entry: &DocumentTextMapEntry,
     start: usize,
@@ -395,6 +404,7 @@ pub(crate) fn range_overlaps_entry_for_basis(
     entry_start < end && entry_end > start
 }
 
+#[cfg(feature = "rendering")]
 pub(crate) fn entry_range_for_basis(
     entry: &DocumentTextMapEntry,
     basis: TextCountRangeOverlapBasis,
@@ -590,4 +600,35 @@ pub(crate) fn preview_text(text: &str, max_chars: usize) -> String {
         preview.push_str("...");
     }
     preview
+}
+pub(crate) fn is_short_chapter_title(text: &str) -> bool {
+    if text.chars().count() > 32 {
+        return false;
+    }
+    let Some((prefix, suffix)) = text.split_once('、') else {
+        return false;
+    };
+    !prefix.is_empty() && !suffix.trim().is_empty() && prefix.chars().all(is_japanese_number_char)
+}
+
+pub(crate) fn is_japanese_number_char(character: char) -> bool {
+    matches!(
+        character,
+        '〇' | '零'
+            | '一'
+            | '二'
+            | '三'
+            | '四'
+            | '五'
+            | '六'
+            | '七'
+            | '八'
+            | '九'
+            | '十'
+            | '百'
+            | '千'
+            | '壱'
+            | '弐'
+            | '参'
+    )
 }

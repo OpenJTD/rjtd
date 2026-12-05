@@ -3,6 +3,9 @@ use crate::{Error, Result};
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
+mod patch;
+pub use patch::{CfbStreamPatch, patch_cfb_stream_by_id_with_limit};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Container {
     entries: Vec<ContainerEntry>,
@@ -204,6 +207,37 @@ impl CfbDirectoryEntry {
     }
 }
 
+/// Logical bytes recovered from one physical directory slot, without interpreting them.
+///
+/// A damaged chain can yield only a prefix. Consult [`Self::is_complete`] before
+/// treating these bytes as the entire declared stream; the original CFB remains
+/// necessary to preserve damaged sectors, padding and directory metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CfbStreamSnapshot {
+    directory_entry: CfbDirectoryEntry,
+    bytes: Vec<u8>,
+    chain_status: StreamChainStatus,
+}
+
+impl CfbStreamSnapshot {
+    pub fn directory_entry(&self) -> &CfbDirectoryEntry {
+        &self.directory_entry
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn chain_status(&self) -> StreamChainStatus {
+        self.chain_status
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.chain_status == StreamChainStatus::Complete
+            && self.bytes.len() as u64 == self.directory_entry.size()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamStorage {
     Mini,
@@ -360,6 +394,7 @@ pub enum StreamChainStatus {
     Cycle,
     FatMissing,
     OutOfRange,
+    InvalidTerminator,
 }
 
 impl StreamChainStatus {
@@ -370,6 +405,7 @@ impl StreamChainStatus {
             Self::Cycle => "cycle",
             Self::FatMissing => "fat-missing",
             Self::OutOfRange => "out-of-range",
+            Self::InvalidTerminator => "invalid-terminator",
         }
     }
 }
@@ -478,25 +514,69 @@ pub fn inspect_cfb_directory(data: &[u8]) -> Result<Vec<CfbDirectoryEntry>> {
         .collect())
 }
 
+/// Reads a stream by physical directory ID, including duplicate or missing names.
+///
+/// `max_bytes` limits the recovered logical payload allocation, not the input or
+/// CFB inspection overhead. Callers must separately bound `data`. The limit is
+/// checked before allocating the payload; damaged chains retain their status.
+pub fn read_cfb_stream_by_id_with_limit(
+    data: &[u8],
+    directory_id: usize,
+    max_bytes: usize,
+) -> Result<CfbStreamSnapshot> {
+    let compound = LenientCfb::open(data)?;
+    let entry = compound
+        .entries
+        .get(directory_id)
+        .filter(|entry| entry.object_type == CfbObjectType::Stream)
+        .ok_or_else(|| Error::NotFound(format!("stream directory ID {directory_id}")))?;
+    let chain = compound.stream_chain_at(compound.stream_location_for_entry(entry));
+    let recovered_size = entry.size.min(chain.capacity_bytes() as u64) as usize;
+    if recovered_size > max_bytes {
+        return Err(Error::ResourceLimit {
+            resource: "CFB stream snapshot bytes",
+            limit: max_bytes,
+            actual: recovered_size,
+        });
+    }
+    let source = match chain.location().storage() {
+        StreamStorage::Mini => &compound.mini_stream,
+        StreamStorage::Regular => &compound.data,
+    };
+    let mut bytes = Vec::with_capacity(recovered_size);
+    for sector in chain.sectors() {
+        let remaining = recovered_size - bytes.len();
+        if remaining == 0 {
+            break;
+        }
+        let count = remaining.min(sector.byte_len());
+        bytes.extend_from_slice(&source[sector.byte_offset()..sector.byte_offset() + count]);
+    }
+    Ok(CfbStreamSnapshot {
+        directory_entry: CfbDirectoryEntry::from_lenient(directory_id, entry),
+        bytes,
+        chain_status: chain.status(),
+    })
+}
+
 pub fn inspect_cfb_overview(data: &[u8]) -> Result<CfbOverview> {
     LenientCfb::open(data).map(|compound| compound.overview)
 }
 
 fn inspect_cfb_entries_strict(data: &[u8]) -> Result<Vec<ContainerEntry>> {
     let compound = open_cfb(data)?;
-
-    let mut entries = compound
-        .walk()
-        .filter(|entry| !entry.is_root())
-        .map(|entry| {
-            let kind = if entry.is_stream() {
-                EntryKind::Stream
-            } else {
-                EntryKind::Storage
-            };
-            ContainerEntry::new(normalized_path(entry.path()), entry.len(), kind)
-        })
-        .collect::<Vec<_>>();
+    let mut entries = Vec::new();
+    let mut path_bytes = 0;
+    for entry in compound.walk().filter(|entry| !entry.is_root()) {
+        let path = normalized_path(entry.path());
+        reserve_path_bytes(&mut path_bytes, path.len(), data.len().saturating_mul(8))?;
+        let kind = if entry.is_stream() {
+            EntryKind::Stream
+        } else {
+            EntryKind::Storage
+        };
+        entries.push(ContainerEntry::new(path, entry.len(), kind));
+    }
 
     entries.sort_by(|left, right| left.path().cmp(right.path()));
     Ok(entries)
@@ -618,9 +698,11 @@ impl LenientCfb {
             return Err(Error::InvalidData("not a CFB file".into()));
         }
 
-        let sector_size = 1usize
-            .checked_shl(read_u16_le(data, 30)? as u32)
-            .ok_or_else(|| Error::InvalidData("invalid CFB sector size".into()))?;
+        let sector_shift = read_u16_le(data, 30)?;
+        if !matches!(sector_shift, 9 | 12) || read_u16_le(data, 32)? != 6 {
+            return Err(Error::InvalidData("unsupported CFB sector geometry".into()));
+        }
+        let sector_size = 1usize << sector_shift;
         let fat_sector_count = read_u32_le(data, 44)? as usize;
         let first_directory_sector = read_u32_le(data, 48)?;
         let mini_stream_cutoff = read_u32_le(data, 56)?;
@@ -636,12 +718,19 @@ impl LenientCfb {
             first_difat_sector,
             difat_sector_count,
         );
+        let mut unique_fat_sectors = HashSet::new();
+        if fat_sector_ids
+            .iter()
+            .any(|id| !unique_fat_sectors.insert(*id))
+        {
+            return Err(Error::InvalidData("duplicate CFB FAT sector IDs".into()));
+        }
         let fat = read_fat(data, sector_size, &fat_sector_ids);
         let directory_chain = collect_sector_ids(&fat, first_directory_sector, None);
         let directory_data =
             read_sector_chain(data, &fat, first_directory_sector, sector_size, None);
         let mut entries = parse_directory_entries(&directory_data)?;
-        assign_directory_paths(&mut entries);
+        assign_directory_paths(&mut entries, data.len().saturating_mul(8))?;
 
         let (mini_fat, mini_fat_chain) = if mini_fat_sector_count > 0
             && first_mini_fat_sector != Self::END_OF_CHAIN
@@ -757,25 +846,33 @@ impl LenientCfb {
                         .is_some_and(|candidate| candidate == normalized)
             })
             .ok_or_else(|| Error::NotFound(format!("stream `{path}`")))?;
+        Ok(self.stream_location_for_entry(entry))
+    }
+
+    fn stream_location_for_entry(&self, entry: &LenientDirectoryEntry) -> StreamLocation {
         let storage = if entry.size < self.mini_stream_cutoff as u64 {
             StreamStorage::Mini
         } else {
             StreamStorage::Regular
         };
 
-        Ok(StreamLocation::new(
-            entry.path.clone().unwrap_or_else(|| normalized.clone()),
+        StreamLocation::new(
+            entry.path.clone().unwrap_or_default(),
             entry.size,
             entry.start_sector,
             storage,
             self.mini_stream_cutoff,
             self.mini_stream.len(),
             self.mini_fat.len(),
-        ))
+        )
     }
 
     fn stream_chain(&self, path: &str) -> Result<StreamSectorChain> {
         let location = self.stream_location(path)?;
+        Ok(self.stream_chain_at(location))
+    }
+
+    fn stream_chain_at(&self, location: StreamLocation) -> StreamSectorChain {
         let (sector_size, sectors, status) = match location.storage() {
             StreamStorage::Mini => {
                 let sector_size = 64;
@@ -805,12 +902,7 @@ impl LenientCfb {
             }
         };
 
-        Ok(StreamSectorChain::new(
-            location,
-            sector_size,
-            sectors,
-            status,
-        ))
+        StreamSectorChain::new(location, sector_size, sectors, status)
     }
 }
 
@@ -863,8 +955,9 @@ fn read_difat_sector_ids(
     }
 
     let mut sector_id = first_difat_sector;
+    let mut visited = HashSet::new();
     for _ in 0..difat_sector_count {
-        if !is_real_sector(sector_id) {
+        if !is_real_sector(sector_id) || !visited.insert(sector_id) {
             break;
         }
         let Some(offset) = sector_offset(data, sector_id, sector_size) else {
@@ -951,7 +1044,9 @@ fn read_mini_sector_chain(
         if !visited.insert(sector_id) {
             break;
         }
-        let offset = sector_id as usize * MINI_SECTOR_SIZE;
+        let Some(offset) = (sector_id as usize).checked_mul(MINI_SECTOR_SIZE) else {
+            break;
+        };
         let Some(end) = offset.checked_add(MINI_SECTOR_SIZE) else {
             break;
         };
@@ -983,6 +1078,9 @@ fn collect_sector_chain(
     let mut sector_id = start_sector;
     let mut visited = HashSet::new();
     while is_real_sector(sector_id) {
+        if matches!(sector_id, 0xffff_fffc | 0xffff_fffd) {
+            return (sectors, StreamChainStatus::InvalidTerminator);
+        }
         if !visited.insert(sector_id) {
             return (sectors, StreamChainStatus::Cycle);
         }
@@ -997,7 +1095,9 @@ fn collect_sector_chain(
     }
 
     let capacity = (sectors.len() as u64).saturating_mul(sector_size as u64);
-    let status = if capacity >= declared_size {
+    let status = if sector_id != LenientCfb::END_OF_CHAIN {
+        StreamChainStatus::InvalidTerminator
+    } else if capacity >= declared_size {
         StreamChainStatus::Complete
     } else {
         StreamChainStatus::Truncated
@@ -1014,6 +1114,9 @@ fn collect_sector_ids(
     let mut sector_id = start_sector;
     let mut visited = HashSet::new();
     while is_real_sector(sector_id) {
+        if matches!(sector_id, 0xffff_fffc | 0xffff_fffd) {
+            return CfbSectorChain::new(sectors, StreamChainStatus::InvalidTerminator);
+        }
         if !visited.insert(sector_id) {
             return CfbSectorChain::new(sectors, StreamChainStatus::Cycle);
         }
@@ -1027,7 +1130,14 @@ fn collect_sector_ids(
         }
     }
 
-    CfbSectorChain::new(sectors, StreamChainStatus::Complete)
+    CfbSectorChain::new(
+        sectors,
+        if sector_id == LenientCfb::END_OF_CHAIN {
+            StreamChainStatus::Complete
+        } else {
+            StreamChainStatus::InvalidTerminator
+        },
+    )
 }
 
 fn parse_directory_entries(data: &[u8]) -> Result<Vec<LenientDirectoryEntry>> {
@@ -1096,14 +1206,24 @@ fn parse_directory_entries(data: &[u8]) -> Result<Vec<LenientDirectoryEntry>> {
     Ok(entries)
 }
 
-fn assign_directory_paths(entries: &mut [LenientDirectoryEntry]) {
+fn assign_directory_paths(
+    entries: &mut [LenientDirectoryEntry],
+    max_path_bytes: usize,
+) -> Result<()> {
     let root_index = entries
         .iter()
         .position(|entry| entry.object_type == CfbObjectType::Root)
         .unwrap_or(0);
     let root_child = entries[root_index].child_id;
     let mut visited = HashSet::new();
-    assign_child_tree_paths(entries, root_child, "", &mut visited);
+    let mut used_path_bytes = 0;
+    assign_child_tree_paths(
+        entries,
+        root_child,
+        &mut visited,
+        max_path_bytes,
+        &mut used_path_bytes,
+    )?;
 
     for entry in entries {
         if entry.path.is_none()
@@ -1113,44 +1233,78 @@ fn assign_directory_paths(entries: &mut [LenientDirectoryEntry]) {
             )
             && !entry.name.is_empty()
         {
+            reserve_path_bytes(&mut used_path_bytes, 1 + entry.name.len(), max_path_bytes)?;
             entry.path = Some(format!("/{}", entry.name));
         }
     }
+    Ok(())
 }
 
 fn assign_child_tree_paths(
     entries: &mut [LenientDirectoryEntry],
     entry_id: u32,
-    parent_path: &str,
     visited: &mut HashSet<u32>,
-) {
-    if !is_real_sector(entry_id) || entry_id as usize >= entries.len() || !visited.insert(entry_id)
-    {
-        return;
+    max_path_bytes: usize,
+    used_path_bytes: &mut usize,
+) -> Result<()> {
+    // Preserve the former left/node/child/right traversal without using the call
+    // stack for attacker-controlled sibling/storage depth. Parent indices avoid
+    // retaining a separate path string for each pending traversal frame.
+    enum Visit {
+        Enter(u32, Option<usize>),
+        Assign(usize, Option<usize>),
     }
-
-    let index = entry_id as usize;
-    let left_id = entries[index].left_id;
-    let right_id = entries[index].right_id;
-    let child_id = entries[index].child_id;
-    assign_child_tree_paths(entries, left_id, parent_path, visited);
-
-    if matches!(
-        entries[index].object_type,
-        CfbObjectType::Storage | CfbObjectType::Stream
-    ) {
-        let path = if parent_path.is_empty() {
-            format!("/{}", entries[index].name)
-        } else {
-            format!("{parent_path}/{}", entries[index].name)
-        };
-        entries[index].path = Some(path.clone());
-        if entries[index].object_type == CfbObjectType::Storage {
-            assign_child_tree_paths(entries, child_id, &path, visited);
+    let mut pending = vec![Visit::Enter(entry_id, None)];
+    while let Some(visit) = pending.pop() {
+        match visit {
+            Visit::Enter(id, parent) => {
+                if !is_real_sector(id) || id as usize >= entries.len() || !visited.insert(id) {
+                    continue;
+                }
+                let index = id as usize;
+                pending.push(Visit::Assign(index, parent));
+                pending.push(Visit::Enter(entries[index].left_id, parent));
+            }
+            Visit::Assign(index, parent) => {
+                pending.push(Visit::Enter(entries[index].right_id, parent));
+                if matches!(
+                    entries[index].object_type,
+                    CfbObjectType::Storage | CfbObjectType::Stream
+                ) {
+                    let parent_path = parent
+                        .and_then(|id| entries[id].path.as_deref())
+                        .unwrap_or("");
+                    let size = parent_path
+                        .len()
+                        .saturating_add(1)
+                        .saturating_add(entries[index].name.len());
+                    reserve_path_bytes(used_path_bytes, size, max_path_bytes)?;
+                    entries[index].path = Some(format!("{parent_path}/{}", entries[index].name));
+                    if entries[index].object_type == CfbObjectType::Storage {
+                        pending.push(Visit::Enter(entries[index].child_id, Some(index)));
+                    }
+                }
+            }
         }
     }
+    Ok(())
+}
 
-    assign_child_tree_paths(entries, right_id, parent_path, visited);
+fn reserve_path_bytes(used: &mut usize, size: usize, limit: usize) -> Result<()> {
+    let actual = used.checked_add(size).ok_or(Error::ResourceLimit {
+        resource: "CFB directory path bytes",
+        limit,
+        actual: usize::MAX,
+    })?;
+    if actual > limit {
+        return Err(Error::ResourceLimit {
+            resource: "CFB directory path bytes",
+            limit,
+            actual,
+        });
+    }
+    *used = actual;
+    Ok(())
 }
 
 fn read_u16_le(data: &[u8], offset: usize) -> Result<u16> {
@@ -1209,7 +1363,7 @@ mod tests {
         CfbDirectoryEntryKind, CfbEntryReadMode, ContainerEntry, EntryKind, StreamChainStatus,
         StreamStorage, inspect_cfb_directory, inspect_cfb_entries, inspect_cfb_entries_with_mode,
         inspect_cfb_overview, inspect_cfb_stream_chain, inspect_cfb_stream_location, open_cfb,
-        read_cfb_stream, read_u32_le, sector_offset,
+        read_cfb_stream, read_cfb_stream_by_id_with_limit, read_u32_le, sector_offset,
     };
     use std::io::{Cursor, Write};
 
@@ -1425,5 +1579,233 @@ mod tests {
         let error = read_cfb_stream(&tiny_cfb(), "/Missing").unwrap_err();
 
         assert!(error.to_string().contains("not found"));
+    }
+
+    #[test]
+    fn reads_stream_snapshots_by_id_with_exact_payload_limits() {
+        let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        for (path, bytes) in [
+            ("/Mini", vec![1; 65]),
+            ("/Regular", vec![2; 5000]),
+            ("/Empty", vec![]),
+        ] {
+            compound
+                .create_stream(path)
+                .unwrap()
+                .write_all(&bytes)
+                .unwrap();
+        }
+        let bytes = compound.into_inner().into_inner();
+        let entries = inspect_cfb_directory(&bytes).unwrap();
+        for (name, expected) in [
+            ("Mini", vec![1; 65]),
+            ("Regular", vec![2; 5000]),
+            ("Empty", vec![]),
+        ] {
+            let entry = entries.iter().find(|entry| entry.name() == name).unwrap();
+            let snapshot =
+                read_cfb_stream_by_id_with_limit(&bytes, entry.id(), expected.len()).unwrap();
+            assert_eq!(snapshot.directory_entry(), entry);
+            assert_eq!(snapshot.bytes(), expected);
+            assert!(snapshot.is_complete());
+            if !expected.is_empty() {
+                assert!(matches!(
+                    read_cfb_stream_by_id_with_limit(&bytes, entry.id(), expected.len() - 1),
+                    Err(crate::Error::ResourceLimit { .. })
+                ));
+            }
+        }
+        for id in [0, usize::MAX] {
+            assert!(matches!(
+                read_cfb_stream_by_id_with_limit(&bytes, id, 0),
+                Err(crate::Error::NotFound(_))
+            ));
+        }
+        assert!(read_cfb_stream_by_id_with_limit(b"invalid", 0, 0).is_err());
+    }
+
+    #[test]
+    fn reads_duplicate_nameless_and_unreachable_streams_without_path_lookup() {
+        let mut bytes = tiny_cfb();
+        let entries = inspect_cfb_directory(&bytes).unwrap();
+        let doc = entries.iter().find(|e| e.name() == "DocInfo").unwrap();
+        let section = entries.iter().find(|e| e.name() == "Section0").unwrap();
+        let segment = entries
+            .iter()
+            .find(|e| e.name().ends_with("SegmentInformation"))
+            .unwrap();
+        let sector_size = 1usize << u16::from_le_bytes([bytes[30], bytes[31]]);
+        let directory =
+            sector_offset(&bytes, read_u32_le(&bytes, 48).unwrap(), sector_size).unwrap();
+        // Detach the root tree, then give two orphaned streams identical names.
+        bytes[directory + 76..directory + 80].copy_from_slice(&u32::MAX.to_le_bytes());
+        let doc_offset = directory + doc.id() * 128;
+        let section_offset = directory + section.id() * 128;
+        let name = bytes[doc_offset..doc_offset + 66].to_vec();
+        bytes[section_offset..section_offset + 66].copy_from_slice(&name);
+        let segment_offset = directory + segment.id() * 128;
+        bytes[segment_offset..segment_offset + 66].fill(0);
+        let modified = inspect_cfb_directory(&bytes).unwrap();
+        assert_eq!(modified[doc.id()].path(), modified[section.id()].path());
+        assert_eq!(modified[segment.id()].path(), None);
+        for (id, expected) in [
+            (doc.id(), b"doc".as_slice()),
+            (section.id(), b"hello"),
+            (segment.id(), b"segment"),
+        ] {
+            let snapshot = read_cfb_stream_by_id_with_limit(&bytes, id, expected.len()).unwrap();
+            assert_eq!(snapshot.bytes(), expected);
+            assert!(snapshot.is_complete());
+        }
+    }
+
+    #[test]
+    fn reports_damaged_chains_and_limits_recovery_to_reachable_bytes() {
+        let original = cfb_with_duplicate_fat_pointer();
+        let entry = inspect_cfb_directory(&original)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name() == "A")
+            .unwrap();
+        let sector_size = 1usize << u16::from_le_bytes([original[30], original[31]]);
+        let fat_offset = fat_entry_offset(&original, sector_size, entry.start_sector());
+        for (next, status, recovered) in [
+            (entry.start_sector(), StreamChainStatus::Cycle, sector_size),
+            (
+                super::LenientCfb::END_OF_CHAIN,
+                StreamChainStatus::Truncated,
+                sector_size,
+            ),
+            (u32::MAX - 8, StreamChainStatus::OutOfRange, sector_size),
+        ] {
+            let mut bytes = original.clone();
+            bytes[fat_offset..fat_offset + 4].copy_from_slice(&next.to_le_bytes());
+            let snapshot = read_cfb_stream_by_id_with_limit(&bytes, entry.id(), recovered).unwrap();
+            assert_eq!(snapshot.chain_status(), status);
+            assert_eq!(snapshot.bytes(), vec![b'a'; recovered]);
+            assert!(!snapshot.is_complete());
+            assert!(matches!(
+                read_cfb_stream_by_id_with_limit(&bytes, entry.id(), recovered - 1),
+                Err(crate::Error::ResourceLimit { .. })
+            ));
+        }
+        // A huge declared size must not cause a huge allocation (even on 32-bit targets).
+        let mut bytes = original;
+        let directory =
+            sector_offset(&bytes, read_u32_le(&bytes, 48).unwrap(), sector_size).unwrap();
+        let size_offset = directory + entry.id() * 128 + 120;
+        bytes[size_offset..size_offset + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(matches!(
+            read_cfb_stream_by_id_with_limit(&bytes, entry.id(), 16),
+            Err(crate::Error::ResourceLimit { .. })
+        ));
+    }
+
+    #[test]
+    fn reports_reserved_fat_markers_instead_of_complete_chains() {
+        let original = cfb_with_duplicate_fat_pointer();
+        let entry = inspect_cfb_directory(&original)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name() == "A")
+            .unwrap();
+        let size = 1usize << u16::from_le_bytes([original[30], original[31]]);
+        let chain = inspect_cfb_stream_chain(&original, "/A").unwrap();
+        let last = chain.sectors().last().unwrap().sector_id();
+        for marker in [u32::MAX, u32::MAX - 2, u32::MAX - 3] {
+            let mut bytes = original.clone();
+            let offset = fat_entry_offset(&bytes, size, last);
+            bytes[offset..offset + 4].copy_from_slice(&marker.to_le_bytes());
+            let recovered = read_cfb_stream_by_id_with_limit(&bytes, entry.id(), 5000).unwrap();
+            assert_eq!(recovered.bytes(), vec![b'a'; 5000]);
+            assert_eq!(
+                recovered.chain_status(),
+                StreamChainStatus::InvalidTerminator
+            );
+            assert!(!recovered.is_complete());
+        }
+    }
+
+    #[test]
+    fn reconstructs_deep_sibling_trees_without_recursion_and_bounds_path_growth() {
+        let mut used_path_bytes = usize::MAX;
+        assert!(super::reserve_path_bytes(&mut used_path_bytes, 1, usize::MAX).is_err());
+        let entry = super::LenientDirectoryEntry {
+            name: "x".into(),
+            object_type: super::CfbObjectType::Stream,
+            left_id: u32::MAX,
+            right_id: u32::MAX,
+            child_id: u32::MAX,
+            start_sector: super::LenientCfb::END_OF_CHAIN,
+            size: 0,
+            path: None,
+        };
+        let mut entries = vec![entry; 20_001];
+        entries[0].object_type = super::CfbObjectType::Root;
+        entries[0].child_id = 1;
+        for (id, entry) in entries.iter_mut().enumerate().skip(1).take(19_999) {
+            entry.left_id = (id + 1) as u32;
+        }
+        super::assign_directory_paths(&mut entries, 40_000).unwrap();
+        assert!(entries[1..].iter().all(|e| e.path.as_deref() == Some("/x")));
+        for (id, entry) in entries.iter_mut().enumerate().skip(1) {
+            entry.path = None;
+            entry.left_id = u32::MAX;
+            entry.object_type = super::CfbObjectType::Storage;
+            entry.child_id = (id + 1) as u32;
+        }
+        assert!(matches!(
+            super::assign_directory_paths(&mut entries, 4096),
+            Err(crate::Error::ResourceLimit {
+                resource: "CFB directory path bytes",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn bounds_cyclic_difat_even_when_header_claims_billions_of_sectors() {
+        let mut bytes = tiny_cfb();
+        let size = inspect_cfb_overview(&bytes).unwrap().sector_size();
+        let id = (bytes.len() / size - 1) as u32;
+        let start = bytes.len();
+        bytes.extend(vec![0xff; size]);
+        bytes[start + size - 4..start + size].copy_from_slice(&id.to_le_bytes());
+        bytes[44..48].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[68..72].copy_from_slice(&id.to_le_bytes());
+        bytes[72..76].copy_from_slice(&u32::MAX.to_le_bytes());
+        // Recovery visits the reachable DIFAT sector once, regardless of the
+        // untrusted declared count, and can still read the original mini stream.
+        let recovered = super::LenientCfb::open(&bytes).unwrap();
+        assert_eq!(recovered.read_stream("/DocInfo").unwrap(), b"doc");
+    }
+
+    #[test]
+    fn rejects_duplicate_fat_sector_inventory_before_expanding_the_fat_table() {
+        let mut bytes = tiny_cfb();
+        let first = bytes[76..80].to_vec();
+        bytes[80..84].copy_from_slice(&first);
+        bytes[44..48].copy_from_slice(&2_u32.to_le_bytes());
+        assert!(
+            matches!(super::LenientCfb::open(&bytes), Err(crate::Error::InvalidData(message)) if message.contains("duplicate CFB FAT"))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_geometry_and_bounds_mini_sector_offsets() {
+        let original = tiny_cfb();
+        for shift in [0, 1, 2, 3, 8, 13, 63, u16::MAX] {
+            let mut bytes = original.clone();
+            bytes[30..32].copy_from_slice(&shift.to_le_bytes());
+            assert!(super::LenientCfb::open(&bytes).is_err());
+        }
+        for shift in [0, 1, 5, 7, u16::MAX] {
+            let mut bytes = original.clone();
+            bytes[32..34].copy_from_slice(&shift.to_le_bytes());
+            assert!(super::LenientCfb::open(&bytes).is_err());
+        }
+        // Must also terminate on 32-bit targets where multiplying this ID by
+        // the mini-sector size cannot fit in usize.
+        assert!(super::read_mini_sector_chain(&[0; 64], &[], u32::MAX - 8, 1).is_empty());
     }
 }

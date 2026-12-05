@@ -79,44 +79,49 @@ scripts/regenerate-pdf-output.sh
 
 ## ドキュメント
 
-- [`rjtd/README.ja.md`](rjtd/README.ja.md) は `rjtd` Rust ワークスペース、CLI、
-  エクスポータ、診断コマンド群を説明します。
-- [`openjtd-spec/README.ja.md`](openjtd-spec/README.ja.md) は仕様作業と RFC プロセスの
-  索引です。
-- [`docs/CHARTER.ja.md`](docs/CHARTER.ja.md) は長期ビジョンと研究方針を定義します。
-- [`docs/ARCHITECTURE.ja.md`](docs/ARCHITECTURE.ja.md) はエンジン層とモデルの境界を定義します。
-- [`docs/ROADMAP.ja.md`](docs/ROADMAP.ja.md) は現在のマイルストーン、次の優先順位、
-  完了条件を管理します。
-- [`TODO.ja.md`](TODO.ja.md) は詳細 backlog と過去の実験を保持します。
-  診断タスクの完了は形式の意味が解読されたことを意味しません。
-- [`rjtd-testdata/README.ja.md`](rjtd-testdata/README.ja.md) は fixture の来歴と、
-  portable な検査・ローカル参照検証の違いを説明します。
+まず機能状況、最新の検証 checkpoint、TODO を読みます。下記の各文書は一種類の情報を
+管理します。他のページでは task list や結果を複製せず、その管理文書へリンクします。
+
+| 確認したいこと | 管理文書 |
+| --- | --- |
+| 何が動き、どこまで対応するか | [機能状況](docs/FEATURE-STATUS.ja.md) |
+| 実際に何を検証したか | [検証](docs/VALIDATION.ja.md#最新-checkpoint-2026-10-18) |
+| 次に何をするか | [TODO](TODO.ja.md)。順序と完了条件は [roadmap](docs/ROADMAP.ja.md) |
+| project と code の境界 | [憲章](docs/CHARTER.ja.md)、[architecture](docs/ARCHITECTURE.ja.md) |
+| workspace と CLI の使い方 | [workspace guide](rjtd/README.ja.md)、[CLI 診断](rjtd/docs/CLI-DIAGNOSTICS.ja.md) |
+| 解釈検証の再現方法 | [fixture guide](rjtd-testdata/README.ja.md)、[最小解釈検証](rjtd-testdata/INTERPRETATION.ja.md) |
+| 形式主張と実装根拠の所在 | [local 形式 draft](openjtd-spec/README.ja.md)、[研究索引](rjtd/docs/research/README.ja.md) |
+
+現在の能力と task status はそれぞれの管理文書で更新します。日付付き検証と保存した
+研究・backlog は当時の根拠、件数、未解決仮説、反例を保持します。文書移動や新しい検査の
+成功によって過去の主張を更新しません。[研究索引](rjtd/docs/research/README.ja.md) は
+現行 profile と過去記録を区別します。
+
+今後の共有統合は [OpenJTD/spec](https://github.com/OpenJTD/spec) で主張ごとの根拠と
+review を伴って進めます。それまで local 形式 draft と実装記録を分け、番号が同じという
+理由だけで機械的に併合しません。共有方針と corpus の権利は各管理 repository に保持します。
 
 ## 設計上の参照
 
-OpenJTD のリポジトリ構成とエンジン境界は `rhwp` を参考にしています。内部モデルは JTD の
-原本根拠に従い、rhwp Studio の完全互換を必須のマイルストーンにはしません。
-[rhwp の参照・連携範囲](docs/RHWP-COMPATIBILITY.ja.md) を参照してください。
+model と動作は JTD 原本と再現可能な観測で決める。他の office 実装は問題解決に役立ち、
+参照が許される場合に利用する。その構造、address、依存、API coverage を開発義務にしない。
+解釈・描画・application の境界は [architecture](docs/ARCHITECTURE.ja.md) を参照する。
 
 ## プロジェクト状況
 
-OpenJTD は、リバースエンジニアリングと構成要素の整備段階です。まだ完全な JTD
-レンダリングエンジンでもエディタでもなく、`rjtd` の API、データモデル、診断
-コマンドは今後も変わる可能性があります。
+開発 tree は限定読取/描画と基本本文編集を持つが、一般 fidelity と構造保持 editing/save は未完成です。
+公開済み release と開発 checkout は異なり得ます。[機能状況](docs/FEATURE-STATUS.ja.md) と
+[検証](docs/VALIDATION.ja.md) で能力・根拠・差異を確認します。
 
-観測済みファイルではテキスト抽出が動作しますが、段落セマンティクス、レイアウト
-再現性、スタイル、表、ルビ、画像、ネイティブ編集挙動は未完成です。PDF と SVG は
-テキスト中心の fallback layout と限定的な source/reference-backed projection を
-組み合わせており、native layout の再現精度は保証しません。基本的な本文編集は
-存在しますが、構造を保持した編集と JTD への保存は未完成です。
-
-次の目標は、横書き本文と単純な表を持つ 1 ページ文書の読み取り・描画を再現可能に
-することです。完了条件と、より広いレイアウト・編集対応への道筋は
-[roadmap](docs/ROADMAP.ja.md#next-priorities) を参照してください。
+現在の model feature 内で解釈/描画の分離は完了し、private 入力なしの
+[portable 最小検証](rjtd-testdata/INTERPRETATION.ja.md) を実行できます。
+次は native/version の根拠拡張、残る原本規則の解明、構造保持編集/save です。
+[roadmap](docs/ROADMAP.ja.md) を参照してください。
 
 ## 翻訳
 
-英語を既定のドキュメント言語とします。日本語訳は `*.ja.md` を使います。
+英語を既定のドキュメント言語とします。日本語訳は `*.ja.md` を使います。韓国語作業版は既存規則に従う local ignored の `*.ko.md` であり、
+local 更新は公開を意味しません。
 
 ## コントリビューションとセキュリティ
 

@@ -1,6 +1,7 @@
 # Security Policy
 
-OpenJTD parses externally supplied JTD, JTT, and JTTC binary documents. Parser
+This policy covers the rjtd implementation, which parses externally supplied
+JTD, JTT, and JTTC binary documents. Parser
 crashes, hangs, excessive resource use, malformed output, and unsafe handling of
 embedded content are in scope for security reports.
 
