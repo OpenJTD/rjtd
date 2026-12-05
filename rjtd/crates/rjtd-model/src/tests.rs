@@ -3,6 +3,7 @@ mod character_style;
 mod compressed_container;
 #[cfg(feature = "rendering")]
 mod document_core;
+mod document_sheets;
 mod document_text;
 #[cfg(feature = "rendering")]
 mod fdm_and_embedded_press;

@@ -34,6 +34,7 @@ mod rendering;
 mod block_text_model;
 mod diagnostic_layout_types;
 mod document_metadata;
+mod document_sheets;
 mod document_text;
 mod document_text_control_layout;
 mod document_text_text_style;
@@ -96,6 +97,7 @@ pub use document_metadata::{
     DocumentAutoText, DocumentFont, DocumentPageMark, DocumentPageMarkEntry, DocumentPaperMark,
     DocumentPaperMarkEntry, DocumentTocEntry, Metadata, PageMarkU16GeometryProfile, RawStream,
 };
+pub use document_sheets::{DocumentSheetCandidate, DocumentSheetInventory, SheetMetadataStream};
 pub use document_text::*;
 use document_text_control_layout::*;
 #[cfg(feature = "rendering")]

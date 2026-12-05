@@ -10,6 +10,7 @@ Rust-based Ichitaro (JTD) Document Engine
 Usage:
   rjtd streams <file.jtd>
   rjtd info <file.jtd>
+  rjtd sheets <file.jtd> [--text <index>]
   rjtd dump-stream <file.jtd> <stream-path>
   rjtd style-records <file.jtd>
   rjtd page-layout-style-slots <file.jtd>

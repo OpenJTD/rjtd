@@ -4,6 +4,12 @@ This file records user-visible changes to the OpenJTD Rust workspace.
 
 ## Unreleased
 
+### Document sheets
+
+- Add source-level sheet body and metadata inventory with bounded nested
+  DocItemInfo name candidates and selected-body text via `rjtd sheets`.
+  Native sheet order and original-path associations remain unresolved.
+
 ### Source preservation
 
 - Add experimental equal-length ASCII source text patches for direct uncompressed
