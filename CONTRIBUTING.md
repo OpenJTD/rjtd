@@ -1,7 +1,6 @@
-# Contributing to OpenJTD
+# Contributing to rjtd
 
-OpenJTD is a pre-stable clean-room implementation of JTD, JTT, and JTTC document
-handling. Contributions should preserve unknown evidence, keep parser and model
+rjtd is a pre-stable clean-room JTD/JTT/JTTC implementation within OpenJTD. Contributions should preserve unknown evidence, keep parser and model
 boundaries explicit, and avoid claiming semantics that the available evidence
 does not establish.
 
@@ -48,6 +47,19 @@ The resulting `Signed-off-by` line certifies that you have the right to submit
 the contribution under the project's license. OpenJTD does not currently
 require a separate contributor license agreement or copyright assignment.
 
+### Generated Merge Commits
+
+DCO remains required on every human-authored contribution commit. A two-parent
+GitHub/web-flow generated merge commit that adds no independent authored content
+is exempt from its own `Signed-off-by` line only when every non-generated
+authored contribution commit it combines has a valid `Signed-off-by` line.
+
+There is no exemption for a squash or rebase commit that replaces authored
+identity, or for a generated commit that contains independent content.
+
+Lore trailers remain required on agent-authored project commits. Content-free
+platform-generated merge commits are exempt from Lore trailers.
+
 ## Clean-Room Research Rules
 
 Allowed evidence includes:
@@ -64,7 +76,7 @@ Do not use or submit:
 - private SDKs, headers, type libraries, or internal documentation;
 - implementation logic reconstructed from decompiler or disassembler output;
 - third-party code, samples, fonts, images, or documents without permission;
-- code copied from the local `rhwp` reference project.
+- implementation code copied from third-party reference office projects.
 
 Preserve unproven information as unknown, diagnostic, fallback, or
 `decoded:false` evidence. Do not promote a single-sample heuristic to decoded
@@ -72,7 +84,10 @@ semantics.
 
 ## Samples and Fixtures
 
-Public fixtures must include enough provenance to verify redistribution:
+Submit redistributable samples for shared format research to
+[OpenJTD/corpus](https://github.com/OpenJTD/corpus). Keep implementation-specific
+regression fixtures with the tests that use them. Public fixtures must include
+enough provenance to verify redistribution:
 
 - original filename and SHA-256;
 - creator and copyright owner;
@@ -88,12 +103,20 @@ request. DCO sign-off does not replace permission from a sample's rights holder.
 
 ## RFC and Documentation Changes
 
-Format discoveries belong in `openjtd-spec/rfc/`. A proposal begins as a draft
-pull request and should identify sources, sample provenance, observed facts,
-hypotheses, and unresolved fields. Acceptance requires maintainer review; later
-evidence may supersede an accepted record. English is the source language, and
-the matching Japanese translation should be updated when an existing paired
-RFC changes.
+This file governs contributions to this implementation repository. Shared
+policy review and document migration are outside a local implementation edit.
+Use [ROADMAP](docs/ROADMAP.md) for future sequence,
+[feature status](docs/FEATURE-STATUS.md) for current scope,
+[validation](docs/VALIDATION.md) for executed evidence, and
+[research records](rjtd/docs/research/README.md) for implementation history.
+Keep source claims distinct from parser output and rendering approximations.
+
+Submit shared JTD format findings to [OpenJTD/spec](https://github.com/OpenJTD/spec).
+Follow its [contribution guide](https://github.com/OpenJTD/spec/blob/main/CONTRIBUTING.md)
+and record sources, sample provenance, observations, hypotheses, and unresolved
+fields. Keep rjtd-specific API and output behavior, regressions, and local
+research evidence in the implementation records. Local Korean working
+translations are ignored by Git.
 
 ## Security Reports
 

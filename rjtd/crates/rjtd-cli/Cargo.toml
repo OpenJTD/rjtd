@@ -7,7 +7,7 @@ description = "Command-line inspection and export tools for Ichitaro JTD documen
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation = "https://github.com/KimEJ/OpenJTD/tree/main/rjtd/crates/rjtd-cli"
+documentation = "https://github.com/OpenJTD/rjtd/tree/main/rjtd/crates/rjtd-cli"
 readme = "README.md"
 keywords = ["ichitaro", "jtd", "document", "cli", "forensics"]
 categories = ["command-line-utilities", "text-processing", "parser-implementations"]
@@ -20,9 +20,9 @@ path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
-rjtd-core = { version = "0.0.1", path = "../rjtd-core" }
-rjtd-export = { version = "0.0.1", path = "../rjtd-export" }
-rjtd-model = { version = "0.0.1", path = "../rjtd-model" }
+rjtd-core = { version = "0.0.2", path = "../rjtd-core" }
+rjtd-export = { version = "0.0.2", path = "../rjtd-export" }
+rjtd-model = { version = "0.0.2", path = "../rjtd-model" }
 
 [dev-dependencies]
 cfb = "0.14"

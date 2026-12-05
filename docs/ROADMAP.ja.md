@@ -1,78 +1,84 @@
-# OpenJTD Roadmap
+# rjtd Roadmap
 
-この roadmap は、現在の `rjtd` Rust ツール群から OpenJTD editor と engine へ進む道筋を
-管理する。
+rjtd の読取・描画・編集・保存に向けた実行順を定める。現在の能力は
+[機能状況](FEATURE-STATUS.ja.md)、計測と限界は [検証](VALIDATION.ja.md)、具体作業は
+[TODO](../TODO.ja.md) に分ける。[憲章](CHARTER.ja.md) と [architecture](ARCHITECTURE.ja.md) が範囲を定める。
 
-## M1: Container Explorer
+## 範囲
 
-Status: implemented.
+原本 flow、range、関係、unknown を保持する。原本指示の意味は解釈、font 計測・fallback layout・paint は
+描画の責任である。根拠のある座標・単位・方向・書式・object order は解釈に含める。
 
-Command:
+この local 計画で共同規定を変えたり他 repository へ移入したりしない。将来の共同レビューは独立再現可能な
+local 観測を利用できるが、現行規定内の作業を止める前提にはしない。外部 API parity、office 共通 model、
+他形式変換は完了条件ではない。
 
-```text
-rjtd streams sample.jtd
-```
+## Next Priorities
 
-Goals:
+### 1. 解釈コアの分離
 
-- CFB container structure を解析する。
-- JTD sample 内の streams を列挙する。
-- malformed FAT CFB files には rhwp 風の lenient fallback を使う。
+**状況:** 既存 model の source-only feature 境界で完了。
+2026-10-08 の [検証記録](VALIDATION.ja.md) を参照する。
 
-## M2: Text Extraction
+source 認識と描画が混在する関数を evidence result で分ける。本文・record・関係・unknown・source range を
+model に保持する。移行中の caller を維持し、依存が明確になってから crate 境界を判断する。
 
-Status: 観察済み `.jtd`、`.jtt`、`.jttc` samples に対する初期 heuristic として実装済み。
+**完了条件:** renderer/font 初期化なしで解析・model 調査が build/run でき、source/model/resource-limit
+回帰を保持する。module の改名だけでは完了しない。
 
-Command:
+### 2. local 解釈検証の再現
 
-```text
-rjtd cat sample.jtd
-```
+**状況:** [合成最小セット](../rjtd-testdata/INTERPRETATION.ja.md) は private 入力のない
+別 source copy でも実行できる。native/独立 version の根拠拡張は別作業として残し、local 再現を
+形式意味の独立確認としない。
 
-Goals:
+既存 source span・診断・test を使い、入力・command・revision・期待観測・反例を記録する。
+native/import/synthetic を区別し、抽出と低水準 flow から始める。許可された最小 fixture を別 checkout で
+再現できるようにし、private 検証は別 tier で報告する。共同 observation schema は定義しない。
 
-- JTD/JTT `/DocumentText` から text を抽出する。
-- 観察済み JTTC `/JSCompDocument` `JustCompressedDocument` payloads を開き、inner `/DocumentText` を読む。
-- named `/DocumentText` stream がない場合、観察済み embedded `SsmgV.01`/`TextV.01` fragments を復元する。
+**完了条件:** 対象検証が未追跡 private 入力なしで再現し、失敗・未対応が見え、規則ごとの入力/version 範囲を
+追跡できる。入力を skip した green test は独立根拠ではない。
 
-## M3: Document Model
+### 3. 描画境界の確立
 
-Status: minimal model export implemented.
+**状況:** 独立 renderer crate ではなく内部 module/feature として完了。
+保持した互換 method は編集対応の証明ではない。
 
-Command:
+font 計測、出力単位、fallback 行/page layout、SVG/page layer、backend paint を model の外側に分ける。
+保存済み原本行/page 指示と計算 layout を区別する。app facade は load・selection・editing・描画結果を調整する。
+wrapper 名と不要な互換 method は実際の consumer に照らして整理する。
 
-```text
-rjtd export sample.jtd --format json
-```
+**完了条件:** コアが描画に依存せず renderer が raw input を decode しない。既存 text/source/model と
+SVG/layer/native PDF、WASM/browser contract の回帰で移動した動作を保護する。
 
-Goals:
+### 4. 検証済み profile の外へ拡張
 
-- `Paragraph` を構築する。
-- `TextRun` を構築する。
-- `Style` を構築する。
+識別力のある観測で残る解釈を解決し、独立文書と作成 version に広げる。一太郎 2026 baseline と歴史的適用を
+分ける。flow・style・page 指示・note・object を拡張し、PDF 座標への fitting や見た目だけの意味確定を避ける。
 
-## M4: Markdown Export
+**規則ごとの完了条件:** source 根拠、独立対照、棄却仮説、限界、回帰が適用範囲を説明する。
+抽出・flow・描画精度は別に判定する。robustness と実行可能な malformed-input fuzzing も拡張に伴う。
 
-Status: minimal model-based export implemented.
+### 5. 構造を保持する編集と保存
 
-Command:
+対応する JTD 構造を変更し unknown と関係を保持する。証明した source semantics に基づき、外部 adapter は
+consumer と必要操作が決まってから加える。
 
-```text
-rjtd export sample.jtd --format md
-```
+読み込み時の不変 CFB archive は未知 stream、directory 関係、圧縮展開後の内部 container を
+保持する。対応する編集を元構造へ直列化し save/reopen で検証する段階は未完成であり、
+原本 archive をそのまま返すだけでは編集内容を失う。
 
-Goal:
+最初の実験操作は元 text span 内の同長 ASCII 置換を用意し、CFB allocation と無関係なバイトを
+維持する。local 再解析で native edit/save/reopen gate は完了しない。
+[native 根拠 gate](../rjtd/docs/research/source-text-patching.ja.md) で cache/layout と追加構造を確認してから拡張する。
 
-- document model を Markdown へ export する。
+**操作ごとの完了条件:** edit/save/reopen で意図した変更と無関係な source/unknown を検証する。
+成功応答、fallback 段落変更、method の存在だけでは足りない。
 
-## M5: Public Specification
+## 依存と進捗
 
-Repository:
+解釈分離後に最終描画境界を決める。local 再現検証は移行中にも進められる。根拠のある修正は全 refactor を
+待たず進められるが同じ境界を守る。編集は外部 UI でなく証明した構造に続く。
 
-```text
-openjtd-spec
-```
-
-Goal:
-
-- reverse engineering results を RFC-style specification documents として記録する。
+実行/利用不可の検証、残る risk、revision を各段階で記録し、[移行 gate](ARCHITECTURE.ja.md#移行と回帰検証)
+に従う。旧 M1–M6 は機能表と過去 backlog に保持し、この順序へ改番しない。

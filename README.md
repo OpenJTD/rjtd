@@ -1,13 +1,23 @@
-# OpenJTD
+# rjtd
 
-Open-source JTD rendering engine and editor project for Ichitaro documents
+Independent Rust JTD rendering engine and editor project for Ichitaro documents
 (`.jtd`, `.jtt`, and `.jttc`).
 
-OpenJTD aims to become an open-source JTD rendering engine and editor. The
-current phase focuses on `rjtd`, a Rust toolset that builds the components
+`rjtd` is an independent implementation within the OpenJTD research ecosystem.
+OpenJTD is the shared umbrella for JTD research, specifications, and validation
+materials; rjtd and Tika JTD+ retain their own implementation goals. The
+current phase focuses on a Rust toolset that builds the components
 needed to get there: container inspection, text extraction, document modeling,
 export, and viewer integration. The longer-term technical milestone is a
 practical JTD engine that can support faithful layout rendering and editing.
+
+Shared work lives in [OpenJTD/spec](https://github.com/OpenJTD/spec) and
+[OpenJTD/corpus](https://github.com/OpenJTD/corpus). Organization policy
+discussions use `community`, which remains private during initial setup;
+`corpus-private` holds only material permitted for collaborator sharing.
+The initial shared policy and manifest formats are drafts for joint review.
+This repository's implementation, release flow, and local research records
+remain independent.
 
 ## Current rjtd Components
 
@@ -17,11 +27,11 @@ practical JTD engine that can support faithful layout rendering and editing.
 - Observed `.jttc` `JustCompressedDocument` and `-lh5-` payload support.
 - Embedded `SsmgV.01` / `TextV.01` fragment recovery for files without a named
   `/DocumentText` stream.
-- Minimal Document Model output as plain text, Markdown, JSON, and text-oriented
-  PDF.
+- Text-oriented Document Model output as plain text, Markdown, JSON, basic HTML,
+  and PDF with limited diagnostic layout projections.
 - Diagnostic parsers for `/DocumentTextPositionTables`, `/LineMark`,
   `/PageMark`, `/PaperMark`, and object/control marker research.
-- WASM wrapper support used by early viewer integration experiments.
+- WASM bindings and a static browser viewer with page navigation and a text tab.
 
 ## Why OpenJTD matters
 
@@ -47,12 +57,13 @@ cargo test --workspace
 cargo run -p rjtd-cli -- info path/to/document.jtd
 cargo run -p rjtd-cli -- cat path/to/document.jtd
 cargo run -p rjtd-cli -- export path/to/document.jtd --format md
+cargo run -p rjtd-cli -- export path/to/document.jtd --format html
 cargo run -p rjtd-cli -- export path/to/document.jtd --format json
 cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 ```
 
-To refresh the local sample PDF artifacts used for visual regression checks,
-run this from the repository root:
+To refresh the local sample PDFs in `rjtd-testdata/pdf-output/`, run this from
+the repository root:
 
 ```sh
 scripts/regenerate-pdf-output.sh
@@ -62,41 +73,66 @@ scripts/regenerate-pdf-output.sh
 
 - [`rjtd/`](rjtd/) - Rust toolset and workspace for the current OpenJTD
   components: core engine, CLI, exporters, WASM wrapper, and test helpers.
-- [`openjtd-spec/`](openjtd-spec/) - public specification notes and RFC records.
 - [`docs/`](docs/) - charter, architecture, roadmap, and research policy.
-- [`openjtd-samples/`](openjtd-samples/) - redistributable sample/output artifacts.
-- [`rjtd-testdata/`](rjtd-testdata/) - test fixtures.
-- [`openjtd.github.io/`](openjtd.github.io/) - future project site.
+- [`rjtd-testdata/`](rjtd-testdata/) - Rust regression fixtures, local sample inputs, and generated PDF artifacts.
+- [`openjtd.github.io/`](openjtd.github.io/) - static WASM viewer and GitHub Pages assets.
 
 ## Documentation
 
-- [`rjtd/README.md`](rjtd/README.md) describes the `rjtd` Rust workspace, CLI,
-  exporter, and diagnostic command surface.
-- [`openjtd-spec/README.md`](openjtd-spec/README.md) indexes the specification work and
-  RFC process.
-- [`docs/CHARTER.md`](docs/CHARTER.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
-  and [`docs/ROADMAP.md`](docs/ROADMAP.md) explain the project direction.
+Start with feature status, the latest validation checkpoint, and TODO. Each
+document below owns one kind of information; link to that owner when updating
+another page instead of copying its task list or results.
+
+| Question | Maintained document |
+| --- | --- |
+| What works, and within which limits? | [Feature status](docs/FEATURE-STATUS.md) |
+| What was actually checked? | [Validation](docs/VALIDATION.md#latest-checkpoint-2026-10-18) |
+| What should be done next? | [TODO](TODO.md); [roadmap](docs/ROADMAP.md) owns sequence and acceptance criteria |
+| What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
+| How are the workspace and CLI used? | [Workspace guide](rjtd/README.md); [CLI diagnostics](rjtd/docs/CLI-DIAGNOSTICS.md) |
+| How are interpretation checks reproduced? | [Fixture guide](rjtd-testdata/README.md); [minimum interpretation set](rjtd-testdata/INTERPRETATION.md) |
+| Where are format claims and implementation evidence? | [Shared RFCs](https://github.com/OpenJTD/spec#shared-rfcs) and [rjtd research records](rjtd/docs/research/README.md) |
+
+Keep current capability statements and task status in their owners. Dated
+validation checkpoints and preserved research/backlog records retain their
+original evidence, counts, unresolved hypotheses, and counterexamples; their
+historical claims are not refreshed by a move or a newer successful check.
+The [research index](rjtd/docs/research/README.md) distinguishes active profiles
+from historical records.
+
+[OpenJTD/spec](https://github.com/OpenJTD/spec) maintains the shared format RFCs.
+Submit shared format findings there with claim-level evidence. The
+[RFC import ledger](https://github.com/OpenJTD/spec/blob/main/IMPORTS.md)
+explains the relationship to the original rjtd drafts. Redistributable shared
+inputs live in [OpenJTD/corpus](https://github.com/OpenJTD/corpus).
 
 ## Design Reference
 
-OpenJTD's repository layout and engine boundaries take inspiration from the
-`rhwp` project structure, adapted for JTD.
+JTD source data and reproducible observations govern the model and behavior.
+Other office implementations may be consulted when useful and permitted;
+their architecture, addressing, dependencies, and API coverage are not project
+requirements. See the [architecture](docs/ARCHITECTURE.md) for interpretation,
+rendering, and application boundaries.
 
 ## Project Status
 
-OpenJTD is in the reverse-engineering and component-building stage. It is not
-yet a complete JTD rendering engine or editor, and the `rjtd` APIs, data model,
-and diagnostic commands may still change.
+The development tree provides bounded reading/rendering profiles and basic
+body editing; general layout fidelity and structure-preserving editing/save
+remain unfinished. The dated registry release and the current development
+checkout may differ. See [feature status](docs/FEATURE-STATUS.md) for capability
+scope and [validation](docs/VALIDATION.md) for experiments and divergences.
 
-Text extraction works for observed files, but full paragraph semantics, layout
-fidelity, styles, tables, ruby annotations, images, and native editing behavior
-are incomplete. PDF and SVG output should be treated as text-oriented fallback
-output, not native layout reproduction.
+Interpretation/rendering separation is complete within the current model
+features. A [portable minimum interpretation set](rjtd-testdata/INTERPRETATION.md)
+now runs without private inputs. Next work expands native/version evidence,
+resolves remaining source rules, and builds structure-preserving editing/save.
+See the [roadmap](docs/ROADMAP.md).
 
 ## Translations
 
 English is the default documentation language. Japanese translations use
-`*.ja.md`.
+`*.ja.md`. Korean working translations use `*.ko.md` and remain ignored local
+files under the current repository policy; local updates do not publish them.
 
 ## Contributing and Security
 
@@ -105,6 +141,13 @@ terms, clean-room research rules, pull request flow, and sample provenance
 requirements. Report possible vulnerabilities privately by following
 [SECURITY.md](SECURITY.md); do not disclose vulnerability details in a public
 issue or pull request.
+
+## Support
+
+Community help is best effort. For separately scoped paid engineering inquiries,
+contact [the maintainer on Upwork](https://www.upwork.com/freelancers/eojinkim).
+See [SUPPORT.md](SUPPORT.md) for boundaries; security reports follow
+[SECURITY.md](SECURITY.md).
 
 ## License
 

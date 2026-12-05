@@ -11,6 +11,11 @@ on:
       - 'CONTRIBUTING.md'
       - '.github/workflows/**'
       - 'scripts/ci-*.sh'
+      - 'scripts/ci-*.mjs'
+      - 'scripts/ci-*.py'
+      - 'scripts/release-preflight.sh'
+      - 'scripts/*interpretation*.py'
+      - 'scripts/check-malformed-inputs.py'
   push:
     branches: [dev, main]
     paths:
@@ -21,6 +26,11 @@ on:
       - 'CONTRIBUTING.md'
       - '.github/workflows/**'
       - 'scripts/ci-*.sh'
+      - 'scripts/ci-*.mjs'
+      - 'scripts/ci-*.py'
+      - 'scripts/release-preflight.sh'
+      - 'scripts/*interpretation*.py'
+      - 'scripts/check-malformed-inputs.py'
   workflow_dispatch:
 
 permissions:
@@ -79,6 +89,23 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --locked --no-fail-fast
 
+      - name: Test source-only model
+        run: cargo test --package rjtd-model --no-default-features --locked --no-fail-fast
+
+      - name: Verify portable interpretation evidence
+        run: |
+          python3 ../scripts/test_check_interpretation.py
+          python3 ../scripts/check-interpretation.py --output "$RUNNER_TEMP/rjtd-interpretation.json"
+
+      - name: Run bounded malformed-input smoke checks
+        run: python3 ../scripts/check-malformed-inputs.py --output "$RUNNER_TEMP/rjtd-mutations.json"
+
+      - name: Lint source-only model
+        run: cargo clippy --package rjtd-model --no-default-features --all-targets --locked -- -D warnings
+
+      - name: Check rendering without bitmap decoding
+        run: cargo check --package rjtd-model --no-default-features --features rendering --all-targets --locked
+
       - name: Lint workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -90,11 +117,29 @@ jobs:
       - name: Check WebAssembly target
         run: cargo check --package rjtd-wasm --target wasm32-unknown-unknown --locked
 
+      - name: Install pinned wasm-pack
+        run: |
+          wasm_pack_dir="$(bash ../scripts/ci-install-wasm-pack.sh)"
+          printf '%s\n' "$wasm_pack_dir" >> "$GITHUB_PATH"
+
+      - name: Verify generated browser SDK
+        run: |
+          wasm-pack build --target web --dev --out-dir "$RUNNER_TEMP/rjtd-wasm-sdk" --out-name rjtd_wasm crates/rjtd-wasm --locked
+          node ../scripts/ci-verify-wasm-sdk.mjs "$RUNNER_TEMP/rjtd-wasm-sdk"
+
+      - name: Test release preflight boundaries offline
+        run: |
+          bash -n ../scripts/release-preflight.sh
+          python3 ../scripts/ci-test-release-preflight.py
+
       - name: Inspect publishable package contents
         run: bash ../scripts/ci-verify-packages.sh
 
       - name: Verify LICENSE copies
         run: bash ../scripts/ci-verify-license-copies.sh
+
+      - name: Verify WASM distribution notices
+        run: bash ../scripts/ci-verify-wasm-distribution-notices.sh
 
       - name: Install cargo-audit
         run: |
@@ -134,3 +179,6 @@ jobs:
 
       - name: Check MSRV workspace
         run: cargo check --workspace --locked
+
+      - name: Check MSRV source-only model
+        run: cargo check --package rjtd-model --no-default-features --all-targets --locked

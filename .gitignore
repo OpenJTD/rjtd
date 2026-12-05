@@ -1,12 +1,13 @@
 # Local agent and analysis state
 /.omx/
 **/.omo/
-/.omc/
+**/.omc/
 /.codegraph
 /.debug-journal.md
 **/AGENTS.md
 
 /.cargo-home/
+/scripts/__pycache__/
 /.DS_Store
 **/.DS_Store
 /tmp/
@@ -31,7 +32,12 @@
 **/*.rs.bk
 
 # Generated sample outputs
+/rjtd-testdata/pdf-output/
+# Outputs retained in older local checkouts
 /openjtd-samples/pdf-output/
 /output/
 
 *.ko.md
+
+# Local document samples
+/rjtd/crates/rjtd-cli/tests/fixtures/native-*.jtd

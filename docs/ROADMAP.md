@@ -1,78 +1,116 @@
-# OpenJTD Roadmap
+# rjtd Roadmap
 
-This roadmap tracks the path from the current `rjtd` Rust toolset toward the
-OpenJTD editor and engine.
+This is the implementation roadmap for rjtd. It orders the work toward faithful
+JTD reading, rendering, editing, and preservation. Current capabilities live
+in [feature status](FEATURE-STATUS.md), measurements and limits in
+[validation](VALIDATION.md), and executable tasks in [TODO](../TODO.md).
+The [charter](CHARTER.md) and [architecture](ARCHITECTURE.md) define the scope.
 
-## M1: Container Explorer
+## Scope
 
-Status: implemented.
+Preserve JTD source flow, ranges, relationships, and unknown data. Interpretation
+owns the meaning of source instructions; rendering owns font measurement,
+fallback layout, and painting. Source coordinates, units, writing direction,
+formatting, and object order remain part of interpretation when evidenced.
 
-Command:
+This local plan does not change shared policies, move documents to other
+repositories, or require implementation integration. Future shared review can
+use independently reproducible local observations. It does not block work
+permitted by the current project rules. External API parity, a common office
+model, and other-format conversion are not completion criteria.
 
-```text
-rjtd streams sample.jtd
-```
+## Next Priorities
 
-Goals:
+### 1. Separate the Interpretation Core
 
-- Analyze CFB container structure.
-- List streams in a JTD sample.
-- Use a rhwp-style lenient fallback for malformed FAT CFB files.
+**Status:** complete within the existing model's source-only feature boundary;
+see the 2026-10-08 [validation record](VALIDATION.md#interpretationrendering-cleanup-checks-2026-10-08).
 
-## M2: Text Extraction
+Split mixed source recognition and rendering functions at their evidence result.
+Keep source text, records, relationships, unknown bytes, and raw source ranges
+in the owned model. Preserve current callers during migration; choose crate
+boundaries only after the dependencies are clear.
 
-Status: implemented as an initial heuristic for observed `.jtd`, `.jtt`, and `.jttc` samples.
+**Complete when:** parsing and model inspection build and run without a renderer
+or font initialization, and source/model/resource-limit regressions remain
+unchanged. Renaming modules alone does not meet this gate.
 
-Command:
+### 2. Make Local Interpretation Checks Reproducible
 
-```text
-rjtd cat sample.jtd
-```
+**Status:** a [synthetic minimum set](../rjtd-testdata/INTERPRETATION.md) now runs
+in an isolated source copy without private inputs. Native and independent-version
+evidence remain separate expansion work; local reproduction is not independent
+confirmation of format semantics.
 
-Goals:
+Use existing source spans, diagnostics, and test patterns to record inputs,
+commands, implementation revision, expected observations, and counterexamples.
+Distinguish native-authored, imported, and synthetic inputs. Start with text
+extraction and low-level flow. A permitted minimum fixture set must reproduce
+checks from another checkout; private checks remain a separately reported tier.
+No organization-wide observation schema is defined in this step.
 
-- Extract text from JTD/JTT `/DocumentText`.
-- Open observed JTTC `/JSCompDocument` `JustCompressedDocument` payloads and read inner `/DocumentText`.
-- Recover observed embedded `SsmgV.01`/`TextV.01` fragments when no named `/DocumentText` stream exists.
+**Complete when:** the selected interpretation checks reproduce without
+untracked private files, failures and unsupported cases are visible, and each
+rule's input/version scope is traceable. A green test that skipped its input
+is not independent evidence.
 
-## M3: Document Model
+### 3. Establish the Rendering Boundary
 
-Status: minimal model export implemented.
+**Status:** complete as internal modules/features, without a separate renderer
+crate. Retained compatibility methods do not establish editing support.
 
-Command:
+Move font measurement, output-unit conversion, fallback line/page layout,
+SVG/page-layer construction, and backend paint behind the model boundary.
+Keep saved source line/page instructions distinct from computed layout. The
+application facade coordinates loading, selection, editing, and render results.
+Review wrapper names and unused compatibility methods against actual consumers.
 
-```text
-rjtd export sample.jtd --format json
-```
+**Complete when:** the core has no rendering dependency, renderers do not decode
+raw input, existing text/source/model output is preserved, and SVG/layer/native
+PDF comparisons plus WASM/browser contracts cover the moved behavior.
 
-Goals:
+### 4. Extend Rules Beyond Verified Profiles
 
-- Build `Paragraph`.
-- Build `TextRun`.
-- Build `Style`.
+Resolve remaining source interpretations with discriminating observations,
+then expand across independent documents and authoring versions. Keep the
+Ichitaro 2026 baseline separate from historical applicability. Extend flow,
+styles, page instructions, notes, and objects without fitting reference-PDF
+coordinates or promoting unknown fields because a render looks plausible.
 
-## M4: Markdown Export
+**Complete per rule when:** source evidence, independent contrasts, rejected
+alternatives, known limits, and regressions explain its claimed scope. Text
+extraction, flow, and visual fidelity have separate acceptance checks. Robustness
+and executable malformed-input fuzzing accompany extension work.
 
-Status: minimal model-based export implemented.
+### 5. Build Structure-Preserving Editing and Save
 
-Command:
+Mutate supported JTD structures while retaining unknown data and relationships.
+Build editing on established source semantics; add external adapters only for
+identified consumers and supported operations.
 
-```text
-rjtd export sample.jtd --format md
-```
+The immutable load-time CFB archive now retains arbitrary unknown streams and
+directory relationships, including the decoded inner compressed container.
+Serializing supported edits into those structures and verifying save/reopen
+remain the next boundary; returning the original archive would discard edits.
 
-Goal:
+The first experimental operation now prepares an equal-length ASCII substitution
+in a direct original text span, retaining CFB allocation and unrelated bytes.
+Its local reparse checks do not complete the native edit/save/reopen gate. Expand
+the operation only after the [native evidence gates](../rjtd/docs/research/source-text-patching.md)
+establish cache/layout behavior and the additional structures needed for broader edits.
 
-- Export the document model to Markdown.
+**Complete per operation when:** edit/save/reopen checks preserve intended
+changes and unaffected source/unknown content. Returning success, changing a
+fallback paragraph, or exposing a method is insufficient.
 
-## M5: Public Specification
+## Dependencies and Progress
 
-Repository:
+Core separation precedes a final rendering-component boundary. Reproducible
+interpretation checks can grow during that migration. Evidence-driven fixes
+need not wait for all refactoring, but must retain the same source/renderer
+boundary. Editing/save follows proven structures rather than an external UI.
 
-```text
-openjtd-spec
-```
-
-Goal:
-
-- Record reverse engineering results as RFC-style specification documents.
+Each step records executed and unavailable checks, residual risks, and the
+source revision. Use the [architecture migration gates](ARCHITECTURE.md#migration-and-regression-gates).
+Existing M1–M6 identifiers remain in the feature table and historical backlog;
+they are not renumbered into this forward work sequence.
