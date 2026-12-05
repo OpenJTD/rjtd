@@ -217,3 +217,19 @@ fn rejects_source_text_replacement_in_compressed_originals() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn sheet_bodies_in_a_compressed_document_keep_the_inner_container_identity() {
+    let (_, inner, _, _) = fixture();
+    let text = rjtd_core::container::read_cfb_stream(&inner, "/DocumentText").unwrap();
+    let sheet_path = "/ObjectSheets/DocSheet/DOCS_0003/DocumentText";
+    let inner = cfb_with_streams(&[("/DocumentText", &text), (sheet_path, &text)]);
+    let outer = cfb_with_streams(&[("/JSCompDocument", &compressed_stream(&inner))]);
+
+    let document = parse_document(&outer).unwrap();
+    let inventory = document.document_sheets().unwrap();
+    assert_eq!(inventory.sheets.len(), 2);
+    assert_eq!(inventory.sheets[1].container_index(), 1);
+    assert_eq!(inventory.sheets[1].body().path(), Some(sheet_path));
+    assert_eq!(inventory.sheets[1].plain_text().unwrap(), "BODY");
+}

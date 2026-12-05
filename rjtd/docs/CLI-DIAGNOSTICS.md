@@ -15,10 +15,22 @@ limits are in [feature status](../../docs/FEATURE-STATUS.md) and
 
 ## Commands and Diagnostic Meaning
 
+The [document sheet profile](https://github.com/OpenJTD/spec/blob/main/rfc/0008-document-sheets.md)
+is available through the source-only model's `Document::document_sheets` and
+the CLI's `sheets` command. The list reports observed body and metadata-stream
+paths with source-container indices and physical directory IDs. Names and
+decimal storage IDs are candidates. The `--text` index is zero-based in the
+displayed order and reads the selected named TextV.01 body. The order is by
+source container and path. Root-name fields in SheetInfo and original-path
+associations in DocItemInfo2 remain raw evidence. The nested DocItemInfo framing
+is checked before assigning any names.
+
 
 ```sh
 cargo run -p rjtd-cli -- streams path/to/document.jtd
 cargo run -p rjtd-cli -- info path/to/document.jtd
+cargo run -p rjtd-cli -- sheets path/to/document.jtd
+cargo run -p rjtd-cli -- sheets path/to/document.jtd --text 1
 cargo run -p rjtd-cli -- dump-stream path/to/document.jtd /DocumentText
 cargo run -p rjtd-cli -- cfb-map path/to/document.jtd
 cargo run -p rjtd-cli -- cfb-dir path/to/document.jtd

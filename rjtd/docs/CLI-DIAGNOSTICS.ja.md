@@ -10,10 +10,20 @@
 
 ## command と診断の意味
 
+[文書シートのプロファイル](https://github.com/OpenJTD/spec/blob/main/rfc/0008-document-sheets.md)
+は source-only model の `Document::document_sheets` と CLI の `sheets` で調べられる。
+一覧は本文・metadata stream のパス、原本 container の番号、物理 directory ID を出力する。
+名前と十進数の storage ID は候補である。`--text` に一覧の 0 始まりの番号を指定すると、
+対象の名前付き TextV.01 本文を読み取る。順序は container とパスで決まる。SheetInfo の
+ルート名と DocItemInfo2 の元パスの対応関係は原本のまま保持する。名前の候補には、
+ハイレベルの解釈に先立ち、ネストされた DocItemInfo のレコード境界を検査する。
+
 
 ```sh
 cargo run -p rjtd-cli -- streams path/to/document.jtd
 cargo run -p rjtd-cli -- info path/to/document.jtd
+cargo run -p rjtd-cli -- sheets path/to/document.jtd
+cargo run -p rjtd-cli -- sheets path/to/document.jtd --text 1
 cargo run -p rjtd-cli -- dump-stream path/to/document.jtd /DocumentText
 cargo run -p rjtd-cli -- cfb-map path/to/document.jtd
 cargo run -p rjtd-cli -- cfb-dir path/to/document.jtd

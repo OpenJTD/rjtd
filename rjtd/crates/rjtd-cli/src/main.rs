@@ -35,6 +35,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
         None | Some("-h") | Some("--help") => cli::help::print_help(),
         Some("streams") => cli::container::run_streams(args),
         Some("info") => cli::container::run_info(args),
+        Some("sheets") => cli::sheets::run_sheets(args),
         Some("dump-stream") => cli::container::run_dump_stream(args),
         Some("style-records") => cli::style::run_style_records(args),
         Some("page-layout-style-slots") => cli::style::run_page_layout_style_slots(args),
