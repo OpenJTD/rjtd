@@ -7,6 +7,8 @@ use crate::{DecompressionBudget, Error, ParseLimits, Result};
 mod row_headers;
 mod style_runs;
 
+use row_headers::row_header_record_end;
+
 pub use row_headers::{
     DocumentTextRowHeaderFixedFields, DocumentTextRowHeaderPair,
     DocumentTextRowHeaderPairClassification, DocumentTextRowHeaderRecord,
@@ -584,6 +586,22 @@ fn parse_document_text_range(
 
     while index < units.len() {
         let code = units[index];
+        // A row header record holds no text. Read word by word, a 0x001d among
+        // its words would skip the text up to the next 0x001e, and the word
+        // after a 0x001f would become text. The record ends in 0x001f, so text
+        // follows it.
+        if let Some(end) = row_header_record_end(units, index) {
+            if reading_text {
+                push_run(&mut elements, &mut run);
+                elements.push(DocumentTextElement::ControlBoundary(
+                    DocumentTextControl::new(code),
+                ));
+            }
+            reading_text = true;
+            index = end;
+            continue;
+        }
+
         if code == TEXT_RUN_MARKER {
             push_run(&mut elements, &mut run);
             reading_text = true;
@@ -657,6 +675,17 @@ fn map_document_text_range(data: &[u8], range: Option<std::ops::Range<usize>>) -
 
     while index < units.len() {
         let code = units[index];
+        // As in parse_document_text_range.
+        if let Some(end) = row_header_record_end(units, index) {
+            if reading_text {
+                push_map_run(&mut entries, &mut run, run_start, index);
+                push_map_control(&mut entries, index, code);
+            }
+            reading_text = true;
+            index = end;
+            continue;
+        }
+
         if code == TEXT_RUN_MARKER {
             push_map_run(&mut entries, &mut run, run_start, index);
             reading_text = true;
@@ -1215,6 +1244,268 @@ mod tests {
         let payload = read_document_text_payload(&bytes).unwrap();
 
         assert_eq!(payload.text(), "本文");
+    }
+
+    /// A `0x001c 0x0010` record: the two words, the length, a zero, the items
+    /// as `tag, count, values`, `0xffff`, a zero and the four footer words.
+    fn row_header_words(items: &[(u16, Vec<u16>)]) -> Vec<u16> {
+        let body = items
+            .iter()
+            .flat_map(|(tag, values)| [&[*tag, values.len() as u16], values.as_slice()].concat())
+            .collect::<Vec<_>>();
+        let len = body.len() as u16 + 10;
+        let mut words = vec![0x001c, 0x0010, len, 0x0000];
+        words.extend(body);
+        words.extend([0xffff, 0x0000, len, 0x0000, 0x0010, 0x001f]);
+        words
+    }
+
+    /// `count` even values that are not control words, with `changes` applied.
+    fn values(count: usize, changes: &[(usize, u16)]) -> Vec<u16> {
+        let mut values = vec![0x0030; count];
+        for &(index, value) in changes {
+            values[index] = value;
+        }
+        values
+    }
+
+    /// Text, the record, text, an inline region with selector 3, text.
+    fn text_around(record: &[u16]) -> Vec<u8> {
+        let mut bytes = vec![0x00, 0x1f];
+        extend_units(&mut bytes, &"前の行".encode_utf16().collect::<Vec<_>>());
+        extend_units(&mut bytes, record);
+        extend_units(&mut bytes, &"行".encode_utf16().collect::<Vec<_>>());
+        extend_units(
+            &mut bytes,
+            &[0x001c, 0x0001, 0x0007, 0x0000, 0x0000, 0x0003, 0x001d],
+        );
+        extend_units(&mut bytes, &"項目".encode_utf16().collect::<Vec<_>>());
+        extend_units(&mut bytes, &[0x001e, 0x0005, 0x0000, 0x0001, 0x001f]);
+        extend_units(&mut bytes, &"後".encode_utf16().collect::<Vec<_>>());
+        bytes
+    }
+
+    const LINE_PITCH_ITEM: (u16, [u16; 4]) = (0x0020, [0x0002, 0x0000, 0x0002, 0x0000]);
+
+    /// Row header records with a `0x001d` or a `0x001f` among their words.
+    fn row_header_records() -> Vec<(&'static str, Vec<u16>)> {
+        let table_row = |values: Vec<u16>| row_header_words(&[(0x008f, values)]);
+        vec![
+            (
+                "no table row, 0x001d as a value",
+                row_header_words(&[(0x0022, vec![0x8000, 0x001d]), (0x0023, vec![0x8000, 0])]),
+            ),
+            (
+                "no table row, 0x001f before a printable tag",
+                row_header_words(&[(0x0022, vec![0x8000, 0x001f]), (0x0023, vec![0x8000, 0])]),
+            ),
+            (
+                "no table row, 0x001d as the length",
+                row_header_words(&[
+                    (0x0017, vec![1]),
+                    (0x0020, vec![2, 0, 2, 0]),
+                    (0x0024, vec![2]),
+                    (0x0026, vec![0, 2, 0, 2, 0]),
+                ]),
+            ),
+            ("a count past the end of the list", {
+                let mut record = table_row(values(17, &[]));
+                record[5] = 0x0012;
+                record
+            }),
+            ("a count short of the end of the list", {
+                let mut record = table_row(values(17, &[]));
+                record[5] = 0x0010;
+                record
+            }),
+            ("no 0xffff after the list", {
+                let mut record = table_row(values(17, &[]));
+                record[23] = 0x0000;
+                record
+            }),
+            // 17 values make a record of length 29, 29 and 31 values a count.
+            ("0x001d as the length", table_row(values(17, &[]))),
+            ("0x001d as the count", table_row(values(29, &[]))),
+            ("0x001f as the count", table_row(values(31, &[]))),
+            ("0x001d as a value", table_row(values(11, &[(5, 0x001d)]))),
+            ("0x001f as a value", table_row(values(11, &[(5, 0x001f)]))),
+            (
+                "0x001f before a no-break space",
+                table_row(values(31, &[(0, 0x00a0)])),
+            ),
+            (
+                "0x001f in the last value",
+                table_row(values(11, &[(10, 0x001f)])),
+            ),
+            (
+                "an item before the table row",
+                row_header_words(&[
+                    (LINE_PITCH_ITEM.0, LINE_PITCH_ITEM.1.to_vec()),
+                    (0x008f, values(11, &[(3, 0x001d), (7, 0x001f)])),
+                ]),
+            ),
+            (
+                "an item after the table row, and one without values",
+                row_header_words(&[
+                    (0x0030, vec![]),
+                    (0x008f, values(7, &[])),
+                    (0x0030, values(4, &[(1, 0x001d), (3, 0x001f)])),
+                ]),
+            ),
+        ]
+    }
+
+    #[test]
+    fn reads_no_text_from_row_header_records_and_keeps_the_text_after_them() {
+        for (name, record) in row_header_records() {
+            let bytes = text_around(&record);
+            assert_eq!(extract_document_text(&bytes), "前の行行項目後", "{name}");
+
+            let elements = parse_document_text(&bytes).elements().to_vec();
+            assert!(
+                !elements
+                    .iter()
+                    .any(|element| matches!(element, DocumentTextElement::SkippedInlineText(_))),
+                "{name}"
+            );
+            // The record start is kept as one control boundary.
+            assert!(matches!(
+                &elements[1],
+                DocumentTextElement::ControlBoundary(control) if control.code() == 0x001c
+            ));
+            assert!(
+                matches!(&elements[2], DocumentTextElement::TextRun(text) if text == "行"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn maps_the_text_after_row_header_records() {
+        for (name, record) in row_header_records() {
+            let bytes = text_around(&record);
+            let expected_start = 4 + record.len();
+            // The same words as the content of a sheet, without a leading mark.
+            let content = &bytes[2..];
+            for (map, shift) in [
+                (map_document_text(&bytes), 0),
+                (super::map_document_text_content(content), 1),
+            ] {
+                let texts = map
+                    .entries()
+                    .iter()
+                    .filter(|entry| !entry.text().is_empty())
+                    .map(|entry| (entry.kind(), entry.text(), entry.unit_start()))
+                    .collect::<Vec<_>>();
+                let region = expected_start + 1 + 6;
+                assert_eq!(
+                    texts,
+                    [
+                        (DocumentTextMapKind::TextRun, "前の行", 1 - shift),
+                        (DocumentTextMapKind::TextRun, "行", expected_start - shift),
+                        (DocumentTextMapKind::InlineText, "項目", region - shift),
+                        (DocumentTextMapKind::TextRun, "後", region + 8 - shift),
+                    ],
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn still_reads_words_without_the_frame_one_by_one() {
+        let table_row = row_header_words(&[(0x008f, values(17, &[]))]);
+        let changed = |index: usize, word: u16| {
+            let mut record = table_row.clone();
+            record[index] = word;
+            record
+        };
+        for (name, record) in [
+            ("another length in the footer", changed(25, 0x001b)),
+            ("no zero in the footer", changed(26, 0x0001)),
+            ("another class in the footer", changed(27, 0x0011)),
+            ("no 0x001f at the end", changed(28, 0x0030)),
+            ("another record class", changed(1, 0x0030)),
+        ] {
+            let bytes = text_around(&record);
+            assert!(!extract_document_text(&bytes).contains("項目"), "{name}");
+            assert!(
+                map_document_text(&bytes)
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.kind() == DocumentTextMapKind::SkippedInlineText),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn starts_text_after_a_row_header_record_that_no_text_precedes() {
+        for (name, record) in row_header_records() {
+            let mut bytes = Vec::new();
+            extend_units(&mut bytes, &record);
+            extend_units(&mut bytes, &"行".encode_utf16().collect::<Vec<_>>());
+
+            let elements = parse_document_text(&bytes).elements().to_vec();
+            assert!(
+                matches!(&elements[..], [DocumentTextElement::TextRun(text)] if text == "行"),
+                "{name}: {elements:?}"
+            );
+            let map = map_document_text(&bytes);
+            assert_eq!(map.entries().len(), 1, "{name}");
+            assert_eq!(map.entries()[0].unit_start(), record.len(), "{name}");
+        }
+    }
+
+    #[test]
+    fn reads_a_row_header_record_word_by_word_when_the_text_segment_ends_inside_it() {
+        let mut units = "本文".encode_utf16().collect::<Vec<_>>();
+        units.extend(row_header_words(&[(0x008f, values(11, &[(5, 0x001f)]))]));
+        let whole = text_segment_fixture(&units, 1);
+        assert_eq!(extract_document_text(&whole), "本文");
+
+        // Without its last word the record has no frame, and the values after
+        // its 0x001f are read as before.
+        let cut = text_segment_fixture(&units[..units.len() - 1], 1);
+        assert_eq!(extract_document_text(&cut), "本文00000");
+    }
+
+    #[test]
+    fn row_header_inventory_keeps_its_frame_check() {
+        let record = row_header_words(&[(0x008f, values(17, &[]))]);
+        let inventory = |units: &[u16]| {
+            let mut bytes = Vec::new();
+            extend_units(&mut bytes, units);
+            parse_document_text_row_headers(&bytes).len()
+        };
+        assert_eq!(inventory(&record), 1);
+        // The inventory does not read the list of items.
+        let mut other_list = record.clone();
+        other_list[5] = 0x0012;
+        assert_eq!(inventory(&other_list), 1);
+        assert_eq!(inventory(&record[..28]), 0);
+        for index in [0, 1, 2, 25, 26, 27, 28] {
+            let mut changed = record.clone();
+            changed[index] += 1;
+            assert_eq!(inventory(&changed), 0, "word {index}");
+        }
+    }
+
+    #[test]
+    fn accepts_row_header_records_only_inside_the_units() {
+        let record = row_header_words(&[(0x008f, values(17, &[]))]);
+        assert_eq!(super::row_header_record_end(&record, 0), Some(29));
+        for end in 0..record.len() {
+            assert_eq!(super::row_header_record_end(&record[..end], 0), None);
+        }
+        // The shortest accepted record has 13 words.
+        let shortest = row_header_words(&[(0x008f, vec![0])]);
+        assert_eq!(shortest.len(), 13);
+        assert_eq!(super::row_header_record_end(&shortest, 0), Some(13));
+        assert_eq!(
+            super::row_header_record_end(&row_header_words(&[(0x008f, vec![])]), 0),
+            None
+        );
     }
 
     fn extend_units(bytes: &mut Vec<u8>, units: &[u16]) {
