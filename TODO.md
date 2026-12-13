@@ -35,6 +35,7 @@ consumer review. Unknown format/editing research below remains open.
 
 ## Evidence and Coverage
 
+- [x] Read the base text of centered and right-aligned ruby (selectors `0x0009` and `0x0011`) when its annotation follows; see [research record 0003](rjtd/docs/research/0003-document-text.md) for the evidence and what stays open.
 - [ ] Decode note-area print/placement/separator fields with discriminating source evidence.
 - [ ] Resolve Japanese tracking/distribution, bookmark coordinate normalization, and inline-baseline limits.
 - [ ] Expand rules to independent documents and versions; preserve historical pagination/orientation counterexamples.

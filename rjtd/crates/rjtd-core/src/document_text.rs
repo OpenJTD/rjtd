@@ -734,13 +734,41 @@ fn inline_text_selector(units: &[u16], index: usize) -> Option<u16> {
     }
 
     let context = &units[index - 6..index];
-    if context[..5] == [0x001c, 0x0001, 0x0007, 0x0000, 0x0000]
-        && matches!(context[5], 0x0001 | 0x0003 | 0x0013)
-    {
-        Some(context[5])
-    } else {
-        None
+    if context[..5] != [0x001c, 0x0001, 0x0007, 0x0000, 0x0000] {
+        return None;
     }
+    match context[5] {
+        0x0001 | 0x0003 | 0x0013 => Some(context[5]),
+        // Base text of rubies that the samples align to the center (0x0009) or
+        // the right (0x0011). It is read only when its annotation follows; a
+        // read without this check is simpler and gave the same text in every
+        // document checked.
+        0x0009 if ruby_annotation_follows(units, index, &[0x0088, 0x0888]) => Some(context[5]),
+        0x0011 if ruby_annotation_follows(units, index, &[0x0090, 0x0890]) => Some(context[5]),
+        _ => None,
+    }
+}
+
+/// Whether the inline segment whose `0x001d` is at `index` is followed by the
+/// observed separator and the opener of one of `annotations`. The end of the
+/// segment is searched for within the limit of skipped inline segments; its
+/// length is not checked in any other way.
+fn ruby_annotation_follows(units: &[u16], index: usize, annotations: &[u16]) -> bool {
+    const SEPARATOR_AND_OPENER: [u16; 9] = [
+        0x0005, 0x0000, 0x0001, 0x001f, 0x001c, 0x0001, 0x0007, 0x0000, 0x0001,
+    ];
+    let Some(end) = units[index..]
+        .iter()
+        .take(SKIPPED_INLINE_MAX_UNITS + 1)
+        .position(|&unit| unit == INLINE_TEXT_END)
+    else {
+        return false;
+    };
+    units[index + end + 1..]
+        .strip_prefix(&SEPARATOR_AND_OPENER)
+        .is_some_and(|rest| {
+            matches!(rest, [selector, INLINE_TEXT_START, ..] if annotations.contains(selector))
+        })
 }
 
 fn push_inline_segment(
@@ -1007,6 +1035,120 @@ mod tests {
         assert_eq!(skipped.selector(), Some(0x0082));
         assert_eq!(skipped.text(), "ごご");
         assert!(!skipped.raw_bytes().is_empty());
+    }
+
+    /// The units after a ruby base: the separator, the annotation segment and
+    /// the separator again.
+    fn ruby_tail(annotation: u16) -> Vec<u16> {
+        let mut tail = vec![0x0005, 0x0000, 0x0001, 0x001f];
+        tail.extend([0x001c, 0x0001, 0x0007, 0x0000, 0x0001, annotation, 0x001d]);
+        tail.extend("ごご".encode_utf16());
+        tail.extend([0x001e, 0x0005, 0x0000, 0x0001, 0x001f]);
+        tail
+    }
+
+    fn text_with_ruby_base(selector: u16, base: &str, tail: &[u16]) -> Vec<u8> {
+        let mut units = vec![0x001f];
+        units.extend("一、".encode_utf16());
+        units.extend([0x001c, 0x0001, 0x0007, 0x0000, 0x0000, selector, 0x001d]);
+        units.extend(base.encode_utf16());
+        units.push(0x001e);
+        units.extend(tail);
+        units.extend("の授業".encode_utf16());
+        let mut bytes = Vec::new();
+        extend_units(&mut bytes, &units);
+        bytes
+    }
+
+    #[test]
+    fn reads_centered_and_right_aligned_ruby_bases() {
+        for (selector, annotation) in [
+            (0x0009, 0x0088),
+            (0x0009, 0x0888),
+            (0x0011, 0x0090),
+            (0x0011, 0x0890),
+        ] {
+            let bytes = text_with_ruby_base(selector, "午后", &ruby_tail(annotation));
+            assert_eq!(
+                extract_document_text(&bytes),
+                "一、午后の授業",
+                "{selector:#06x}/{annotation:#06x}"
+            );
+        }
+    }
+
+    #[test]
+    fn maps_a_right_aligned_ruby_base_as_inline_text() {
+        let bytes = text_with_ruby_base(0x0011, "午后", &ruby_tail(0x0890));
+        let map = map_document_text(&bytes);
+        let base = map
+            .entries()
+            .iter()
+            .find(|entry| entry.text() == "午后")
+            .expect("the base should be mapped");
+        assert_eq!(base.kind(), DocumentTextMapKind::InlineText);
+        assert_eq!(base.selector(), Some(0x0011));
+    }
+
+    #[test]
+    fn keeps_segments_without_their_ruby_annotation_skipped() {
+        let changed = |at: usize, value: u16| {
+            let mut tail = ruby_tail(0x0088);
+            tail[at] = value;
+            tail
+        };
+        let separator_only = ruby_tail(0x0088)[..4].to_vec();
+        for (selector, tail) in [
+            (0x0005, ruby_tail(0x0088)),
+            (0x0009, separator_only.clone()),
+            (0x0011, separator_only),
+            (0x0009, ruby_tail(0x0090)),
+            (0x0011, ruby_tail(0x0088)),
+            (0x0009, changed(2, 0x0000)),
+            (0x0009, changed(8, 0x0002)),
+            (0x0009, changed(10, 0x3042)),
+        ] {
+            let bytes = text_with_ruby_base(selector, "午后", &tail);
+            let parsed = parse_document_text(&bytes);
+            assert!(
+                parsed.elements().iter().any(|element| matches!(
+                    element,
+                    DocumentTextElement::SkippedInlineText(segment)
+                        if segment.selector() == Some(selector) && segment.text() == "午后"
+                )),
+                "{selector:#06x}/{tail:04x?}"
+            );
+            assert!(!parsed.plain_text().contains("午后"));
+        }
+    }
+
+    #[test]
+    fn keeps_a_ruby_base_at_the_end_of_the_data_skipped() {
+        let bytes = text_with_ruby_base(0x0009, "午后", &ruby_tail(0x0088));
+        let opener_end = 2 * (1 + 2 + 7 + 2 + 1 + 11);
+        for length in (0..opener_end).step_by(2) {
+            assert!(!extract_document_text(&bytes[..length]).contains("午后"));
+        }
+        assert_eq!(extract_document_text(&bytes[..opener_end]), "一、午后");
+    }
+
+    #[test]
+    fn looks_for_a_ruby_annotation_up_to_the_inline_limit() {
+        let text = |length: usize| {
+            let base = "あ".repeat(length);
+            parse_document_text(&text_with_ruby_base(0x0009, &base, &ruby_tail(0x0088)))
+        };
+        let longest = "あ".repeat(SKIPPED_INLINE_MAX_UNITS - 1);
+        assert_eq!(
+            text(SKIPPED_INLINE_MAX_UNITS - 1).plain_text(),
+            format!("一、{longest}の授業")
+        );
+        assert!(
+            text(SKIPPED_INLINE_MAX_UNITS)
+                .elements()
+                .iter()
+                .all(|element| !matches!(element, DocumentTextElement::InlineText(_)))
+        );
     }
 
     #[test]

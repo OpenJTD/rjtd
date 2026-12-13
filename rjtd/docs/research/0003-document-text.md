@@ -27,6 +27,84 @@ Record the actual full command, input ID/hash, authoring version, implementation
 commit, executed/skipped checks, and observed limitations with any result.
 Private-corpus checks do not become public reproducibility by being listed here.
 
+## Centered and right-aligned ruby bases are read as text
+
+[OpenJTD RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md)
+links base text with selector `0x0003` to annotations with selector `0x0082`.
+The text reader output an inline segment
+`001c 0001 0007 0000 0000 <selector> 001d … 001e` (BE-u16 words in hexadecimal)
+as visible text for the selectors `0x0001`, `0x0003` and `0x0013` only. In the
+samples below, the base of a centered ruby has the selector `0x0009`, and the
+base of a right-aligned one has `0x0011`. Both became skipped-inline segments,
+and the base text was missing from the output.
+
+rjtd now also reads `0x0009` and `0x0011` as visible text when the base is
+followed by the separator `0005 0000 0001 001f` and the opener of the annotation
+that the table lists for it, `001c 0001 0007 0000 0001 <annotation> 001d`:
+
+| Ruby alignment | Base | Annotation, ruby above | Annotation, ruby below |
+|---|---|---|---|
+| Distributed (the default) | `0x0003` | `0x0082` | `0x0882` |
+| Left | `0x0001` | `0x0080` | `0x0880` |
+| Center | `0x0009` | `0x0088` | `0x0888` |
+| Right | `0x0011` | `0x0090` | `0x0890` |
+
+The table lists what generated samples store for each setting. It does not assign
+a meaning to the selector values. The 25 samples below have no distributed ruby
+and no left-aligned ruby below the base: the values of these three forms come
+from other generated samples, and the pair `0x0003` and `0x0082` is also in
+RFC 0002.
+
+The check for the annotation restricts this behavior to these pairs. Reading the
+two selectors without it is simpler and gives the same text in every document
+checked, because every `0x0009` and `0x0011` base found has its annotation. The
+end of the base is searched for within the existing inline limit of 256 UTF-16
+units. A base of 256 or more units under these two selectors is treated as an
+ordinary control boundary, as before, so its text is still missing from the
+output. The three selectors that were already read have no such limit.
+
+Evidence:
+
+- Controlled samples: 25 documents made from blank documents with Ichitaro 2026
+  (summary-information version string `2026-8/Pro/Government`). They are to be
+  submitted to OpenJTD/corpus. Until they are there, the pull request that added
+  this section has Sample Catalogs with their text and settings. Made a second
+  time from these Catalogs, with the public generator openjtd-specimens 0.58.1
+  and a differently dated Ichitaro 2026 executable, all 25 have the same
+  `/DocumentText`, byte for byte.
+
+  Seven sets have a left-aligned, a centered and a right-aligned ruby on the
+  same body: bases of 5, 8, 12 and 24 characters, and, with the 5-character
+  base, vertical text, a red ruby and a ruby in MS Gothic. Two of these sets
+  also have the ruby below the base, centered and right-aligned. The stored
+  selectors follow the table, and the reference PDF prints the base as body text
+  in every sample. The extracted text matches the body of the reference in all
+  25; before, the base was missing in the 18 centered and right-aligned ones.
+  All of this was predicted before the samples were first made.
+- In the private corpus and the samples together, 127 documents have a `0x0009`
+  or `0x0011` base: the 18 above, and 109 other samples that cannot be rerun from
+  here. In every one, the separator and the annotation of the table follow the
+  base, and the output gains exactly the base text. The bases have 1 to 5, 8, 12
+  or 24 characters. None of the 158 real-world documents of the private corpus,
+  which have seven different version strings, has either selector. Two of them
+  have a ruby annotation, and the base text of both was read before.
+- All reference PDFs were exported by Ichitaro 2026.
+
+Output that changes: the text gains the base; `text-tokens`, the text map and the
+document model report it as inline text instead of a skipped-inline segment, and
+the exported pages draw it with the body text. The annotation is still skipped
+and not drawn. These rubies are not promoted to `Inline::Ruby`; `0x0003` with
+`0x0082` remains the only promoted pair.
+
+Synthetic tests cover the four pairs, the inline limit, data that ends inside the
+pair, and segments that stay skipped: no annotation, the annotation of the other
+alignment, a changed separator or opener, and another selector.
+
+Unresolved: the meaning of the selector values; a base with these selectors
+inside tables, frames, footnotes or headers, in documents with another version
+string, or longer than one line; a base without the annotation of the table after
+it, which stays skipped (none was found); and the placement of the annotation.
+
 ## Historical Evidence
 
 The [complete pre-separation record](https://github.com/OpenJTD/rjtd/blob/cce9cb20611c8c809a7376c8df6130aed14a0437/openjtd-spec/rfc/0003-document-text.md) preserves the original raw
