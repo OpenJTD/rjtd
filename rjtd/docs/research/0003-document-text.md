@@ -44,6 +44,133 @@ before moving mixed functions. Preserve text, source spans, unknown data,
 candidate labels, resource limits, and output behavior in focused regressions.
 No Rust modules were moved by this documentation change.
 
+## Row header records are skipped when reading document text
+
+[OpenJTD RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md)
+records the framing of the `0x001c 0x0010` row header record (`w2` is the length
+`L`, and `w[L-4]` to `w[L-1]` are `L`, `0`, `0x0010`, `0x001f`) and that a bare
+payload `0x001d` does not by itself identify inline content. The text reader
+read the BE-u16 words of these records one by one, and two values changed the
+text:
+
+- a `0x001d` with a `0x001e` within the skipped-inline limit opened a skipped
+  segment, and the visible text up to that `0x001e` was lost;
+- a `0x001f` started text, and the words after it, up to the next control code,
+  were output as characters.
+
+rjtd now skips the whole record and reads on after its final `0x001f` when the
+record matches the framing that `parse_document_text_row_headers` accepts. The
+words inside are not inspected. Every accepted record in the `/DocumentText` and
+sheet text of the private corpus reads, from `w4` to the `0xffff` at `w[L-6]`,
+as a gapless list of items, each a tag, a word count and that many words. The
+`w4=0x008f` form of RFC 0007, with `L = w5 + 12`, is a list of one item, and its
+composite record with the `0x0020` prefix is a list of two. Below, a record with
+a `0x008f` item is called a table row record. That is a name for its shape, not
+a meaning of the tag; the tags and values stay decoded-false.
+
+Evidence. Of the generated samples below, 23 are to be submitted to
+OpenJTD/corpus. Until they are there, the pull request that added this section
+has Sample Catalogs with their text and settings. Made a second time from these
+Catalogs, with the public generator openjtd-specimens 0.58.1 and a differently
+dated Ichitaro 2026 executable, all 23 have the same `/DocumentText`, byte for
+byte. The rest, a private corpus and the other generated samples, is local to
+this record and cannot be rerun from here. The private corpus has 158 real-world
+documents with a reference PDF. "Controlled samples" below are generated
+documents made in sets. One setting is varied within a set; where more than that
+differs, the text says so:
+
+- Table row records: controlled samples, tables drawn in Ichitaro 2026 from
+  blank documents (summary-information version string `2026-8/Pro/Government`),
+  move one quantity through values around 29 and 31. In some sets another word
+  moves with it, without taking 29 or 31 itself. In the reference PDF the text
+  stays the same. The word-by-word reading loses or adds text at 29 or 31 only,
+  and this reading does not. The two values occurred as the record length, as
+  the item word count, as the left offset, as a rule length and as a gap length,
+  in records of 23 to 69 words and in horizontal and vertical text. Seventeen
+  sets show the loss at 29, twelve of them with exactly one setting changed, and
+  eleven show the added text at 31, eight of them with exactly one.
+- Records without a table row: controlled samples, paragraphs without a table in
+  which alignment, indent, tab stops, line spacing, base position and character
+  size make the record 22 to 33 words long. The word-by-word reading loses the
+  paragraph of the record and the next one at 29 words only, in five sets: two
+  change the number of tab stops, one removes each of four settings in turn, one
+  adds a character size, and one repeats the tab stops before another `0x001e`.
+  This reading matches the reference PDF in all 15 samples, as predicted before
+  they were made. These samples are all horizontal.
+- `0x001d` and `0x001f` as a value in records without a table row: controlled
+  samples with the paragraph indent in columns. In these samples the indents
+  asked for are stored as given in the second to fifth of the five words of the
+  `0x0026` item: the line start in the second, the line end in the third and the
+  fifth, and the first line in the fourth. When no first-line indent is asked
+  for, the fourth word holds the line start; no sample asks for both. Twelve
+  sets, five of them vertical, move one indent through three values around 29 or
+  31, in records of 17 and 23 words (in vertical text, 17 only). At 29 only, in
+  five sets, the word-by-word reading loses the paragraph of the record and the
+  next one. At 31 only, in seven sets, it adds the word after the `0x001f` as a
+  character: `*`, the tag of a tab stop item, or `!` or `#`, a neighboring
+  indent of 33 or 35. The text in the reference PDF stays the same, and this
+  reading matches it in all 36 samples, as predicted before they were made. The
+  sets cover the second to fifth words for both values, except the fifth word
+  before a printable word in vertical text, where no tab stop could be set.
+- Outside these samples, `0x001d` occurs as a value in records without a table
+  row only in two real-world documents, which are near-duplicates, in an item
+  other than `0x0026`; the reference has the text that this reading restores
+  there. `0x001f` occurs there as the length and as a value, but neither reading
+  prints anything after it.
+- In the 151 real-world documents and 439 generated samples that have such a
+  record and a reference PDF, no character that is not a space was found that
+  this reading drops and the reference has, or that it restores and the
+  reference lacks. In one document the count of one character was off by one,
+  because the output already has an extra copy elsewhere.
+- The reading does not look at the version string of the summary information.
+  The real-world documents have seven such strings; documents in which the two
+  readings differ and this one matches the reference exist for five of them. All
+  reference PDFs were exported by Ichitaro 2026.
+- Spaces have weaker evidence. When the item word count is `0x001f` and the next
+  word is `0x00a0`, the word-by-word reading put a no-break space before the
+  row's text. Controlled samples show that no space is printed there, for
+  records of 43 words with text after them in the row. Other no-break spaces,
+  one carriage return and the spaces inside restored text follow the same
+  reading without a controlled sample of their own, and the reference PDFs of
+  these documents have no space characters to compare them with. Line breaks are
+  restored in 12 real-world documents, and the reference breaks at every one
+  that can be compared; one break at an end of the text has nothing to compare
+  with. In three places of two documents the text before and after the break
+  stands in one row, in table cells with a vertical rule between them; elsewhere
+  it stands in different rows. In three documents the character positions alone
+  did not settle one break each; those three were checked by eye in the PDF.
+
+Limiting the skip to table row records would give the same text for every
+`/DocumentText` of the real-world documents, but two sheet bodies would still
+lose text.
+
+Output that changes with this reading: the document model has fewer control
+boundaries and no skipped-inline entries in `unknownObjects` from inside these
+records, also where the text stays the same, and a table candidate can be added
+where a skipped segment used to cover a row. Restored text is laid out by the
+existing line composition, which can join it to a neighboring line.
+
+Synthetic tests cover both values as the length, as the item word count and as a
+value, records with and without a table row, words that do not read as a list, a
+record that no text precedes, source spans, sheet content, and the words that
+are still read one by one: a change to each footer word, another record class
+and a text segment that ends inside the record.
+
+Unresolved: the meaning of the tags and values; in records without a table row,
+either value in an item other than `0x0026` (for `0x001d`, only the two
+documents above) or in an indent not given in columns, either value as an item
+word count or a tag, a `0x001f` before printable words other than the three
+above, a `0x001f` in the fifth word of the `0x0026` item before a printable word
+in vertical text, `0x001d` as the length in vertical text, and records with a
+length that no controlled sample has (other than 17 and 22 to 33 words; in
+vertical text, other than 17); the no-break spaces without a controlled sample;
+table row records shorter than 23 or longer than 69 words, which are skipped too
+but have no controlled sample (two generated samples of 19 words agree with the
+reference, and no other such record was found to lose or add text); words that
+match the framing by chance and are not such a record, which would be skipped as
+well (every record found reads as a list); and these records in frames,
+footnotes and headers, where none was found to do so.
+
 ## Preserved Pre-Separation Record
 
 The following original mixed research record retains its detailed observations,

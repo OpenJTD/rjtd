@@ -38,6 +38,7 @@ consumer review. Unknown format/editing research below remains open.
 - [ ] Decode note-area print/placement/separator fields with discriminating source evidence.
 - [ ] Resolve Japanese tracking/distribution, bookmark coordinate normalization, and inline-baseline limits.
 - [ ] Expand rules to independent documents and versions; preserve historical pagination/orientation counterexamples.
+- [x] Skip accepted `0x001c 0x0010` row header records when reading document text, so that their `0x001d` words no longer drop the text after them and their `0x001f` words no longer add characters; see [research record 0003](rjtd/docs/research/0003-document-text.md) for the evidence and what stays open.
 - [x] Add bounded stdin/file malformed-input targets and deterministic mutation smoke checks without new dependencies.
 - [ ] Expand coverage-guided fuzzing, seed diversity, and resource-boundary regressions where justified; bounded smoke results are not exhaustive robustness evidence.
 
