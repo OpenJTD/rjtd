@@ -601,16 +601,52 @@ pub fn extract_document_text(data: &[u8]) -> String {
 }
 
 const TEXT_SEGMENT_NAME: &[u8; 8] = b"TextV.01";
+const CONTENT_UNIT_COUNT_OFFSET: usize = 28;
+const CONTENT_START_BYTE: usize = CONTENT_UNIT_COUNT_OFFSET + 4;
+
+fn declared_content_units(data: &[u8]) -> Option<u32> {
+    let bytes = data.get(CONTENT_UNIT_COUNT_OFFSET..CONTENT_START_BYTE)?;
+    Some(u32::from_be_bytes(bytes.try_into().ok()?))
+}
+
+fn has_named_text_segment(data: &[u8]) -> bool {
+    data.starts_with(DOCUMENT_TEXT_MAGIC)
+        && data.get(20..CONTENT_UNIT_COUNT_OFFSET) == Some(TEXT_SEGMENT_NAME)
+}
+
+/// Read one complete sheet body. Unlike marker-based fragment recovery,
+/// sheet selection requires the entire declared extent in this stream.
+pub fn extract_document_sheet_text(data: &[u8]) -> Result<String> {
+    if !has_named_text_segment(data) {
+        return Err(Error::Unsupported(
+            "sheet body without a named TextV.01 extent",
+        ));
+    }
+    let range = declared_text_range(data)
+        .ok_or_else(|| Error::InvalidData("truncated sheet body header".into()))?;
+    if range.end > data.len() / 2 {
+        return Err(Error::InvalidData(
+            "truncated sheet body text extent".into(),
+        ));
+    }
+    Ok(parse_document_text_range(data, Some(range)).plain_text())
+}
+
+fn declared_text_range(data: &[u8]) -> Option<std::ops::Range<usize>> {
+    let start = CONTENT_START_BYTE / 2;
+    let count = declared_content_units(data)? as usize;
+    Some(start..start.saturating_add(count))
+}
 
 // Named TextV.01 content starts at unit 16 and may begin with visible text before
 // any record marker. Its u32 length excludes the following style section.
 // Older/fragment streams without this header retain marker-based recovery.
 fn text_segment_range(data: &[u8]) -> Option<std::ops::Range<usize>> {
-    if !data.starts_with(DOCUMENT_TEXT_MAGIC) || data.get(20..28)? != TEXT_SEGMENT_NAME {
+    if !has_named_text_segment(data) {
         return None;
     }
-    let length = u32::from_be_bytes(data.get(28..32)?.try_into().ok()?) as usize;
-    Some(16..16usize.saturating_add(length).min(data.len() / 2))
+    let range = declared_text_range(data)?;
+    Some(range.start..range.end.min(data.len() / 2))
 }
 
 pub fn parse_document_text(data: &[u8]) -> ParsedDocumentText {
@@ -1535,6 +1571,29 @@ mod tests {
         assert_eq!(map.entries()[0].text().len(), content.len());
         assert_eq!(map.entries()[0].unit_start(), 16);
         assert_eq!(map.entries()[0].unit_end(), 16 + content.len());
+    }
+
+    #[test]
+    fn requires_a_complete_named_extent_for_sheet_text() {
+        use super::extract_document_sheet_text;
+        use crate::Error;
+        let mut data = text_segment_fixture(&[65, 0x001f, 66], 2);
+        extend_units(&mut data, &[0x001f, 67]);
+        assert_eq!(extract_document_sheet_text(&data).unwrap(), "AB");
+        assert!(matches!(
+            extract_document_sheet_text(&data[..27]),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            extract_document_sheet_text(&data[..31]),
+            Err(Error::InvalidData(_))
+        ));
+        data[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(matches!(
+            extract_document_sheet_text(&data),
+            Err(Error::InvalidData(_))
+        ));
+        assert_eq!(extract_document_text(&data), "ABC");
     }
 
     #[test]

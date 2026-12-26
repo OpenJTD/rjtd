@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use rjtd_core::container::{CfbDirectoryEntry, CfbDirectoryEntryKind, CfbStreamSnapshot};
-use rjtd_core::document_text::{DOCUMENT_TEXT_PATH, extract_document_text};
+use rjtd_core::document_text::{DOCUMENT_TEXT_PATH, extract_document_sheet_text};
 use rjtd_core::{Error, ParseLimits, ResourceBudget, Result};
 
 use crate::{Document, SourceContainer};
@@ -74,23 +74,7 @@ impl DocumentSheetCandidate<'_> {
             &self.body,
             &mut self.limits.resource_budget(),
         )?;
-        let bytes = snapshot.bytes();
-        if !bytes.starts_with(b"SsmgV.01") || bytes.get(20..28) != Some(b"TextV.01") {
-            return Err(Error::Unsupported(
-                "sheet body without a named TextV.01 extent",
-            ));
-        }
-        let length = bytes
-            .get(28..32)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map(u32::from_be_bytes)
-            .ok_or_else(|| Error::InvalidData("truncated sheet body header".into()))?;
-        if length as usize > (bytes.len() - 32) / 2 {
-            return Err(Error::InvalidData(
-                "truncated sheet body text extent".into(),
-            ));
-        }
-        Ok(extract_document_text(bytes))
+        extract_document_sheet_text(snapshot.bytes())
     }
 }
 
