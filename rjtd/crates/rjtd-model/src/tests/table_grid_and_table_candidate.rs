@@ -1020,6 +1020,38 @@ fn text_only_control_rows_without_native_headers_remain_unproven() {
 }
 
 #[test]
+fn keeps_table_text_in_page_flow_when_a_row_moves_to_a_later_page() {
+    let payload = document_text_with_two_row_control_table();
+    let bytes = cfb_with_streams(&[("/DocumentText", &payload)]);
+    let mut core = DocumentCore::from_bytes(&bytes).unwrap();
+    let grids = first_page_table_grids(&core, 1, &[], [None, None]);
+    assert_eq!(grids.len(), 1);
+    assert!(grids[0].suppression.is_none());
+
+    let line = core.pages[0][0].clone();
+    let (first_row, _) = line.text().split_once("R02C01").unwrap();
+    let offset = line.char_start() + first_row.chars().count();
+    core.pages = split_line_at_page_breaks(line, &[offset])
+        .into_iter()
+        .map(|segment| vec![segment.line])
+        .collect();
+    let grids = first_page_table_grids(&core, 1, &[], [None, None]);
+    assert!(matches!(
+        grids[0].suppression,
+        Some(TableGridSuppression::LaterPage)
+    ));
+    assert!(first_page_table_grids(&core, 2, &[], [None, None]).is_empty());
+    let first = core.render_page_svg(0).unwrap();
+    let second = core.render_page_svg(1).unwrap();
+    assert!(first.contains("R01C01"));
+    assert!(!first.contains("R02C01"));
+    assert!(second.contains("R02C01"));
+    let layer = core.get_page_layer_tree(0).unwrap();
+    assert!(layer.contains("table-text-flows-onto-later-page"));
+    assert!(layer.contains("\"projectionKind\":\"diagnosticProjection\""));
+}
+
+#[test]
 fn document_text_control_two_row_three_column_table_exposes_column_grid_candidate() {
     let payload = document_text_with_two_row_control_table();
     let map = map_document_text(&payload);

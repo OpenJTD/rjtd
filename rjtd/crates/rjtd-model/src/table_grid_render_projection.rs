@@ -364,8 +364,7 @@ pub(crate) fn fragment_overlaps_rendered_table_projection(
     lines: &[PageTextLine],
     page_number: usize,
     fragment: &PageLayerTextFragment,
-    source_tables: &[NativeControlTableTextProjection],
-    source_flows: [Option<&NativeControlFlowTextProjection>; 2],
+    grids: &[FirstPageTableGrid<'_>],
 ) -> bool {
     if page_number != 1 {
         return false;
@@ -373,10 +372,16 @@ pub(crate) fn fragment_overlaps_rendered_table_projection(
     let Some(span) = &fragment.source_span else {
         return false;
     };
-    document.table_candidates().iter().any(|candidate| {
-        !native_control_text_projections_overlap_candidate(source_tables, source_flows, candidate)
-            && table_grid_candidate_is_rendered(layout, document, lines, page_number, candidate)
-            && table_candidate_overlaps_source_span(candidate, span)
+    grids.iter().any(|grid| {
+        grid.suppression.is_none()
+            && table_candidate_overlaps_source_span(grid.candidate, span)
+            && table_grid_candidate_is_rendered(
+                layout,
+                document,
+                lines,
+                page_number,
+                grid.candidate,
+            )
     })
 }
 

@@ -387,3 +387,39 @@ fn local_samples_project_image_payload_diagnostics_when_available() {
     assert!(payload_frame_aspect_fit_count > 0);
     assert!(final_gate_blocker_count > 0);
 }
+
+#[test]
+fn local_table_cells_are_not_repeated_on_the_first_page_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030422194039-success-003-success_data-syokuhin.jtd");
+    if !path.exists() {
+        return;
+    }
+
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let body = core.plain_text();
+    let first = core.render_page_svg(0).unwrap();
+    let mut checked = 0;
+    // A unique source label already painted on a later page cannot also belong to page one.
+    for page in 1..core.page_count() {
+        let svg = core.render_page_svg(page).unwrap();
+        for line in &core.pages[page as usize] {
+            for fragment in page_text_line_fragments(core.document(), line) {
+                let text = fragment.text.trim();
+                if text.is_empty() || body.matches(text).count() != 1 {
+                    continue;
+                }
+                let label = format!(">{}</text>", escape_xml(text));
+                if svg.contains(&label) {
+                    assert!(
+                        !first.contains(&label),
+                        "duplicated text from page {}",
+                        page + 1
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
+}

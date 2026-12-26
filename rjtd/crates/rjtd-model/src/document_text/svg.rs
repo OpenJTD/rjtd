@@ -5,14 +5,14 @@ use crate::*;
 pub(crate) fn render_text_page_svg(
     lines: &[PageTextLine],
     page_number: usize,
-    _page_count: usize,
     layout: PageLayout,
     writing_mode: WritingMode,
-    document: &Document,
+    core: &DocumentCore,
     decoration: Option<&PageDecoration>,
     measured_widths: &BTreeMap<usize, f32>,
     print_date: Option<&str>,
 ) -> String {
+    let document = &core.document;
     let mut svg = String::new();
     svg.push_str(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{:.1}\" height=\"{:.1}\" viewBox=\"0 0 {:.1} {:.1}\">",
@@ -56,6 +56,12 @@ pub(crate) fn render_text_page_svg(
         native_control_flow.as_ref(),
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
+    let table_grids = first_page_table_grids(
+        core,
+        page_number,
+        &native_control_tables,
+        [native_rule_flow.as_ref(), native_control_flow.as_ref()],
+    );
     let native_rule_borders =
         native_rule_border_projection(document, layout, page_number, writing_mode)
             .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
@@ -297,8 +303,7 @@ pub(crate) fn render_text_page_svg(
                     lines,
                     page_number,
                     &fragment,
-                    &native_control_tables,
-                    [native_rule_flow.as_ref(), native_control_flow.as_ref()],
+                    &table_grids,
                 ) {
                     continue;
                 }
@@ -441,15 +446,7 @@ pub(crate) fn render_text_page_svg(
         page_number,
         &font_family,
     );
-    push_table_grid_candidate_svg(
-        &mut svg,
-        layout,
-        document,
-        lines,
-        page_number,
-        &native_control_tables,
-        [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-    );
+    push_table_grid_candidate_svg(&mut svg, layout, document, lines, page_number, &table_grids);
     if native_image.is_none() {
         push_image_payload_diagnostic_svg(&mut svg, layout, document, page_number);
     }

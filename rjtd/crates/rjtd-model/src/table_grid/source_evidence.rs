@@ -7,10 +7,11 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
     document: &Document,
     lines: &[PageTextLine],
     overlay_index: usize,
-    candidate_grid: (&TableCandidate, &TableCandidateColumnGridCandidate),
-    source_flow_rendered: bool,
+    item: &FirstPageTableGrid<'_>,
 ) {
-    let (candidate, grid) = candidate_grid;
+    let candidate = item.candidate;
+    let grid = &item.grid;
+    let source_flow_rendered = matches!(item.suppression, Some(TableGridSuppression::SourceFlow));
     let reference_layout =
         reference_table_grid_overlay_layout(layout, document, candidate, grid.column_count());
     let source_layout = table_grid_source_derived_layout_candidate(
@@ -25,21 +26,26 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
         .as_ref()
         .filter(|layout| table_grid_source_derived_layout_is_renderable(layout))
         .map(TableGridRenderLayout::from_source_derived);
-    let source_render_layout_present = source_render_layout.is_some();
+    let source_render_layout_present = source_render_layout.is_some() && item.suppression.is_none();
     let render_layout = source_render_layout
         .or_else(|| {
             reference_layout
                 .as_ref()
                 .map(TableGridRenderLayout::from_reference)
         })
-        .filter(|_| !source_flow_rendered);
+        .filter(|_| item.suppression.is_none());
     let reference_projection = render_layout
         .as_ref()
         .is_some_and(|layout| layout.reference_backed);
-    let reference_fallback_admission = if source_flow_rendered {
+    let reference_fallback_admission = if let Some(reason) = item.suppression {
         TableGridReferenceFallbackAdmission {
             allowed: false,
-            blocked_reason: Some("source-flow-text-placement-suppresses-table-fallback"),
+            blocked_reason: Some(match reason {
+                TableGridSuppression::SourceFlow => {
+                    "source-flow-text-placement-suppresses-table-fallback"
+                }
+                TableGridSuppression::LaterPage => "table-text-flows-onto-later-page",
+            }),
         }
     } else {
         table_grid_reference_layout_visible_fallback_admission(document, candidate)

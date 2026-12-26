@@ -1199,11 +1199,13 @@ pub(super) fn page_layer_tree_json(
     }
 
     if page_num == 0 {
-        let mut overlay_index = 0usize;
-        for candidate in core.document.table_candidates() {
-            let Some(grid) = candidate.column_segment_grid_candidate() else {
-                continue;
-            };
+        let grids = first_page_table_grids(
+            core,
+            page_num as usize + 1,
+            &native_control_tables,
+            [native_rule_flow.as_ref(), native_control_flow.as_ref()],
+        );
+        for (overlay_index, grid) in grids.iter().enumerate() {
             output.push(',');
             push_page_layer_table_grid_candidate_json(
                 &mut output,
@@ -1211,14 +1213,8 @@ pub(super) fn page_layer_tree_json(
                 &core.document,
                 lines,
                 overlay_index,
-                (candidate, &grid),
-                native_control_text_projections_overlap_candidate(
-                    &native_control_tables,
-                    [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-                    candidate,
-                ),
+                grid,
             );
-            overlay_index += 1;
         }
 
         for (overlay_index, diagnostic) in image_payload_diagnostics(&core.document)

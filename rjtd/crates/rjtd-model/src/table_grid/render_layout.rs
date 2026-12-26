@@ -1,29 +1,84 @@
 use super::*;
 use crate::*;
 
+pub(crate) struct FirstPageTableGrid<'a> {
+    pub(crate) candidate: &'a TableCandidate,
+    pub(crate) grid: TableCandidateColumnGridCandidate,
+    pub(crate) suppression: Option<TableGridSuppression>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TableGridSuppression {
+    SourceFlow,
+    LaterPage,
+}
+
+// A grid is painted as a whole on page one. If any of its source text flows
+// onto a later page, keep the ordinary text on every page, including page one.
+pub(crate) fn first_page_table_grids<'a>(
+    core: &'a DocumentCore,
+    page_number: usize,
+    tables: &[NativeControlTableTextProjection],
+    flows: [Option<&NativeControlFlowTextProjection>; 2],
+) -> Vec<FirstPageTableGrid<'a>> {
+    if page_number != 1 {
+        return Vec::new();
+    }
+    let mut grids: Vec<_> = core
+        .document
+        .table_candidates()
+        .iter()
+        .filter_map(|candidate| {
+            let grid = candidate.column_segment_grid_candidate()?;
+            let suppression =
+                native_control_text_projections_overlap_candidate(tables, flows, candidate)
+                    .then_some(TableGridSuppression::SourceFlow);
+            Some(FirstPageTableGrid {
+                candidate,
+                grid,
+                suppression,
+            })
+        })
+        .collect();
+    if grids.is_empty() {
+        return grids;
+    }
+    for line in core.pages.iter().skip(1).flatten() {
+        for fragment in page_text_line_fragments(&core.document, line) {
+            let Some(span) = fragment.source_span else {
+                continue;
+            };
+            for grid in &mut grids {
+                if grid.suppression.is_none()
+                    && table_candidate_overlaps_source_span(grid.candidate, &span)
+                {
+                    grid.suppression = Some(TableGridSuppression::LaterPage);
+                }
+            }
+        }
+    }
+    grids
+}
+
 pub(crate) fn push_table_grid_candidate_svg(
     svg: &mut String,
     layout: PageLayout,
     document: &Document,
     lines: &[PageTextLine],
     page_number: usize,
-    source_tables: &[NativeControlTableTextProjection],
-    source_flows: [Option<&NativeControlFlowTextProjection>; 2],
+    grids: &[FirstPageTableGrid<'_>],
 ) {
-    if page_number != 1 {
+    if grids.is_empty() {
         return;
     }
-
     let form_projection_present =
         observed_form_text_projection(document, layout, page_number).is_some();
-    for candidate in document.table_candidates() {
-        if native_control_text_projections_overlap_candidate(source_tables, source_flows, candidate)
-        {
+    for item in grids {
+        if item.suppression.is_some() {
             continue;
         }
-        let Some(grid) = candidate.column_segment_grid_candidate() else {
-            continue;
-        };
+        let candidate = item.candidate;
+        let grid = &item.grid;
         let reference_layout =
             reference_table_grid_overlay_layout(layout, document, candidate, grid.column_count());
         let source_layout = table_grid_source_derived_layout_candidate(
