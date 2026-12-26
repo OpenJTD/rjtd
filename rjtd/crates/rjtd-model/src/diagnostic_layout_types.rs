@@ -498,33 +498,14 @@ pub(crate) fn canvaskit_replay_mode(mode: &str) -> Result<&'static str> {
 }
 
 #[cfg(feature = "rendering")]
-pub(crate) fn canvaskit_replay_plan_json(
-    core: &DocumentCore,
-    lines: &[PageTextLine],
-    mode: &str,
-) -> String {
+pub(crate) fn canvaskit_replay_plan_json(mode: &str, runs: &[(usize, usize)]) -> String {
     let mut items = vec![
         "{\"path\":\"root/leaf/0\",\"opType\":\"pageBackground\",\"replayPlane\":\"background\",\"feature\":\"pageBackground\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"backgroundColor=#ffffff;projectionKind=fallback\"}".to_string(),
     ];
-    let mut source_id = 0usize;
-    let mut op_index = 1usize;
-
-    for line in lines {
-        if line.text().is_empty() {
-            continue;
-        }
-
-        for fragment in page_text_line_fragments(&core.document, line) {
-            if fragment.text.is_empty() {
-                continue;
-            }
-
-            items.push(format!(
-                "{{\"path\":\"root/leaf/{op_index}\",\"opType\":\"textRun\",\"replayPlane\":\"flow\",\"feature\":\"textRun\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"projectionKind=fallback;sourceId={source_id}\"}}"
-            ));
-            source_id += 1;
-            op_index += 1;
-        }
+    for (op_index, source_id) in runs {
+        items.push(format!(
+            "{{\"path\":\"root/leaf/{op_index}\",\"opType\":\"textRun\",\"replayPlane\":\"flow\",\"feature\":\"textRun\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"projectionKind=fallback;sourceId={source_id}\"}}"
+        ));
     }
 
     let total_items = items.len();

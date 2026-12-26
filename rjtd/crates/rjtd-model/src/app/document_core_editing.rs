@@ -495,7 +495,13 @@ impl DocumentCore {
     pub fn get_canvaskit_replay_plan(&self, page_num: u32, mode: &str) -> Result<String> {
         let lines = self.page_lines(page_num)?;
         let mode = canvaskit_replay_mode(mode)?;
-        Ok(canvaskit_replay_plan_json(self, lines, mode))
+        Ok(page_layer_projection_json(
+            self,
+            lines,
+            page_num,
+            self.page_layout_for(page_num as usize),
+            PageLayerOutput::replay(mode),
+        ))
     }
 
     pub fn get_canvaskit_replay_plan_native(&self, page_num: u32, mode: &str) -> Result<String> {

@@ -188,20 +188,39 @@ pub(crate) fn push_native_toc_svg(svg: &mut String, row: &NativeTocRow) {
     }
 }
 
-pub(crate) fn push_native_toc_layer_json(
-    out: &mut String,
-    sources: &mut Vec<String>,
-    row: &NativeTocRow,
-) {
+pub(crate) fn push_native_toc_layer_json(layers: &mut PageLayerOutput, row: &NativeTocRow) {
     if let Some((kind, span)) = &row.leader {
         let stroke = if *kind == 100 { 1.0 } else { 0.5 };
-        out.push_str(&format!(",{{\"type\":\"tocLeaderCandidate\",\"leaderKindCandidate\":{kind},\"x1\":{:.3},\"x2\":{:.3},\"y\":{:.3},\"strokeWidthCandidate\":{stroke:.3},\"dotPitchCandidate\":{:.3},\"sourceUnitStart\":{},\"sourceUnitEnd\":{},\"decoded\":false,\"geometryDecoded\":false}}",row.xs[0]+row.widths[0]+row.font,row.xs[1],row.baseline-row.font*0.35,row.font/3.0,span.unit_start(),span.unit_end()));
+        layers.push(|out| {
+            out.push_str(&format!(
+                r#"{{"type":"tocLeaderCandidate","leaderKindCandidate":{kind},"x1":{:.3},"x2":{:.3},"y":{:.3},"strokeWidthCandidate":{stroke:.3},"dotPitchCandidate":{:.3},"sourceUnitStart":{},"sourceUnitEnd":{},"decoded":false,"geometryDecoded":false}}"#,
+                row.xs[0] + row.widths[0] + row.font,
+                row.xs[1],
+                row.baseline - row.font * 0.35,
+                row.font / 3.0,
+                span.unit_start(),
+                span.unit_end()
+            ));
+        });
     }
     for (index, fragment) in row.fragments.iter().enumerate() {
-        let id = sources.len();
-        out.push_str(&format!(",{{\"type\":\"textRun\",\"bbox\":{{\"x\":{:.3},\"y\":{:.3},\"width\":{:.3},\"height\":{:.3}}},\"text\":{},\"baseline\":{:.3},\"fontSize\":{:.3},\"fontFamily\":{},\"lineMarkRecordIndex\":{},\"projectionKind\":\"nativeTocCandidate\",\"separatorCellsCandidate\":1,\"rightLabelCandidate\":{},\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false,\"source\":",row.xs[index],row.baseline-row.font,row.widths[index],row.font,json_string(&fragment.text),row.baseline,row.font,json_string(&row.family),row.line,row.leader.is_some()));
-        push_page_layer_source_span_json(out, id, fragment);
-        out.push('}');
-        push_page_layer_text_source_json(sources, id, fragment);
+        let id = layers.push_source(fragment);
+        layers.push(|out| {
+            out.push_str(&format!(
+                r#"{{"type":"textRun","bbox":{{"x":{:.3},"y":{:.3},"width":{:.3},"height":{:.3}}},"text":{},"baseline":{:.3},"fontSize":{:.3},"fontFamily":{},"lineMarkRecordIndex":{},"projectionKind":"nativeTocCandidate","separatorCellsCandidate":1,"rightLabelCandidate":{},"decoded":false,"geometryDecoded":false,"positionsDecoded":false,"source":"#,
+                row.xs[index],
+                row.baseline - row.font,
+                row.widths[index],
+                row.font,
+                json_string(&fragment.text),
+                row.baseline,
+                row.font,
+                json_string(&row.family),
+                row.line,
+                row.leader.is_some()
+            ));
+            push_page_layer_source_span_json(out, id, fragment);
+            out.push('}');
+        });
     }
 }

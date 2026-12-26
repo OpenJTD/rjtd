@@ -14,6 +14,10 @@ fn links_each_rendered_cell_to_its_source_without_a_second_text_run() {
     assert_eq!(ops.matches(r#""type":"textRun""#).count(), 1);
     assert!(ops.contains(r#""text":"P01""#));
     assert_eq!(ops.matches(r#""sourceIds":"#).count(), 9);
+    let replay = core.get_canvaskit_replay_plan(0, "default").unwrap();
+    assert_eq!(replay.matches(r#""opType":"textRun""#).count(), 1);
+    assert!(replay.contains(r#""path":"root/leaf/1","opType":"textRun""#));
+    assert!(replay.contains(r#""detail":"projectionKind=fallback;sourceId=0""#));
     for index in 0..9 {
         let id = index + 1;
         let label = format!("R{:02}C{:02}", index / 3 + 1, index % 3 + 1);
