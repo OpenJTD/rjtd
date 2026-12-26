@@ -1,65 +1,57 @@
-use super::super::DocumentTextSourceSpan;
+use super::super::{
+    DocumentTextMap, DocumentTextRecord, map_document_text, scanner, text_segment_range,
+};
 use super::types::*;
 
 pub fn parse_document_text_row_headers(data: &[u8]) -> Vec<DocumentTextRowHeaderRecord> {
-    let units = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect::<Vec<_>>();
     let mut records = Vec::new();
-    let mut index = 0usize;
-
-    while index + 13 <= units.len() {
-        let Some(record) = parse_document_text_row_header_at(&units, index) else {
-            index += 1;
-            continue;
-        };
-        let next_index = record.source_span().unit_end();
-        if record.fixed_fields().subtype() == 0x008f {
-            records.push(record);
-        }
-        index = next_index.max(index + 1);
-    }
-
+    scanner::scan(
+        data,
+        text_segment_range(data),
+        |_, _, _| {},
+        |frame| {
+            if let Some(record) = row_header(data, frame) {
+                records.push(record);
+            }
+        },
+    );
     records
 }
 
-/// The end of the `0x001c 0x0010` record that starts at `start`: its length
-/// word is at least 13, and its last four words, inside `units`, are
-/// `[length, 0, 0x0010, 0x001f]`.
-pub(in crate::document_text) fn row_header_record_end(
-    units: &[u16],
-    start: usize,
-) -> Option<usize> {
-    if units.get(start).copied() != Some(0x001c) || units.get(start + 1).copied() != Some(0x0010) {
-        return None;
-    }
-
-    let total_len_words = usize::from(*units.get(start + 2)?);
-    if total_len_words < 13 {
-        return None;
-    }
-
-    let end = start.checked_add(total_len_words)?;
-    let footer = units.get(end - 4..end)?;
-    (footer == [total_len_words as u16, 0x0000, 0x0010, 0x001f]).then_some(end)
+/// Build both diagnostics from one scan, using only top-level row frames.
+pub fn map_document_text_with_row_headers(
+    data: &[u8],
+) -> (DocumentTextMap, Vec<DocumentTextRowHeaderRecord>) {
+    let map = map_document_text(data);
+    let rows = map
+        .records()
+        .iter()
+        .filter_map(|&frame| row_header(data, frame))
+        .collect();
+    (map, rows)
 }
 
-fn parse_document_text_row_header_at(
-    units: &[u16],
-    start: usize,
-) -> Option<DocumentTextRowHeaderRecord> {
-    let end = row_header_record_end(units, start)?;
-    let total_len_words = end - start;
-    let footer_start = end - 4;
-
-    let fixed_words = units.get(start + 3..start + 9)?;
-    let fixed_fields = DocumentTextRowHeaderFixedFields::new(fixed_words.try_into().ok()?);
-    let raw_payload_words = units.get(start + 9..footer_start)?.to_vec();
-    let (mut pairs, raw_tail_words, tail_truncated) =
-        parse_document_text_row_header_pairs(&raw_payload_words, start + 9, fixed_fields.w8());
+fn row_header(data: &[u8], frame: DocumentTextRecord) -> Option<DocumentTextRowHeaderRecord> {
+    let validation = frame.row_header_validation()?;
+    let span = frame.source_span();
+    let words = data[span.byte_start()..span.byte_end()].as_chunks::<2>().0;
+    // The existing state/run inventory covers only the 008f-first profile.
+    if u16::from_be_bytes(words[4]) != 0x008f {
+        return None;
+    }
+    let fixed_fields = DocumentTextRowHeaderFixedFields::new(std::array::from_fn(|i| {
+        u16::from_be_bytes(words[3 + i])
+    }));
+    let raw_payload_words = words[9..words.len() - 4]
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes)
+        .collect::<Vec<_>>();
+    let (mut pairs, raw_tail_words, tail_truncated) = parse_document_text_row_header_pairs(
+        &raw_payload_words,
+        span.unit_start() + 9,
+        fixed_fields.w8(),
+    );
     let geometry_complete = row_header_geometry_complete(
         &pairs,
         &raw_tail_words,
@@ -71,8 +63,9 @@ fn parse_document_text_row_header_at(
         pair.geometry_complete = geometry_complete;
     }
     Some(DocumentTextRowHeaderRecord {
-        source_span: DocumentTextSourceSpan::new(start, end),
-        total_len_words: total_len_words as u16,
+        validation,
+        source_span: span,
+        total_len_words: words.len() as u16,
         fixed_fields,
         raw_payload_words,
         pairs,
