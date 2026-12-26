@@ -31,6 +31,7 @@ source-only consumerと生成SDK契約を検証し、公開互換methodはconsum
 
 ## 根拠と coverage
 
+- [x] 中央揃え・右揃えのルビの親文字（selector `0x0009`・`0x0011`）を、注記が後ろに続くとき本文として読む。根拠と残る未確認は[研究記録 0003](rjtd/docs/research/0003-document-text.ja.md) を参照。
 - [ ] 脚注 print/placement/separator field を識別できる根拠で解読する。
 - [ ] 日本語 tracking/distribution、bookmark normalization、inline baseline を解決する。
 - [ ] 独立文書/version へ広げ、過去 pagination/orientation 反例を保持する。
