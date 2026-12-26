@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rjtd_core::container::read_cfb_stream;
-use rjtd_core::document_text::{map_document_text, read_document_text_payload};
+use rjtd_core::document_text::read_document_text_payload;
 
 use crate::input::read_file;
 use crate::{probe_compare, probe_corpus};
@@ -74,7 +74,7 @@ pub(crate) fn run_line_mark_text_context(
     let line_words = be16_words(&stream).collect::<Vec<_>>();
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
     let text_words = be16_words(payload.bytes()).collect::<Vec<_>>();
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for (index, word) in line_words.iter().enumerate() {
         if !is_line_mark_tag(*word) {

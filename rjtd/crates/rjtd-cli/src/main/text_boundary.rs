@@ -1,5 +1,5 @@
 use rjtd_core::container::read_cfb_stream;
-use rjtd_core::document_text::{map_document_text, read_document_text_payload};
+use rjtd_core::document_text::read_document_text_payload;
 use rjtd_core::layout_mark::{read_page_mark, read_paper_mark};
 use rjtd_core::style_stream::{
     DOCUMENT_VIEW_STYLES_PATH, PAGE_LAYOUT_STYLE_PATH, TEXT_LAYOUT_STYLE_PATH, read_style_streams,
@@ -78,7 +78,7 @@ pub(crate) fn run_table_candidate_context(
     let path = required_path(args.next(), "table-candidate-context")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
 
     for candidate in document.table_candidates() {
@@ -106,7 +106,7 @@ pub(crate) fn run_table_cell_like_candidates(
     let path = required_path(args.next(), "table-cell-like-candidates")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
 
     for candidate in document.table_candidates() {
@@ -149,7 +149,7 @@ pub(crate) fn run_text_boundary_candidate_context(
     let path = required_path(args.next(), "text-boundary-candidate-context")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
 
     for candidate in document.text_boundary_candidates() {
@@ -193,7 +193,7 @@ pub(crate) fn run_text_boundary_candidate_agreement(
     let path = required_path(args.next(), "text-boundary-candidate-agreement")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let mut pair_index = 0usize;
 
@@ -269,7 +269,7 @@ pub(crate) fn run_text_boundary_candidate_layout_context(
     let path = required_path(args.next(), "text-boundary-candidate-layout-context")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -386,7 +386,7 @@ pub(crate) fn run_text_boundary_layout_map(
     let path = required_path(args.next(), "text-boundary-layout-map")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -437,7 +437,7 @@ pub(crate) fn run_text_boundary_layout_map_rows(
     let path = required_path(args.next(), "text-boundary-layout-map-rows")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -514,7 +514,7 @@ pub(crate) fn run_text_boundary_paragraph_like(
     let path = required_path(args.next(), "text-boundary-paragraph-like")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -592,7 +592,7 @@ pub(crate) fn run_text_boundary_paragraph_like_style_context(
     let path = required_path(args.next(), "text-boundary-paragraph-like-style-context")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -710,7 +710,7 @@ pub(crate) fn run_text_boundary_paragraph_like_discriminators(
     let path = required_path(args.next(), "text-boundary-paragraph-like-discriminators")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream
@@ -787,7 +787,7 @@ pub(crate) fn run_text_paragraph_boundary_targets(
     let path = required_path(args.next(), "text-paragraph-boundary-targets")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document = parse_document(&bytes).map_err(|error| error.to_string())?;
     let line_stream = read_cfb_stream(&bytes, "/LineMark").ok();
     let line_words = line_stream

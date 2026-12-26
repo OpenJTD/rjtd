@@ -1,7 +1,9 @@
 use rjtd_core::container::read_cfb_stream;
 
-use super::object_fdm_support::read_be16_candidate;
 use super::support::*;
+use rjtd_core::layout_mark::line_mark::{
+    BASE_UNIT, HEADER_BYTES, LineMarkDeltas, LineMarkInterval, RECORD_BYTES,
+};
 
 pub(crate) fn format_word_context(words: &[u16], start: usize, end: usize) -> String {
     let values = words
@@ -120,44 +122,33 @@ pub(crate) fn line_mark_summary(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn write_line_mark_intervals(stream: &[u8]) -> Result<(), String> {
-    const HEADER_BYTES: usize = 18;
-    const COUNT_OFFSET: usize = 8;
-    const BASE_UNIT: usize = 16;
-    const RECORD_BYTES: usize = 4;
-
     let words = be16_words(stream).collect::<Vec<_>>();
-    let declared_count = read_be16_candidate(stream, COUNT_OFFSET)
-        .map(usize::from)
-        .unwrap_or_default();
-    let max_records = stream.len().saturating_sub(HEADER_BYTES) / RECORD_BYTES;
-    let parsed_limit = declared_count.min(max_records);
+    let view = LineMarkDeltas::new(stream);
+    let declared_count = view.declared_count().unwrap_or_default();
+    let max_records = view.capacity();
     let mut rows = Vec::new();
-    let mut parsed_records = 0usize;
-    let mut unit_start = BASE_UNIT;
-    for record_index in 0..parsed_limit {
+    for interval in view.intervals() {
+        let LineMarkInterval {
+            record_index,
+            unit_start,
+            unit_end,
+            flag_word,
+        } = interval;
         let byte_offset = HEADER_BYTES + record_index * RECORD_BYTES;
-        let Some(delta_word) = read_be16_candidate(stream, byte_offset) else {
-            break;
-        };
-        let Some(flag_word) = read_be16_candidate(stream, byte_offset + 2) else {
-            break;
-        };
-        let delta = delta_word as i16;
-        if delta <= 0 {
-            rows.push(format!(
-                "line-mark-interval-stop\trecord={record_index}\tbyte={byte_offset}\tdelta={delta}\tflag=0x{flag_word:04x}\treason=non-positive-delta"
-            ));
-            break;
-        }
-        let unit_end = unit_start.saturating_add(delta as usize);
+        let delta = interval.delta();
         let word_index = byte_offset / 2;
         rows.push(format!(
             "line-mark-interval\trecord={record_index}\tbyte={byte_offset}\tword={word_index}\tdelta={delta}\tflag=0x{flag_word:04x}\tunit-start={unit_start}\tunit-end={unit_end}\tprev={}\tnext={}",
             format_word_context(&words, word_index.saturating_sub(4), word_index),
             format_word_context(&words, word_index + 2, (word_index + 8).min(words.len()))
         ));
-        parsed_records += 1;
-        unit_start = unit_end;
+    }
+    let parsed_records = rows.len();
+    if let Some((delta, flag_word)) = view.record(parsed_records) {
+        let byte_offset = HEADER_BYTES + parsed_records * RECORD_BYTES;
+        rows.push(format!(
+            "line-mark-interval-stop\trecord={parsed_records}\tbyte={byte_offset}\tdelta={delta}\tflag=0x{flag_word:04x}\treason=non-positive-delta"
+        ));
     }
     let profile = if parsed_records > 0 {
         "be16-delta-v1"

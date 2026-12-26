@@ -1,5 +1,5 @@
 use rjtd_core::container::read_cfb_stream;
-use rjtd_core::document_text::{map_document_text, read_document_text_payload};
+use rjtd_core::document_text::read_document_text_payload;
 use rjtd_core::document_text_position::{
     DOCUMENT_TEXT_POSITION_TABLES_PATH, read_document_text_position_tables,
 };
@@ -118,7 +118,7 @@ pub(crate) fn run_text_position_mark_summary(
         .map(|offset| offset.to_string())
         .unwrap_or_else(|| "-".to_string());
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document_text_units = map
         .entries()
         .last()
@@ -150,7 +150,7 @@ pub(crate) fn run_text_map(mut args: impl Iterator<Item = String>) -> Result<(),
     let position_entries = read_document_text_position_tables(&bytes)
         .map(|table| table.entries().to_vec())
         .unwrap_or_default();
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in map.entries() {
         let byte_marks = format_mark_ids(
@@ -189,7 +189,7 @@ pub(crate) fn run_text_position_context(
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
     let position_table =
         read_document_text_position_tables(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for position in position_table.entries() {
         let offset = position.offset() as usize;
@@ -287,7 +287,7 @@ pub(crate) fn run_text_position_delta_scan(
     if position_table.entries().is_empty() {
         return Err("DocumentTextPositionTables missing MarkV.01 table".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for delta in 0..=64usize {
         let mut unit_hits = 0usize;
