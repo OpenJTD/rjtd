@@ -652,7 +652,10 @@ pub(crate) fn mean_abs_f32(values: &[f32]) -> Option<f32> {
         sum += value.abs();
         count += 1;
     }
-    (count > 0).then(|| sum / count as f32)
+    if count == 0 {
+        return None;
+    }
+    Some(sum / count as f32)
 }
 
 pub(crate) fn mean_f32(values: &[f32]) -> Option<f32> {
@@ -662,7 +665,10 @@ pub(crate) fn mean_f32(values: &[f32]) -> Option<f32> {
         sum += value;
         count += 1;
     }
-    (count > 0).then(|| sum / count as f32)
+    if count == 0 {
+        return None;
+    }
+    Some(sum / count as f32)
 }
 
 pub(crate) fn slope_from_indexed_tops(indexes: &[f32], tops: &[f32]) -> Option<f32> {
