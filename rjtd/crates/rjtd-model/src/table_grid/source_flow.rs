@@ -31,27 +31,8 @@ pub(crate) struct NativeControlFlowSourceLine {
 }
 
 #[cfg(feature = "rendering")]
-pub(crate) fn native_flow_preceding_header(
-    bytes: &[u8],
-    range_start: usize,
-    entry_byte_start: usize,
-) -> Option<ShanaiLanLineHeader> {
-    let start = range_start.min(entry_byte_start) & !1;
-    let headers = (start..entry_byte_start)
-        .step_by(2)
-        .filter_map(|offset| shanai_lan_line_header_at(bytes, offset))
-        .filter(|header| header.end <= entry_byte_start)
-        .filter(|header| header.offset_units == 0 && header.extent_units != 0)
-        .collect::<Vec<_>>();
-    let [header] = headers.as_slice() else {
-        return None;
-    };
-    Some(*header)
-}
-
-#[cfg(feature = "rendering")]
 pub(crate) fn native_flow_source_lines(
-    entry: &DocumentTextMapEntry,
+    entry: &DocumentTextFlowEvent,
 ) -> Option<Vec<NativeControlFlowSourceLine>> {
     if entry.text().contains('\r') || !entry.text().is_ascii() {
         return None;
@@ -95,7 +76,7 @@ pub(crate) fn native_flow_source_lines(
 
 #[cfg(feature = "rendering")]
 pub(crate) fn native_control_table_trailing_empty_row_record(
-    bytes: &[u8],
+    flow: &DocumentTextFlow,
     start_unit: usize,
     grid_extent: u16,
     left_edge_units: u16,
@@ -109,7 +90,7 @@ pub(crate) fn native_control_table_trailing_empty_row_record(
         if row.source_start != next_unit || row.cells.iter().any(|cell| !cell.text.is_empty()) {
             break;
         }
-        let Some(parent) = native_parent_row_header(bytes, row.source_start) else {
+        let Some(parent) = native_parent_row_header(flow, row.source_start) else {
             break;
         };
         if parent.start_unit != row.source_start
@@ -156,33 +137,25 @@ pub(crate) fn native_matched_cell_headers<'a>(
 
 #[cfg(feature = "rendering")]
 pub(crate) fn native_parent_row_header(
-    bytes: &[u8],
+    flow: &DocumentTextFlow,
     row_start_unit: usize,
 ) -> Option<NativeControlTableRowHeader> {
-    let units = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect::<Vec<_>>();
-    let mut matches = Vec::new();
-    for start in row_start_unit.saturating_sub(512)..=row_start_unit {
-        if units.get(start..start + 4)? != [0x001c, 0x0010, *units.get(start + 2)?, 0] {
-            continue;
-        }
-        let length = usize::from(*units.get(start + 2)?);
-        let end = start.checked_add(length)?;
-        if length < 13 || (start != row_start_unit && end != row_start_unit) {
-            continue;
-        }
-        if units.get(end.checked_sub(4)?..end)? != [length as u16, 0, 0x0010, 0x001f] {
-            continue;
-        }
-        matches.push(NativeControlTableRowHeader {
-            start_unit: start,
-            grid_extent: *units.get(start + 6)?,
-            left_edge_units: *units.get(start + 8)?,
-        });
-    }
-    (matches.len() == 1).then(|| matches[0])
+    // A parent can start the row or end immediately before it. A word pattern
+    // nested inside another record cannot be a parent. Keep ambiguous rows out.
+    let mut candidates = [
+        flow.event_ending_at(row_start_unit),
+        flow.record_at(row_start_unit),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|event| {
+        let values = event.table_row_header_fields(0)?;
+        Some(NativeControlTableRowHeader {
+            start_unit: event.unit_start(),
+            grid_extent: values[0],
+            left_edge_units: values[2],
+        })
+    });
+    let parent = candidates.next()?;
+    candidates.next().is_none().then_some(parent)
 }

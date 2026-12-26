@@ -179,24 +179,12 @@ pub(crate) struct DocumentTextModelBuilder {
 }
 
 impl DocumentTextModelBuilder {
-    pub(crate) fn push_text_run(&mut self, text: &str) {
-        self.push_text_run_with_span(text, None);
-    }
-
-    pub(crate) fn push_text_run_with_span(
-        &mut self,
-        text: &str,
-        source_span: Option<TextSourceSpan>,
-    ) {
+    pub(crate) fn push_text_run(&mut self, text: &str, source_span: Option<TextSourceSpan>) {
         self.pending_ruby_base_inline_index = None;
         self.push_text(text, ModelTextSource::TextRun, source_span);
     }
 
-    pub(crate) fn push_inline_text(&mut self, segment: &InlineTextSegment) {
-        self.push_inline_text_with_span(segment, None);
-    }
-
-    pub(crate) fn push_inline_text_with_span(
+    pub(crate) fn push_inline_text(
         &mut self,
         segment: &InlineTextSegment,
         source_span: Option<TextSourceSpan>,
@@ -216,14 +204,6 @@ impl DocumentTextModelBuilder {
     }
 
     pub(crate) fn push_skipped_inline(&mut self, segment: &SkippedInlineTextSegment) {
-        self.push_skipped_inline_with_span(segment, None);
-    }
-
-    pub(crate) fn push_skipped_inline_with_span(
-        &mut self,
-        segment: &SkippedInlineTextSegment,
-        _source_span: Option<TextSourceSpan>,
-    ) {
         if self.promote_ruby_annotation(segment) {
             return;
         }

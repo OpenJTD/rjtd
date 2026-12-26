@@ -1,8 +1,7 @@
 use super::{types::*, *};
 
 pub(super) fn shanai_lan_sparse_table_border_cell_gap_midpoints(
-    bytes: &[u8],
-    group_offsets: &[usize],
+    headers: &[ShanaiLanLineHeaderInGroup],
     rows: &[ShanaiLanSparseTableBorderRow],
 ) -> Vec<ShanaiLanSparseTableBorderCellGapMidpoint> {
     let admitted_groups = rows
@@ -10,7 +9,7 @@ pub(super) fn shanai_lan_sparse_table_border_cell_gap_midpoints(
         .map(|row| row.group_index)
         .collect::<BTreeSet<_>>();
     let mut by_group = BTreeMap::<usize, Vec<ShanaiLanLineHeader>>::new();
-    for line_header in shanai_lan_line_headers_in_groups(bytes, group_offsets) {
+    for line_header in headers {
         if admitted_groups.contains(&line_header.group_index) {
             by_group
                 .entry(line_header.group_index)

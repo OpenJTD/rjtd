@@ -1,7 +1,6 @@
-use crate::{
-    DocumentTextMap, DocumentTextMapKind, TextCountRangeOverlapBasis, TextSourceSpan, read_be16_at,
-    text_by_utf16_units,
-};
+use crate::{DocumentTextMap, DocumentTextMapKind, TextCountRangeOverlapBasis, TextSourceSpan};
+
+pub use rjtd_core::document_text::{RowHeaderIssue, RowHeaderValidation};
 
 /// Original payload order and framing, independent of row/cell projections and
 /// edits to the fallback paragraph model. Record fields remain undecoded.
@@ -43,6 +42,7 @@ pub struct DocumentTextFlowEvent {
     code: Option<u16>,
     text: String,
     raw_words: Vec<u16>,
+    row_header_validation: Option<RowHeaderValidation>,
 }
 
 impl DocumentTextFlow {
@@ -52,35 +52,33 @@ impl DocumentTextFlow {
         });
         let mut events = Vec::new();
         let mut cursor = start;
-        for entry in map.entries() {
-            if entry.unit_start() < cursor || entry.unit_end() > end {
-                continue;
-            }
-            Self::push_opaque(&mut events, bytes, cursor, entry.unit_start());
-            let mut event = DocumentTextFlowEvent {
-                kind: match entry.kind() {
-                    DocumentTextMapKind::TextRun => DocumentTextFlowKind::Text,
-                    DocumentTextMapKind::InlineText => DocumentTextFlowKind::Inline,
-                    DocumentTextMapKind::SkippedInlineText => DocumentTextFlowKind::SkippedInline,
-                    DocumentTextMapKind::ControlBoundary => DocumentTextFlowKind::Control,
-                },
-                source_span: TextSourceSpan::from_document_text_entry(entry),
-                selector: entry.selector(),
-                code: entry.code(),
-                text: entry.text().to_string(),
-                raw_words: Vec::new(),
-            };
-            if entry.code() == Some(0x001c)
-                && let Some(record_end) = framed_record_end(bytes, entry.unit_start(), end)
+        // Records and mapped text are both in source order. The single-word
+        // control at a record opener is already covered by the complete frame.
+        // Leading records can exist even when the map has no such control.
+        let mut entries = map.entries().iter().peekable();
+        for record in map.records() {
+            let span = record.source_span();
+            while let Some(entry) = entries.next_if(|entry| entry.unit_start() < span.unit_start())
             {
-                event.kind = DocumentTextFlowKind::Record;
-                event.source_span = unit_span(entry.unit_start(), record_end);
-                event.raw_words = words(bytes, entry.unit_start(), record_end);
-            } else if event.kind == DocumentTextFlowKind::Control {
-                event.raw_words = words(bytes, entry.unit_start(), entry.unit_end());
+                Self::push_entry(&mut events, bytes, &mut cursor, entry);
             }
-            cursor = event.source_span.unit_end();
-            events.push(event);
+            let opener = entries.next_if(|entry| entry.unit_start() == span.unit_start());
+            debug_assert!(opener.is_none_or(|entry| entry.code() == Some(0x001c)));
+            Self::push_opaque(&mut events, bytes, cursor, span.unit_start());
+            events.push(DocumentTextFlowEvent {
+                kind: DocumentTextFlowKind::Record,
+                source_span: unit_span(span.unit_start(), span.unit_end()),
+                selector: None,
+                // Only a mapped opener is a control boundary for table projections.
+                code: opener.and_then(crate::DocumentTextMapEntry::code),
+                text: String::new(),
+                raw_words: words(bytes, span.unit_start(), span.unit_end()),
+                row_header_validation: record.row_header_validation(),
+            });
+            cursor = span.unit_end();
+        }
+        for entry in entries {
+            Self::push_entry(&mut events, bytes, &mut cursor, entry);
         }
         Self::push_opaque(&mut events, bytes, cursor, end);
         Self {
@@ -88,6 +86,36 @@ impl DocumentTextFlow {
             source_span: unit_span(start, end),
             events,
         }
+    }
+
+    fn push_entry(
+        events: &mut Vec<DocumentTextFlowEvent>,
+        bytes: &[u8],
+        cursor: &mut usize,
+        entry: &crate::DocumentTextMapEntry,
+    ) {
+        debug_assert!(entry.unit_start() >= *cursor);
+        Self::push_opaque(events, bytes, *cursor, entry.unit_start());
+        let kind = match entry.kind() {
+            DocumentTextMapKind::TextRun => DocumentTextFlowKind::Text,
+            DocumentTextMapKind::InlineText => DocumentTextFlowKind::Inline,
+            DocumentTextMapKind::SkippedInlineText => DocumentTextFlowKind::SkippedInline,
+            DocumentTextMapKind::ControlBoundary => DocumentTextFlowKind::Control,
+        };
+        events.push(DocumentTextFlowEvent {
+            kind,
+            source_span: TextSourceSpan::from_document_text_entry(entry),
+            selector: entry.selector(),
+            code: entry.code(),
+            text: entry.text().to_string(),
+            raw_words: if kind == DocumentTextFlowKind::Control {
+                words(bytes, entry.unit_start(), entry.unit_end())
+            } else {
+                Vec::new()
+            },
+            row_header_validation: None,
+        });
+        *cursor = entry.unit_end();
     }
 
     fn push_opaque(
@@ -104,6 +132,7 @@ impl DocumentTextFlow {
                 code: None,
                 text: String::new(),
                 raw_words: words(bytes, start, end),
+                row_header_validation: None,
             });
         }
     }
@@ -118,35 +147,51 @@ impl DocumentTextFlow {
         &self.events
     }
 
+    pub(crate) fn events_overlapping(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = &DocumentTextFlowEvent> {
+        let first = self
+            .events
+            .partition_point(|event| event.unit_end() <= range.start);
+        self.events[first..]
+            .iter()
+            .take_while(move |event| !range.is_empty() && event.unit_start() < range.end)
+    }
+
     pub(crate) fn text_for_range(
         &self,
         start: usize,
         end: usize,
         basis: TextCountRangeOverlapBasis,
     ) -> String {
-        self.events
-            .iter()
-            .filter(|event| !event.text().is_empty())
+        let Some(range) = basis.unit_range(start, end) else {
+            return String::new();
+        };
+        self.events_overlapping(range.clone())
+            .filter(|event| {
+                matches!(
+                    event.kind(),
+                    DocumentTextFlowKind::Text | DocumentTextFlowKind::Inline
+                )
+            })
             .map(|event| {
-                let span = event.source_span();
-                let (source_start, source_end) = match basis {
-                    TextCountRangeOverlapBasis::Byte => (span.byte_start(), span.byte_end()),
-                    TextCountRangeOverlapBasis::Unit => (span.unit_start(), span.unit_end()),
-                };
-                let from = source_start.max(start);
-                let to = source_end.min(end);
-                if from >= to {
-                    return String::new();
-                }
-                let (from, to) = match basis {
-                    TextCountRangeOverlapBasis::Byte => {
-                        ((from - source_start) / 2, (to - source_start).div_ceil(2))
-                    }
-                    TextCountRangeOverlapBasis::Unit => (from - source_start, to - source_start),
-                };
-                text_by_utf16_units(event.text(), from, to)
+                super::source_spans::visible_text_overlap(
+                    event.text(),
+                    event.unit_start()..event.unit_end(),
+                    event.kind() == DocumentTextFlowKind::Inline,
+                    range.clone(),
+                )
             })
             .collect()
+    }
+
+    pub(crate) fn event_ending_at(&self, end: usize) -> Option<&DocumentTextFlowEvent> {
+        let index = self
+            .events
+            .binary_search_by_key(&end, DocumentTextFlowEvent::unit_end)
+            .ok()?;
+        self.events.get(index)
     }
 
     pub(crate) fn record_at(&self, start: usize) -> Option<&DocumentTextFlowEvent> {
@@ -184,6 +229,28 @@ impl DocumentTextFlowEvent {
     pub fn raw_words(&self) -> &[u16] {
         &self.raw_words
     }
+    /// Structural evidence only. An unverified frame retains all its original words.
+    pub fn row_header_validation(&self) -> Option<RowHeaderValidation> {
+        self.row_header_validation
+    }
+
+    /// Record framing is sufficient to preserve raw data. Layout candidates
+    /// that read item values also require an intact item list.
+    pub(crate) fn verified_row_words(&self) -> Option<&[u16]> {
+        (self.row_header_validation == Some(RowHeaderValidation::StructurallyValid))
+            .then_some(self.raw_words())
+    }
+
+    /// The 008f profile has three fixed value words before any run pairs.
+    pub(crate) fn table_row_header_fields(&self, prefix_words: usize) -> Option<&[u16]> {
+        let words = self.verified_row_words()?;
+        let [0x008f, count, values @ ..] = words.get(4 + prefix_words..words.len() - 6)? else {
+            return None;
+        };
+        // Do not interpret another item as an extension of the geometry.
+        (values.len() >= 3 && values.len() == usize::from(*count)).then_some(values)
+    }
+
     pub fn record_class(&self) -> Option<u16> {
         (self.kind == DocumentTextFlowKind::Record).then(|| self.raw_words[1])
     }
@@ -202,24 +269,6 @@ fn words(bytes: &[u8], start: usize, end: usize) -> Vec<u16> {
         .collect()
 }
 
-// Only framing is established here. Class fields, grid flags, and logical row
-// relationships remain opaque; neither wrapping nor repeated spans imply cells.
-fn framed_record_end(bytes: &[u8], start: usize, limit: usize) -> Option<usize> {
-    let offset = start.checked_mul(2)?;
-    let class = read_be16_at(bytes, offset + 2)?;
-    let length = usize::from(read_be16_at(bytes, offset + 4)?);
-    let end = start.checked_add(length)?;
-    if length < 7 || end > limit {
-        return None;
-    }
-    let tail = (end - 4) * 2;
-    (read_be16_at(bytes, tail) == Some(length as u16)
-        && read_be16_at(bytes, tail + 2) == Some(0)
-        && read_be16_at(bytes, tail + 4) == Some(class)
-        && read_be16_at(bytes, tail + 6) == Some(0x001f))
-    .then_some(end)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +282,107 @@ mod tests {
         bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
         bytes.extend(body.iter().chain(tail).flat_map(|word| word.to_be_bytes()));
         bytes
+    }
+
+    #[test]
+    #[cfg(feature = "rendering")]
+    fn nested_cell_frames_and_partial_ranges_cannot_supply_table_headers() {
+        let cell = [0x1c, 0x30, 12, 0, 2, 9, 0xff, 0, 12, 0, 0x30, 0x1f];
+        let mut body = vec![0x1c, 0x10, 24, 0, 0x7777, 12];
+        body.extend(cell);
+        body.extend([0xffff, 0, 24, 0, 0x10, 0x1f]);
+        body.extend(cell);
+        let bytes = named_stream(&body, &[]);
+        let flow = DocumentTextFlow::from_map("/DocumentText", &bytes, &map_document_text(&bytes));
+        assert_eq!(flow.cell_line_headers(16..52).count(), 1);
+        assert_eq!(flow.cell_line_headers(16..40).count(), 0);
+        assert_eq!(flow.cell_line_headers(41..52).count(), 0);
+        assert_eq!(flow.cell_line_headers(40..51).count(), 0);
+        assert_eq!(flow.cell_line_headers(40..52).next().unwrap().start, 80);
+    }
+
+    #[test]
+    fn unverified_and_multi_item_rows_keep_words_without_becoming_table_parents() {
+        for (count, expected) in [
+            (3, RowHeaderValidation::StructurallyValid),
+            (
+                6,
+                RowHeaderValidation::FramedButUnverified(RowHeaderIssue::ItemCountOverrun),
+            ),
+        ] {
+            let body = [
+                0x1c, 0x10, 17, 0, 0x8f, count, 2, 0, 0, 0x23, 0, 0xffff, 0, 17, 0, 0x10, 0x1f,
+            ];
+            let bytes = named_stream(&body, &[]);
+            let flow =
+                DocumentTextFlow::from_map("/DocumentText", &bytes, &map_document_text(&bytes));
+            let event = flow.record_at(16).unwrap();
+            assert_eq!(event.raw_words(), body);
+            assert_eq!(event.row_header_validation(), Some(expected));
+            assert_eq!(event.table_row_header_fields(0), None);
+            assert_eq!(event.rule_parent_offset_candidate(), None);
+        }
+    }
+
+    #[test]
+    fn visible_ranges_exclude_inline_markers_and_annotations_in_both_coordinate_systems() {
+        use TextCountRangeOverlapBasis::{Byte, Unit};
+        let mut body = vec![0x1c, 1, 7, 0, 0, 1, 0x1d];
+        body.extend("A𠮷B".encode_utf16());
+        body.extend([
+            0x1e, 5, 0, 1, 0x1f, 0x1c, 1, 7, 0, 1, 0x88, 0x1d, 88, 0x1e, 5, 0, 1, 0x1f, 67,
+        ]);
+        let bytes = named_stream(&body, &[]);
+        let map = map_document_text(&bytes);
+        let flow = DocumentTextFlow::from_map("/DocumentText", &bytes, &map);
+        assert!(
+            flow.events()
+                .iter()
+                .any(|e| e.kind() == DocumentTextFlowKind::SkippedInline && e.text() == "X")
+        );
+        for (start, end, basis, visible) in [
+            (16, 16 + body.len(), Unit, "A𠮷BC"),
+            (22, 23, Unit, ""),
+            (23, 24, Unit, "A"),
+            (24, 26, Unit, "𠮷"),
+            (26, 27, Unit, "B"),
+            (27, 28, Unit, ""),
+            (46, 48, Byte, "A"),
+            (49, 51, Byte, "𠮷"),
+            (49, 49, Byte, ""),
+            (25, 25, Unit, ""),
+            (30, 23, Unit, ""),
+            (54, 56, Byte, ""),
+        ] {
+            assert_eq!(flow.text_for_range(start, end, basis), visible);
+            assert_eq!(
+                crate::range_visible_text_for_basis(map.entries(), start, end, basis),
+                visible
+            );
+        }
+    }
+
+    #[test]
+    fn retains_unverified_headers_even_without_a_leading_text_control() {
+        let header = [
+            0x1c, 0x10, 13, 0, 0x8f, 29, 0x1f, 0xffff, 0, 13, 0, 0x10, 0x1f,
+        ];
+        let bytes: Vec<_> = header.iter().copied().flat_map(u16::to_be_bytes).collect();
+        let map = map_document_text(&bytes);
+        assert!(map.entries().is_empty());
+        let flow = DocumentTextFlow::from_map("/DocumentText", &bytes, &map);
+        assert_eq!(flow.events().len(), 1);
+        let event = &flow.events()[0];
+        assert_eq!(event.kind(), DocumentTextFlowKind::Record);
+        assert_eq!(
+            event.row_header_validation(),
+            Some(RowHeaderValidation::FramedButUnverified(
+                RowHeaderIssue::ItemCountOverrun
+            ))
+        );
+        assert_eq!(event.code(), None);
+        assert_eq!(event.raw_words(), header);
+        assert_eq!(event.source_span(), flow.source_span());
     }
 
     #[test]

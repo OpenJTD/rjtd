@@ -1,18 +1,7 @@
-use rjtd_model::{Block, Document, Inline};
+use rjtd_model::{Block, Document};
 
 pub fn to_plain_text(document: &Document) -> String {
-    let mut output = String::new();
-
-    for block in document.blocks() {
-        if let Block::Paragraph(paragraph) = block {
-            for inline in paragraph.inlines() {
-                push_inline_visible_text(&mut output, inline);
-            }
-            output.push('\n');
-        }
-    }
-
-    output
+    document.plain_text()
 }
 
 pub fn to_markdown(document: &Document) -> String {
@@ -21,9 +10,7 @@ pub fn to_markdown(document: &Document) -> String {
     for block in document.blocks() {
         match block {
             Block::Paragraph(paragraph) => {
-                for inline in paragraph.inlines() {
-                    push_inline_visible_text(&mut output, inline);
-                }
+                output.extend(paragraph.visible_text_fragments());
                 output.push_str("\n\n");
             }
             Block::Unknown(_) => {
@@ -33,12 +20,4 @@ pub fn to_markdown(document: &Document) -> String {
     }
 
     output
-}
-
-fn push_inline_visible_text(output: &mut String, inline: &Inline) {
-    match inline {
-        Inline::Text(text) => output.push_str(text.text()),
-        Inline::Ruby(ruby) => output.push_str(ruby.base_text()),
-        Inline::Unknown(_) => {}
-    }
 }

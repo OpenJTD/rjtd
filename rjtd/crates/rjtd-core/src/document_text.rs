@@ -1,18 +1,22 @@
+use std::sync::OnceLock;
+
 use crate::compressed_document::{
     decompress_just_compressed_document_with_budget, is_just_compressed_document,
 };
 use crate::container::read_cfb_stream;
 use crate::{DecompressionBudget, Error, ParseLimits, Result};
 
+mod records;
 mod row_headers;
+mod scanner;
 mod style_runs;
 
-use row_headers::row_header_record_end;
+pub use records::{DocumentTextRecord, RowHeaderIssue, RowHeaderValidation};
 
 pub use row_headers::{
     DocumentTextRowHeaderFixedFields, DocumentTextRowHeaderPair,
     DocumentTextRowHeaderPairClassification, DocumentTextRowHeaderRecord,
-    parse_document_text_row_headers,
+    map_document_text_with_row_headers, parse_document_text_row_headers,
 };
 
 pub use style_runs::{
@@ -66,16 +70,10 @@ impl ParsedDocumentText {
     }
 
     pub fn plain_text(&self) -> String {
-        let mut output = String::new();
-        for element in &self.elements {
-            match element {
-                DocumentTextElement::TextRun(text) => output.push_str(text),
-                DocumentTextElement::InlineText(segment) => output.push_str(segment.text()),
-                DocumentTextElement::SkippedInlineText(_) => {}
-                DocumentTextElement::ControlBoundary(_) => {}
-            }
-        }
-        output
+        self.elements
+            .iter()
+            .map(DocumentTextElement::visible_text)
+            .collect()
     }
 }
 
@@ -87,21 +85,32 @@ pub enum DocumentTextElement {
     ControlBoundary(DocumentTextControl),
 }
 
+impl DocumentTextElement {
+    fn visible_text(&self) -> &str {
+        match self {
+            Self::TextRun(text) => text,
+            Self::InlineText(segment) => segment.text(),
+            Self::SkippedInlineText(_) | Self::ControlBoundary(_) => "",
+        }
+    }
+
+    fn is_token(&self) -> bool {
+        !matches!(self, Self::InlineText(segment) if segment.text().is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentTextMap {
     entries: Vec<DocumentTextMapEntry>,
+    records: Vec<DocumentTextRecord>,
     content_span: Option<DocumentTextSourceSpan>,
 }
 
 impl DocumentTextMap {
-    fn new(
-        entries: Vec<DocumentTextMapEntry>,
-        content_span: Option<DocumentTextSourceSpan>,
-    ) -> Self {
-        Self {
-            entries,
-            content_span,
-        }
+    /// Non-inline metadata frames seen by the text scanner, in source order.
+    /// Includes leading records that have no corresponding text control.
+    pub fn records(&self) -> &[DocumentTextRecord] {
+        &self.records
     }
 
     pub fn entries(&self) -> &[DocumentTextMapEntry] {
@@ -116,43 +125,18 @@ impl DocumentTextMap {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentTextMapEntry {
-    byte_start: usize,
-    byte_end: usize,
     unit_start: usize,
     unit_end: usize,
-    kind: DocumentTextMapKind,
-    selector: Option<u16>,
-    code: Option<u16>,
-    text: String,
+    element: DocumentTextElement,
 }
 
 impl DocumentTextMapEntry {
-    fn new(
-        unit_start: usize,
-        unit_end: usize,
-        kind: DocumentTextMapKind,
-        selector: Option<u16>,
-        code: Option<u16>,
-        text: String,
-    ) -> Self {
-        Self {
-            byte_start: unit_start * 2,
-            byte_end: unit_end * 2,
-            unit_start,
-            unit_end,
-            kind,
-            selector,
-            code,
-            text,
-        }
-    }
-
     pub fn byte_start(&self) -> usize {
-        self.byte_start
+        self.unit_start * 2
     }
 
     pub fn byte_end(&self) -> usize {
-        self.byte_end
+        self.unit_end * 2
     }
 
     pub fn unit_start(&self) -> usize {
@@ -164,23 +148,40 @@ impl DocumentTextMapEntry {
     }
 
     pub fn kind(&self) -> DocumentTextMapKind {
-        self.kind
+        match self.element {
+            DocumentTextElement::TextRun(_) => DocumentTextMapKind::TextRun,
+            DocumentTextElement::InlineText(_) => DocumentTextMapKind::InlineText,
+            DocumentTextElement::SkippedInlineText(_) => DocumentTextMapKind::SkippedInlineText,
+            DocumentTextElement::ControlBoundary(_) => DocumentTextMapKind::ControlBoundary,
+        }
     }
 
     pub fn selector(&self) -> Option<u16> {
-        self.selector
+        match &self.element {
+            DocumentTextElement::InlineText(segment) => Some(segment.selector()),
+            DocumentTextElement::SkippedInlineText(segment) => segment.selector(),
+            _ => None,
+        }
     }
 
     pub fn code(&self) -> Option<u16> {
-        self.code
+        match &self.element {
+            DocumentTextElement::ControlBoundary(control) => Some(control.code()),
+            _ => None,
+        }
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        match &self.element {
+            DocumentTextElement::TextRun(text) => text,
+            DocumentTextElement::InlineText(segment) => segment.text(),
+            DocumentTextElement::SkippedInlineText(segment) => segment.text(),
+            DocumentTextElement::ControlBoundary(_) => "",
+        }
     }
 
     pub fn contains_byte_offset(&self, offset: usize) -> bool {
-        self.byte_start <= offset && offset < self.byte_end
+        self.contains_unit_offset(offset / 2)
     }
 
     pub fn contains_unit_offset(&self, offset: usize) -> bool {
@@ -310,29 +311,74 @@ impl DocumentTextSourceSpan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct DocumentTextPayload {
     source_name: String,
     bytes: Vec<u8>,
-    parsed_text: ParsedDocumentText,
+    map: DocumentTextMap,
+    // The public token-slice API needs a contiguous Vec. Most consumers use
+    // mapped elements directly and never need a second copy of the strings.
+    parsed_text: OnceLock<ParsedDocumentText>,
     text: String,
     decompressed_container: Option<Vec<u8>>,
 }
 
+// Reading a derived view must never change equality.
+impl PartialEq for DocumentTextPayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.source_name == other.source_name
+            && self.bytes == other.bytes
+            && self.text == other.text
+            && self.decompressed_container == other.decompressed_container
+    }
+}
+
+impl Eq for DocumentTextPayload {}
+
 impl DocumentTextPayload {
-    fn new(
-        source_name: impl Into<String>,
-        bytes: Vec<u8>,
-        parsed_text: ParsedDocumentText,
-    ) -> Self {
-        let text = parsed_text.plain_text();
+    fn new(bytes: Vec<u8>, recovered_text: Option<String>) -> Self {
+        let map = map_document_text(&bytes);
+        let (source_name, text) = match recovered_text {
+            Some(text) => (EMBEDDED_DOCUMENT_TEXT_PATH, text),
+            None => (
+                DOCUMENT_TEXT_PATH,
+                map.entries()
+                    .iter()
+                    .map(|entry| entry.element.visible_text())
+                    .collect(),
+            ),
+        };
         Self {
-            source_name: source_name.into(),
+            source_name: source_name.to_string(),
             bytes,
-            parsed_text,
+            map,
+            parsed_text: OnceLock::new(),
             text,
             decompressed_container: None,
         }
+    }
+
+    /// Original source coordinates, including empty segments and opaque records.
+    pub fn text_map(&self) -> &DocumentTextMap {
+        &self.map
+    }
+
+    /// Parsed elements paired with the exact source entry that produced them.
+    /// Text recovered by cleaning and joining physical fragments is synthetic
+    /// and cannot be assigned a position by matching its spelling.
+    pub fn elements_with_source(
+        &self,
+    ) -> impl Iterator<Item = (&DocumentTextElement, Option<&DocumentTextMapEntry>)> {
+        let (entries, recovered) = if self.source_name == EMBEDDED_DOCUMENT_TEXT_PATH {
+            (&[][..], self.parsed_text().elements())
+        } else {
+            (self.map.entries(), &[][..])
+        };
+        entries
+            .iter()
+            .filter(|entry| entry.element.is_token())
+            .map(|entry| (&entry.element, Some(entry)))
+            .chain(recovered.iter().map(|element| (element, None)))
     }
 
     pub fn source_name(&self) -> &str {
@@ -355,7 +401,19 @@ impl DocumentTextPayload {
     }
 
     pub fn parsed_text(&self) -> &ParsedDocumentText {
-        &self.parsed_text
+        self.parsed_text.get_or_init(|| {
+            if self.source_name == EMBEDDED_DOCUMENT_TEXT_PATH {
+                return ParsedDocumentText::from_text(self.text.clone());
+            }
+            ParsedDocumentText::new(
+                self.map
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.element.is_token())
+                    .map(|entry| entry.element.clone())
+                    .collect(),
+            )
+        })
     }
 
     pub fn text(&self) -> &str {
@@ -389,11 +447,7 @@ pub fn read_document_text_payload_with_budget(
 ) -> Result<DocumentTextPayload> {
     budget.check_input_size(data.len())?;
     match read_cfb_stream(data, DOCUMENT_TEXT_PATH) {
-        Ok(stream) => Ok(DocumentTextPayload::new(
-            DOCUMENT_TEXT_PATH,
-            stream.clone(),
-            parse_document_text(&stream),
-        )),
+        Ok(stream) => Ok(DocumentTextPayload::new(stream, None)),
         Err(Error::NotFound(_)) => read_compressed_or_embedded_document_text(data, budget),
         Err(error) => Err(error),
     }
@@ -419,8 +473,7 @@ fn read_compressed_or_embedded_document_text(
 
     let inner_document = decompress_just_compressed_document_with_budget(&stream, budget)?;
     let bytes = read_cfb_stream(&inner_document, DOCUMENT_TEXT_PATH)?;
-    let parsed_text = parse_document_text(&bytes);
-    let mut payload = DocumentTextPayload::new(DOCUMENT_TEXT_PATH, bytes, parsed_text);
+    let mut payload = DocumentTextPayload::new(bytes, None);
     payload.decompressed_container = Some(inner_document);
     Ok(payload)
 }
@@ -464,11 +517,7 @@ fn embedded_document_text(data: &[u8]) -> Option<DocumentTextPayload> {
     if text_parts.is_empty() {
         None
     } else {
-        Some(DocumentTextPayload::new(
-            EMBEDDED_DOCUMENT_TEXT_PATH,
-            bytes,
-            ParsedDocumentText::from_text(text_parts.join("\n")),
-        ))
+        Some(DocumentTextPayload::new(bytes, Some(text_parts.join("\n"))))
     }
 }
 
@@ -552,16 +601,52 @@ pub fn extract_document_text(data: &[u8]) -> String {
 }
 
 const TEXT_SEGMENT_NAME: &[u8; 8] = b"TextV.01";
+const CONTENT_UNIT_COUNT_OFFSET: usize = 28;
+const CONTENT_START_BYTE: usize = CONTENT_UNIT_COUNT_OFFSET + 4;
+
+fn declared_content_units(data: &[u8]) -> Option<u32> {
+    let bytes = data.get(CONTENT_UNIT_COUNT_OFFSET..CONTENT_START_BYTE)?;
+    Some(u32::from_be_bytes(bytes.try_into().ok()?))
+}
+
+fn has_named_text_segment(data: &[u8]) -> bool {
+    data.starts_with(DOCUMENT_TEXT_MAGIC)
+        && data.get(20..CONTENT_UNIT_COUNT_OFFSET) == Some(TEXT_SEGMENT_NAME)
+}
+
+/// Read one complete sheet body. Unlike marker-based fragment recovery,
+/// sheet selection requires the entire declared extent in this stream.
+pub fn extract_document_sheet_text(data: &[u8]) -> Result<String> {
+    if !has_named_text_segment(data) {
+        return Err(Error::Unsupported(
+            "sheet body without a named TextV.01 extent",
+        ));
+    }
+    let range = declared_text_range(data)
+        .ok_or_else(|| Error::InvalidData("truncated sheet body header".into()))?;
+    if range.end > data.len() / 2 {
+        return Err(Error::InvalidData(
+            "truncated sheet body text extent".into(),
+        ));
+    }
+    Ok(parse_document_text_range(data, Some(range)).plain_text())
+}
+
+fn declared_text_range(data: &[u8]) -> Option<std::ops::Range<usize>> {
+    let start = CONTENT_START_BYTE / 2;
+    let count = declared_content_units(data)? as usize;
+    Some(start..start.saturating_add(count))
+}
 
 // Named TextV.01 content starts at unit 16 and may begin with visible text before
 // any record marker. Its u32 length excludes the following style section.
 // Older/fragment streams without this header retain marker-based recovery.
 fn text_segment_range(data: &[u8]) -> Option<std::ops::Range<usize>> {
-    if !data.starts_with(DOCUMENT_TEXT_MAGIC) || data.get(20..28)? != TEXT_SEGMENT_NAME {
+    if !has_named_text_segment(data) {
         return None;
     }
-    let length = u32::from_be_bytes(data.get(28..32)?.try_into().ok()?) as usize;
-    Some(16..16usize.saturating_add(length).min(data.len() / 2))
+    let range = declared_text_range(data)?;
+    Some(range.start..range.end.min(data.len() / 2))
 }
 
 pub fn parse_document_text(data: &[u8]) -> ParsedDocumentText {
@@ -572,77 +657,18 @@ fn parse_document_text_range(
     data: &[u8],
     range: Option<std::ops::Range<usize>>,
 ) -> ParsedDocumentText {
-    let units = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect::<Vec<_>>();
     let mut elements = Vec::new();
-    let mut run = String::new();
-    let mut reading_text = range.is_some();
-    let mut index = range.as_ref().map_or(0, |range| range.start);
-    let units = &units[..range.as_ref().map_or(units.len(), |range| range.end)];
-
-    while index < units.len() {
-        let code = units[index];
-        // A row header record holds no text. Read word by word, a 0x001d among
-        // its words would skip the text up to the next 0x001e, and the word
-        // after a 0x001f would become text. The record ends in 0x001f, so text
-        // follows it.
-        if let Some(end) = row_header_record_end(units, index) {
-            if reading_text {
-                push_run(&mut elements, &mut run);
-                elements.push(DocumentTextElement::ControlBoundary(
-                    DocumentTextControl::new(code),
-                ));
+    scanner::scan(
+        data,
+        range,
+        |_, _, element| {
+            // Empty inline spans matter to the source map, but not to plain text.
+            if element.is_token() {
+                elements.push(element);
             }
-            reading_text = true;
-            index = end;
-            continue;
-        }
-
-        if code == TEXT_RUN_MARKER {
-            push_run(&mut elements, &mut run);
-            reading_text = true;
-            index += 1;
-            continue;
-        }
-
-        if code == INLINE_TEXT_START {
-            push_run(&mut elements, &mut run);
-            reading_text = false;
-            if let Some(selector) = inline_text_selector(units, index) {
-                index = push_inline_segment(&mut elements, units, index, selector);
-            } else if let Some((segment, next_index)) = read_skipped_inline_segment(units, index) {
-                elements.push(DocumentTextElement::SkippedInlineText(segment));
-                index = next_index;
-            } else {
-                elements.push(DocumentTextElement::ControlBoundary(
-                    DocumentTextControl::new(code),
-                ));
-                index += 1;
-            }
-            continue;
-        }
-
-        if reading_text {
-            if let Some(character) = text_scalar_at(units, index) {
-                run.push(character);
-                index += character.len_utf16() - 1;
-            } else {
-                push_run(&mut elements, &mut run);
-                elements.push(DocumentTextElement::ControlBoundary(
-                    DocumentTextControl::new(code),
-                ));
-                reading_text = code == TEXT_ROW_DELIMITER || (code == 0x000c && range.is_some());
-            }
-        }
-
-        index += 1;
-    }
-
-    push_run(&mut elements, &mut run);
+        },
+        |_| {},
+    );
     ParsedDocumentText::new(elements)
 }
 
@@ -660,285 +686,25 @@ fn map_document_text_range(data: &[u8], range: Option<std::ops::Range<usize>>) -
     let content_span = range
         .as_ref()
         .map(|range| DocumentTextSourceSpan::new(range.start, range.end));
-    let units = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect::<Vec<_>>();
     let mut entries = Vec::new();
-    let mut run = String::new();
-    let mut run_start = 0usize;
-    let mut reading_text = range.is_some();
-    let mut index = range.as_ref().map_or(0, |range| range.start);
-    let units = &units[..range.as_ref().map_or(units.len(), |range| range.end)];
-
-    while index < units.len() {
-        let code = units[index];
-        // As in parse_document_text_range.
-        if let Some(end) = row_header_record_end(units, index) {
-            if reading_text {
-                push_map_run(&mut entries, &mut run, run_start, index);
-                push_map_control(&mut entries, index, code);
-            }
-            reading_text = true;
-            index = end;
-            continue;
-        }
-
-        if code == TEXT_RUN_MARKER {
-            push_map_run(&mut entries, &mut run, run_start, index);
-            reading_text = true;
-            index += 1;
-            continue;
-        }
-
-        if code == INLINE_TEXT_START {
-            push_map_run(&mut entries, &mut run, run_start, index);
-            reading_text = false;
-            if let Some(selector) = inline_text_selector(units, index) {
-                index = push_mapped_inline_segment(&mut entries, units, index, selector);
-            } else if let Some((segment, next_index)) = read_skipped_inline_segment(units, index) {
-                entries.push(DocumentTextMapEntry::new(
-                    index,
-                    next_index,
-                    DocumentTextMapKind::SkippedInlineText,
-                    segment.selector(),
-                    None,
-                    segment.text().to_string(),
-                ));
-                index = next_index;
-            } else {
-                push_map_control(&mut entries, index, code);
-                index += 1;
-            }
-            continue;
-        }
-
-        if reading_text {
-            if let Some(character) = text_scalar_at(units, index) {
-                if run.is_empty() {
-                    run_start = index;
-                }
-                run.push(character);
-                index += character.len_utf16() - 1;
-            } else {
-                push_map_run(&mut entries, &mut run, run_start, index);
-                push_map_control(&mut entries, index, code);
-                reading_text = code == TEXT_ROW_DELIMITER || (code == 0x000c && range.is_some());
-            }
-        }
-
-        index += 1;
+    let mut records = Vec::new();
+    scanner::scan(
+        data,
+        range,
+        |unit_start, unit_end, element| {
+            entries.push(DocumentTextMapEntry {
+                unit_start,
+                unit_end,
+                element,
+            });
+        },
+        |record| records.push(record),
+    );
+    DocumentTextMap {
+        entries,
+        records,
+        content_span,
     }
-
-    push_map_run(&mut entries, &mut run, run_start, units.len());
-    DocumentTextMap::new(entries, content_span)
-}
-
-fn push_run(elements: &mut Vec<DocumentTextElement>, run: &mut String) {
-    if !run.is_empty() {
-        elements.push(DocumentTextElement::TextRun(std::mem::take(run)));
-        run.clear();
-    }
-}
-
-fn is_control_boundary(code: u16) -> bool {
-    (code < 0x20 && !matches!(code, 0x09 | 0x0a | 0x0d)) || (0x7f..=0x9f).contains(&code)
-}
-
-fn text_scalar_at(units: &[u16], index: usize) -> Option<char> {
-    let code = *units.get(index)?;
-    if is_control_boundary(code) || code == 0xffff {
-        return None;
-    }
-    char::decode_utf16(units[index..].iter().copied())
-        .next()?
-        .ok()
-}
-
-fn inline_text_selector(units: &[u16], index: usize) -> Option<u16> {
-    if index < 6 {
-        return None;
-    }
-
-    let context = &units[index - 6..index];
-    if context[..5] != [0x001c, 0x0001, 0x0007, 0x0000, 0x0000] {
-        return None;
-    }
-    match context[5] {
-        0x0001 | 0x0003 | 0x0013 => Some(context[5]),
-        // Base text of rubies that the samples align to the center (0x0009) or
-        // the right (0x0011). It is read only when its annotation follows; a
-        // read without this check is simpler and gave the same text in every
-        // document checked.
-        0x0009 if ruby_annotation_follows(units, index, &[0x0088, 0x0888]) => Some(context[5]),
-        0x0011 if ruby_annotation_follows(units, index, &[0x0090, 0x0890]) => Some(context[5]),
-        _ => None,
-    }
-}
-
-/// Whether the inline segment whose `0x001d` is at `index` is followed by the
-/// observed separator and the opener of one of `annotations`. The end of the
-/// segment is searched for within the limit of skipped inline segments; its
-/// length is not checked in any other way.
-fn ruby_annotation_follows(units: &[u16], index: usize, annotations: &[u16]) -> bool {
-    const SEPARATOR_AND_OPENER: [u16; 9] = [
-        0x0005, 0x0000, 0x0001, 0x001f, 0x001c, 0x0001, 0x0007, 0x0000, 0x0001,
-    ];
-    let Some(end) = units[index..]
-        .iter()
-        .take(SKIPPED_INLINE_MAX_UNITS + 1)
-        .position(|&unit| unit == INLINE_TEXT_END)
-    else {
-        return false;
-    };
-    units[index + end + 1..]
-        .strip_prefix(&SEPARATOR_AND_OPENER)
-        .is_some_and(|rest| {
-            matches!(rest, [selector, INLINE_TEXT_START, ..] if annotations.contains(selector))
-        })
-}
-
-fn push_inline_segment(
-    elements: &mut Vec<DocumentTextElement>,
-    units: &[u16],
-    start: usize,
-    selector: u16,
-) -> usize {
-    let mut index = start + 1;
-    let mut text = String::new();
-    while index < units.len() {
-        let code = units[index];
-        if code == INLINE_TEXT_END {
-            if !text.is_empty() {
-                elements.push(DocumentTextElement::InlineText(InlineTextSegment::new(
-                    selector, text,
-                )));
-            }
-            return index + 1;
-        }
-
-        if let Some(character) = text_scalar_at(units, index) {
-            text.push(character);
-            index += character.len_utf16() - 1;
-        }
-        index += 1;
-    }
-
-    if !text.is_empty() {
-        elements.push(DocumentTextElement::InlineText(InlineTextSegment::new(
-            selector, text,
-        )));
-    }
-    index
-}
-
-fn push_mapped_inline_segment(
-    entries: &mut Vec<DocumentTextMapEntry>,
-    units: &[u16],
-    start: usize,
-    selector: u16,
-) -> usize {
-    let mut index = start + 1;
-    let mut text = String::new();
-    while index < units.len() {
-        let code = units[index];
-        if code == INLINE_TEXT_END {
-            entries.push(DocumentTextMapEntry::new(
-                start,
-                index + 1,
-                DocumentTextMapKind::InlineText,
-                Some(selector),
-                None,
-                text,
-            ));
-            return index + 1;
-        }
-
-        if let Some(character) = text_scalar_at(units, index) {
-            text.push(character);
-            index += character.len_utf16() - 1;
-        }
-        index += 1;
-    }
-
-    entries.push(DocumentTextMapEntry::new(
-        start,
-        index,
-        DocumentTextMapKind::InlineText,
-        Some(selector),
-        None,
-        text,
-    ));
-    index
-}
-
-fn push_map_run(
-    entries: &mut Vec<DocumentTextMapEntry>,
-    run: &mut String,
-    run_start: usize,
-    run_end: usize,
-) {
-    if !run.is_empty() {
-        entries.push(DocumentTextMapEntry::new(
-            run_start,
-            run_end,
-            DocumentTextMapKind::TextRun,
-            None,
-            None,
-            std::mem::take(run),
-        ));
-        run.clear();
-    }
-}
-
-fn push_map_control(entries: &mut Vec<DocumentTextMapEntry>, index: usize, code: u16) {
-    entries.push(DocumentTextMapEntry::new(
-        index,
-        index + 1,
-        DocumentTextMapKind::ControlBoundary,
-        None,
-        Some(code),
-        String::new(),
-    ));
-}
-
-fn read_skipped_inline_segment(
-    units: &[u16],
-    start: usize,
-) -> Option<(SkippedInlineTextSegment, usize)> {
-    if start >= units.len() || units[start] != INLINE_TEXT_START {
-        return None;
-    }
-
-    let context_start = start.saturating_sub(6);
-    let context = units[context_start..start].to_vec();
-    let mut text = String::new();
-    let mut index = start + 1;
-
-    while index < units.len() {
-        if index - start > SKIPPED_INLINE_MAX_UNITS {
-            return None;
-        }
-
-        let code = units[index];
-        if code == INLINE_TEXT_END {
-            let raw_bytes = units_to_be_bytes(&units[context_start..=index]);
-            return Some((
-                SkippedInlineTextSegment::new(context, text, raw_bytes),
-                index + 1,
-            ));
-        }
-
-        if let Some(character) = text_scalar_at(units, index) {
-            text.push(character);
-            index += character.len_utf16() - 1;
-        }
-        index += 1;
-    }
-
-    None
 }
 
 fn units_to_be_bytes(units: &[u16]) -> Vec<u8> {
@@ -961,6 +727,31 @@ mod tests {
     use crate::compressed_document::is_just_compressed_document;
     use std::io::{Cursor, Write};
     use std::path::PathBuf;
+
+    #[test]
+    fn payload_views_keep_repeated_text_bound_to_its_own_source() {
+        let bytes =
+            text_segment_fixture(&[65, 0x1c, 1, 7, 0, 0, 1, 0x1d, 0x1e, 5, 0, 1, 0x1f, 65], 2);
+        let payload = super::DocumentTextPayload::new(bytes.clone(), None);
+        let before = payload.clone();
+        let starts = payload
+            .elements_with_source()
+            .filter_map(|(_, entry)| {
+                let entry = entry.unwrap();
+                (entry.kind() == DocumentTextMapKind::TextRun).then_some(entry.unit_start())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(starts, [16, 29]);
+        assert_eq!(payload.text(), "AA");
+        assert_eq!(payload.parsed_text(), &parse_document_text(&bytes));
+        assert_eq!(payload, before);
+        let recovered = super::DocumentTextPayload::new(bytes, Some("A\nA".to_string()));
+        assert!(
+            recovered
+                .elements_with_source()
+                .all(|(_, source)| source.is_none())
+        );
+    }
 
     #[test]
     fn extracts_utf16be_runs_after_text_marker() {
@@ -1621,7 +1412,7 @@ mod tests {
             parse_document_text_row_headers(&bytes).len()
         };
         assert_eq!(inventory(&record), 1);
-        // The inventory does not read the list of items.
+        // The inventory keeps framed records even when the item list is inconsistent.
         let mut other_list = record.clone();
         other_list[5] = 0x0012;
         assert_eq!(inventory(&other_list), 1);
@@ -1635,17 +1426,22 @@ mod tests {
 
     #[test]
     fn accepts_row_header_records_only_inside_the_units() {
+        fn row_header_end(words: &[u16], start: usize) -> Option<usize> {
+            let frame = super::DocumentTextRecord::at(&units_to_be_bytes(words), start)?;
+            frame.row_header_validation()?;
+            Some(frame.source_span().unit_end())
+        }
         let record = row_header_words(&[(0x008f, values(17, &[]))]);
-        assert_eq!(super::row_header_record_end(&record, 0), Some(29));
+        assert_eq!(row_header_end(&record, 0), Some(29));
         for end in 0..record.len() {
-            assert_eq!(super::row_header_record_end(&record[..end], 0), None);
+            assert_eq!(row_header_end(&record[..end], 0), None);
         }
         // The shortest accepted record has 13 words.
         let shortest = row_header_words(&[(0x008f, vec![0])]);
         assert_eq!(shortest.len(), 13);
-        assert_eq!(super::row_header_record_end(&shortest, 0), Some(13));
+        assert_eq!(row_header_end(&shortest, 0), Some(13));
         assert_eq!(
-            super::row_header_record_end(&row_header_words(&[(0x008f, vec![])]), 0),
+            row_header_end(&row_header_words(&[(0x008f, vec![])]), 0),
             None
         );
     }
@@ -1775,6 +1571,29 @@ mod tests {
         assert_eq!(map.entries()[0].text().len(), content.len());
         assert_eq!(map.entries()[0].unit_start(), 16);
         assert_eq!(map.entries()[0].unit_end(), 16 + content.len());
+    }
+
+    #[test]
+    fn requires_a_complete_named_extent_for_sheet_text() {
+        use super::extract_document_sheet_text;
+        use crate::Error;
+        let mut data = text_segment_fixture(&[65, 0x001f, 66], 2);
+        extend_units(&mut data, &[0x001f, 67]);
+        assert_eq!(extract_document_sheet_text(&data).unwrap(), "AB");
+        assert!(matches!(
+            extract_document_sheet_text(&data[..27]),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(
+            extract_document_sheet_text(&data[..31]),
+            Err(Error::InvalidData(_))
+        ));
+        data[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(matches!(
+            extract_document_sheet_text(&data),
+            Err(Error::InvalidData(_))
+        ));
+        assert_eq!(extract_document_text(&data), "ABC");
     }
 
     #[test]

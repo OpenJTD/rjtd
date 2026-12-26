@@ -16,13 +16,30 @@ pub(crate) struct NativeRuleBorderSegment {
     pub(crate) dashed: bool,
 }
 
+/// A matched grid with unsupported paint must not acquire a solid black
+/// border merely because its text was placed by the control-table renderer.
+pub(crate) enum NativeRulePaint {
+    Unverified,
+    Projected(Vec<NativeRuleBorderSegment>),
+}
+
+impl NativeRulePaint {
+    pub(crate) fn into_segments(self) -> Option<Vec<NativeRuleBorderSegment>> {
+        match self {
+            Self::Unverified => None,
+            Self::Projected(segments) => Some(segments),
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn native_rule_border_projection(
     document: &Document,
     layout: PageLayout,
     page_number: usize,
     writing_mode: WritingMode,
 ) -> Option<Vec<NativeRuleBorderSegment>> {
-    native_rule_border_projection_inner(document, layout, Some(page_number), writing_mode)
+    native_rule_paint(document, layout, Some(page_number), writing_mode)?.into_segments()
 }
 
 pub(crate) fn native_rule_grid_admitted(
@@ -30,15 +47,18 @@ pub(crate) fn native_rule_grid_admitted(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> bool {
-    native_rule_border_projection_inner(document, layout, None, writing_mode).is_some()
+    matches!(
+        native_rule_paint(document, layout, None, writing_mode),
+        Some(NativeRulePaint::Projected(_))
+    )
 }
 
-fn native_rule_border_projection_inner(
+pub(crate) fn native_rule_paint(
     document: &Document,
     layout: PageLayout,
     page_number: Option<usize>,
     writing_mode: WritingMode,
-) -> Option<Vec<NativeRuleBorderSegment>> {
+) -> Option<NativeRulePaint> {
     if writing_mode.is_vertical() || !layout.has_source_margins() {
         return None;
     }
@@ -99,15 +119,16 @@ fn native_rule_border_projection_inner(
         return None;
     }
     let resolver = document_text_style_resolver(document)?;
-    if resolver.truncated() || !resolver.diagnostics().is_empty() {
-        return None;
-    }
     let font = document_default_font_size_px(document)?;
     let unit_px = layout.body_width_px() / f32::from(grid_extent);
     if !unit_px.is_finite() || unit_px <= 0.0 {
         return None;
     }
-    let mut segments = Vec::new();
+    let mut paint = if resolver.truncated() || !resolver.diagnostics().is_empty() {
+        NativeRulePaint::Unverified
+    } else {
+        NativeRulePaint::Projected(Vec::new())
+    };
     let mut previous_record = None;
     let mut previous_pitch = None;
     for (row_index, row) in rows.iter().enumerate() {
@@ -224,19 +245,25 @@ fn native_rule_border_projection_inner(
                     ],
                 ),
             ] {
-                if state & bit != 0 {
+                if state & bit != 0
+                    && let NativeRulePaint::Projected(segments) = &mut paint
+                {
                     let property = match bit {
                         1 => 1,
                         2 => 2,
                         _ => 3,
                     };
-                    let segment = native_rule_border_segment(
+                    let Some(segment) = native_rule_border_segment(
                         &resolver,
                         source_unit,
                         property,
                         direction,
                         points,
-                    )?;
+                    ) else {
+                        // Validate the remaining geometry, but never emit a partial grid.
+                        paint = NativeRulePaint::Unverified;
+                        continue;
+                    };
                     if page_number == Some(page) {
                         segments.push(segment);
                     }
@@ -244,7 +271,7 @@ fn native_rule_border_projection_inner(
             }
         }
     }
-    Some(segments)
+    Some(paint)
 }
 
 fn native_rule_border_segment(

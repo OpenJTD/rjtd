@@ -35,15 +35,6 @@ pub(crate) fn push_json_string_slice_array(output: &mut String, values: &[&str])
     output.push(']');
 }
 
-pub(crate) fn svg_visual_text(text: &str) -> String {
-    text.chars()
-        .flat_map(|character| match character {
-            '\t' => "\u{3000}\u{3000}".chars().collect::<Vec<_>>(),
-            _ => vec![character],
-        })
-        .collect()
-}
-
 pub(crate) fn is_centered_ginga_title_page(page_number: usize, line: &PageTextLine) -> bool {
     page_number == 1 && line.text().contains("銀河鉄道の夜") && line.text().contains("宮沢")
 }
@@ -327,8 +318,86 @@ impl TableGridRenderLayout {
         table_grid_column_width(self.column_width, &self.column_widths, column_index)
     }
 
+    fn cell_text_offset(&self, width: f32) -> f32 {
+        if self.cell_text_centered {
+            width * 0.5 + self.cell_text_x_adjustment
+        } else {
+            3.0
+        }
+    }
+
+    pub(crate) fn cell_text_x(&self, column_index: usize) -> f32 {
+        self.column_x_at(column_index) + self.cell_text_offset(self.column_width_at(column_index))
+    }
+
+    pub(crate) fn cell_text_fit_length(&self, column_index: usize, text: &str) -> Option<f32> {
+        let width = self.column_width_at(column_index);
+        let offset = self.cell_text_offset(width);
+        let space = if self.cell_text_centered {
+            2.0 * offset.min(width - offset)
+        } else {
+            width - offset
+        };
+        table_cell_fit_length(text, self.font_size, space)
+    }
+
     pub(crate) fn column_x_at(&self, column_index: usize) -> f32 {
         table_grid_column_x(self.x, self.column_width, &self.column_widths, column_index)
+    }
+}
+
+/// Observed fields of a cell header selected by the model's table projection.
+/// They do not establish a position on the rendered page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableCellLineHeaderEvidence {
+    pub offset_units: u16,
+    pub extent_units: u16,
+}
+
+/// A row with at least one framed cell header. Source bounds are UTF-16 units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableLineHeaderRowEvidence {
+    pub candidate_index: usize,
+    pub row_index: usize,
+    pub source_units: std::ops::Range<usize>,
+    pub cells: Vec<TableCellLineHeaderEvidence>,
+}
+
+impl Document {
+    /// Select the same cell headers used by table layout for source diagnostics.
+    pub fn table_line_header_rows(&self) -> Vec<TableLineHeaderRowEvidence> {
+        let mut rows = Vec::new();
+        for candidate in self.table_candidates() {
+            let basis = candidate.basis();
+            let headers = table_candidate_document_text_line_header_rows(self, candidate);
+            for (interval, row) in candidate.intervals().iter().zip(headers) {
+                if row.headers.is_empty() {
+                    continue;
+                }
+                let Some(source_units) = basis.unit_range(row.source_start, row.source_end) else {
+                    continue;
+                };
+                let cells = interval
+                    .column_segments()
+                    .iter()
+                    .filter_map(|segment| {
+                        let header =
+                            table_grid_cell_line_header_candidate(basis, Some(&row), segment)?;
+                        Some(TableCellLineHeaderEvidence {
+                            offset_units: header.offset_units,
+                            extent_units: header.extent_units,
+                        })
+                    })
+                    .collect();
+                rows.push(TableLineHeaderRowEvidence {
+                    candidate_index: candidate.index(),
+                    row_index: interval.index(),
+                    source_units,
+                    cells,
+                });
+            }
+        }
+        rows
     }
 }
 
@@ -358,41 +427,19 @@ pub(crate) fn table_line_header_source_offset(
     }
 }
 
-pub(crate) fn fragment_overlaps_rendered_table_projection(
-    layout: PageLayout,
-    document: &Document,
-    lines: &[PageTextLine],
-    page_number: usize,
-    fragment: &PageLayerTextFragment,
-    source_tables: &[NativeControlTableTextProjection],
-    source_flows: [Option<&NativeControlFlowTextProjection>; 2],
-) -> bool {
-    if page_number != 1 {
-        return false;
-    }
-    let Some(span) = &fragment.source_span else {
-        return false;
-    };
-    document.table_candidates().iter().any(|candidate| {
-        !native_control_text_projections_overlap_candidate(source_tables, source_flows, candidate)
-            && table_grid_candidate_is_rendered(layout, document, lines, page_number, candidate)
-            && table_candidate_overlaps_source_span(candidate, span)
-    })
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TableGridReferenceFallbackAdmission {
     pub(crate) allowed: bool,
     pub(crate) blocked_reason: Option<&'static str>,
 }
 
-pub(crate) fn preview_svg_cell_text(layout: PageLayout, text: &str, column_width: f32) -> String {
-    let max_chars = ((column_width as f64 / column_width_px(layout)).floor() as usize).max(4);
-    let mut preview = text.chars().take(max_chars).collect::<String>();
-    if text.chars().count() > max_chars {
-        preview.push_str("...");
-    }
-    preview
+/// Only constrain overflow. Preserve all characters and source whitespace,
+/// including wide characters whose UTF-16 length differs from their advance.
+pub(crate) fn table_cell_fit_length(text: &str, font_size: f32, available: f32) -> Option<f32> {
+    (available.is_finite()
+        && available > 0.0
+        && text_width_px_for_font_size(font_size, text) > f64::from(available))
+    .then_some(available)
 }
 
 pub(crate) fn push_tsaiten_document_format_table_projection(
@@ -548,7 +595,7 @@ pub(crate) fn push_tsaiten_document_format_table_projection(
 }
 
 pub(crate) fn document_has_tsaiten_projection_evidence(document: &Document) -> bool {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     if !plain_text.contains("タイピング科目採点方法")
         || !plain_text.contains("235点以上")
         || !plain_text.contains("誤字・脱字・余字")

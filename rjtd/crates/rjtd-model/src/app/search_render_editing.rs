@@ -432,10 +432,9 @@ impl DocumentCore {
         Ok(render_text_page_svg(
             lines,
             index + 1,
-            self.page_count() as usize,
             self.page_layout_for(index),
             self.writing_mode,
-            &self.document,
+            self,
             decoration.as_ref(),
             widths,
             self.print_date.as_deref(),

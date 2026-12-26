@@ -131,16 +131,21 @@ impl DocumentTextStyleResolver {
         {
             return None;
         }
-        let first_style = self.style_at_unit(source_unit_start)?;
+        let first = self
+            .spans
+            .partition_point(|span| span.source_unit_end <= source_unit_start);
+        let spans = &self.spans[first..];
+        let first_style = spans.first()?.style;
         let invalid_mask = 1_u32 << property_id;
         if first_style.invalid_properties & invalid_mask != 0 {
             return None;
         }
         let expected = first_style.value(property_id);
         let mut covered_until = source_unit_start;
-        for span in self.spans.iter().filter(|span| {
-            span.source_unit_end > source_unit_start && span.source_unit_start < source_unit_end
-        }) {
+        for span in spans
+            .iter()
+            .take_while(|span| span.source_unit_start < source_unit_end)
+        {
             if span.source_unit_start > covered_until
                 || span.style.invalid_properties & invalid_mask != 0
                 || span.style.value(property_id) != expected

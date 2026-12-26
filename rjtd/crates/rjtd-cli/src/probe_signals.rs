@@ -1,4 +1,3 @@
-mod document_text_headers;
 mod line_mark;
 mod page_mark;
 mod table;
@@ -17,6 +16,7 @@ pub struct JtdSignal {
     pub line_declared_count: String,
     pub line_parsed_records: String,
     pub line_deltas: String,
+    pub line_records: Vec<rjtd_core::layout_mark::line_mark::LineMarkInterval>,
     pub page_family: String,
     pub page_entries: String,
     pub page_tuple_signature: String,
@@ -27,18 +27,7 @@ pub struct JtdSignal {
     pub table_line_header_rows: Vec<TableLineHeaderRowSignal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TableLineHeaderRowSignal {
-    pub candidate_index: usize,
-    pub row_index: usize,
-    pub source_start: usize,
-    pub source_end: usize,
-    pub raw_offsets: Vec<u16>,
-    pub raw_extents: Vec<u16>,
-    pub cell_offsets: Vec<u16>,
-    pub cell_extents: Vec<u16>,
-    pub font_size_units: Vec<u16>,
-}
+pub use rjtd_model::TableLineHeaderRowEvidence as TableLineHeaderRowSignal;
 
 pub fn analyze_jtd(bytes: &[u8]) -> JtdSignal {
     let line = line_mark_signal(bytes);
@@ -58,6 +47,7 @@ pub fn analyze_jtd(bytes: &[u8]) -> JtdSignal {
         line_declared_count: line.declared_count,
         line_parsed_records: line.parsed_records,
         line_deltas: line.deltas,
+        line_records: line.records,
         page_family: page.family,
         page_entries: page.entries,
         page_tuple_signature: page.tuple_signature,

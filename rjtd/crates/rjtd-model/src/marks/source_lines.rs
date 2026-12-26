@@ -1,4 +1,12 @@
 use crate::*;
+#[cfg(all(test, feature = "rendering"))]
+pub(crate) use rjtd_core::layout_mark::line_mark::COUNT_OFFSET as LINE_MARK_BE_DELTA_COUNT_OFFSET;
+use rjtd_core::layout_mark::line_mark::LineMarkDeltas;
+#[cfg(feature = "rendering")]
+pub(crate) use rjtd_core::layout_mark::line_mark::{
+    HEADER_BYTES as LINE_MARK_BE_DELTA_HEADER_BYTES,
+    RECORD_BYTES as LINE_MARK_BE_DELTA_RECORD_BYTES,
+};
 
 pub(crate) fn shanai_lan_line_mark_intervals(
     document: &Document,
@@ -39,41 +47,11 @@ pub(crate) fn shanai_lan_line_mark_profile_from_bytes(bytes: &[u8]) -> &'static 
 pub(crate) fn shanai_lan_line_mark_intervals_from_bytes(
     bytes: &[u8],
 ) -> Vec<ShanaiLanLineMarkInterval> {
-    let Some(count) = read_be16_at(bytes, LINE_MARK_BE_DELTA_COUNT_OFFSET).map(usize::from) else {
-        return Vec::new();
-    };
-    if count == 0
-        || bytes.len()
-            < LINE_MARK_BE_DELTA_HEADER_BYTES
-                + count.saturating_mul(LINE_MARK_BE_DELTA_RECORD_BYTES)
-    {
+    let deltas = LineMarkDeltas::new(bytes);
+    if deltas.complete_count().is_none() {
         return Vec::new();
     }
-
-    let mut intervals = Vec::new();
-    let mut unit_start = LINE_MARK_BE_DELTA_BASE_UNIT;
-    for record_index in 0..count {
-        let offset = line_mark_be_delta_record_byte_offset(record_index);
-        let Some(delta_word) = read_be16_at(bytes, offset) else {
-            break;
-        };
-        let Some(flag_word) = read_be16_at(bytes, offset + 2) else {
-            break;
-        };
-        let delta = delta_word as i16;
-        if delta <= 0 {
-            break;
-        }
-        let unit_end = unit_start.saturating_add(delta as usize);
-        intervals.push(ShanaiLanLineMarkInterval {
-            record_index,
-            unit_start,
-            unit_end,
-            flag_word,
-        });
-        unit_start = unit_end;
-    }
-    intervals
+    deltas.intervals().collect()
 }
 
 #[cfg(feature = "rendering")]
@@ -93,37 +71,59 @@ pub(crate) fn shanai_lan_line_header_at(
     bytes: &[u8],
     offset: usize,
 ) -> Option<ShanaiLanLineHeader> {
-    let raw = bytes.get(offset..offset.checked_add(24)?)?;
-    if !raw.starts_with(&[0x00, 0x1c, 0x00, 0x30]) {
+    if !offset.is_multiple_of(2) || !bytes.get(offset..)?.starts_with(&[0, 0x1c, 0, 0x30]) {
         return None;
     }
-    let mut words = [0u16; 12];
-    for (index, chunk) in raw.as_chunks::<2>().0.iter().enumerate() {
-        words[index] = u16::from_be_bytes([chunk[0], chunk[1]]);
-    }
-    // Class 0x0030 carries a word count and an echoed count, not a font size.
-    // Native cell-text records also carry zero at word 6. Preserve that opaque
-    // field while requiring the same complete fixed twelve-word framing.
-    if words[2] != 12
-        || !matches!(words[6], 0 | 0x00ff)
-        || words[7] != 0
-        || words[8] != 12
-        || words[9] != 0
-        || words[10] != 0x0030
-        || words[11] != 0x001f
-    {
-        return None;
-    }
-    Some(ShanaiLanLineHeader {
-        offset_units: words[4],
-        extent_units: words[5],
-        font_size_units: words[2],
-        raw_words: words,
-        start: offset,
-        end: offset + 24,
-    })
+    let record = rjtd_core::document_text::DocumentTextRecord::at(bytes, offset / 2)?;
+    let end = record.source_span().byte_end();
+    let raw: &[[u8; 2]; 12] = bytes[offset..end].as_chunks::<2>().0.try_into().ok()?;
+    ShanaiLanLineHeader::from_framed_words(raw.map(u16::from_be_bytes), offset, end)
 }
 
+#[cfg(feature = "rendering")]
+impl ShanaiLanLineHeader {
+    /// Only call with a complete frame from the core scanner.
+    fn from_framed_words(words: [u16; 12], offset: usize, end: usize) -> Option<Self> {
+        // The class and echoed length come from the common framing check.
+        // Both observed variants carry a zero at w7. w6 stays opaque.
+        if !matches!(words[6], 0 | 0x00ff) || words[7] != 0 {
+            return None;
+        }
+        Some(ShanaiLanLineHeader {
+            offset_units: words[4],
+            extent_units: words[5],
+            font_size_units: words[2],
+            raw_words: words,
+            start: offset,
+            end,
+        })
+    }
+}
+
+#[cfg(feature = "rendering")]
+impl DocumentTextFlow {
+    pub(crate) fn cell_line_headers(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = ShanaiLanLineHeader> {
+        self.events_overlapping(range.clone())
+            .filter_map(move |event| {
+                if event.record_class() != Some(0x0030)
+                    || event.unit_start() < range.start
+                    || event.unit_end() > range.end
+                {
+                    return None;
+                }
+                ShanaiLanLineHeader::from_framed_words(
+                    event.raw_words().try_into().ok()?,
+                    event.source_span().byte_start(),
+                    event.source_span().byte_end(),
+                )
+            })
+    }
+}
+
+#[cfg(feature = "rendering")]
 pub(crate) fn line_mark_be_delta_record_byte_offset(record_index: usize) -> usize {
     LINE_MARK_BE_DELTA_HEADER_BYTES + record_index * LINE_MARK_BE_DELTA_RECORD_BYTES
 }
@@ -132,14 +132,6 @@ pub(crate) fn line_mark_be_delta_record_byte_offset(record_index: usize) -> usiz
 pub(crate) fn line_mark_be_delta_record_word_index(record_index: usize) -> usize {
     line_mark_be_delta_record_byte_offset(record_index) / 2
 }
-
-pub(crate) const LINE_MARK_BE_DELTA_HEADER_BYTES: usize = 18;
-
-pub(crate) const LINE_MARK_BE_DELTA_COUNT_OFFSET: usize = 8;
-
-pub(crate) const LINE_MARK_BE_DELTA_BASE_UNIT: usize = 16;
-
-pub(crate) const LINE_MARK_BE_DELTA_RECORD_BYTES: usize = 4;
 
 #[cfg(feature = "rendering")]
 pub(crate) const SHANAI_LAN_LINE_MARK_PROFILE_ABSENT: &str = "absent";

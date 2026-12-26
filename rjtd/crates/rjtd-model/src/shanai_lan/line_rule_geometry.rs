@@ -304,6 +304,7 @@ pub(crate) fn shanai_lan_text_style_link_evidence(
     document: &Document,
     document_text_bytes: &[u8],
     text_entry: &DocumentTextMapEntry,
+    group_start: Option<usize>,
     text_count_range_evidence: &[ShanaiLanTextCountRangeEvidence],
 ) -> ShanaiLanTextStyleLinkEvidence {
     let text_layout_style_record_count =
@@ -313,8 +314,9 @@ pub(crate) fn shanai_lan_text_style_link_evidence(
         shanai_lan_document_view_style_group_candidate(text_count_range_evidence);
     let document_view_style_group_candidate_basis =
         document_view_style_group_candidate.map(|_| "document-text-position-count-tail-field-f7");
-    let document_text_group_header_candidate =
-        shanai_lan_document_text_group_header_candidate(document_text_bytes, text_entry);
+    let document_text_group_header_candidate = group_start.and_then(|start| {
+        shanai_lan_document_text_group_header_candidate(document_text_bytes, start, text_entry)
+    });
     let document_text_inline_style_candidate =
         shanai_lan_document_text_inline_style_candidate(document_text_bytes, text_entry);
     ShanaiLanTextStyleLinkEvidence {
@@ -333,33 +335,26 @@ pub(crate) fn shanai_lan_text_style_link_evidence(
 
 pub(crate) fn shanai_lan_document_text_group_header_candidate(
     bytes: &[u8],
+    start: usize,
     entry: &DocumentTextMapEntry,
 ) -> Option<ShanaiLanDocumentTextGroupHeaderCandidate> {
-    let units = document_text_units(bytes);
-    let header_start = (0..entry.unit_start()).rev().find(|index| {
-        units.get(*index).copied() == Some(0x001c) && units.get(index + 1).copied() == Some(0x0010)
-    })?;
-    let text_marker_index = (header_start + 2..entry.unit_start())
-        .find(|index| units.get(*index).copied() == Some(DOCUMENT_TEXT_TEXT_RUN_MARKER))?;
-    let raw_words = units.get(header_start..=text_marker_index)?.to_vec();
-    if raw_words.len() < 3 || raw_words.len() > 64 {
+    let record = rjtd_core::document_text::DocumentTextRecord::at(bytes, start / 2)?;
+    let span = record.source_span();
+    let end = span.byte_end();
+    if record.class() != 0x10
+        || end > entry.byte_start()
+        || span.unit_end() - span.unit_start() > 64
+    {
         return None;
     }
-    let field_words = raw_words
-        .get(2..raw_words.len().saturating_sub(1))
-        .unwrap_or_default()
-        .to_vec();
-    let source_span = TextSourceSpan::new(
-        header_start * 2,
-        (text_marker_index + 1) * 2,
-        header_start,
-        text_marker_index + 1,
-    );
+    let raw_words = be16_words(&bytes[start..end]).collect::<Vec<_>>();
+    let field_words = raw_words[2..raw_words.len() - 1].to_vec();
+    let source_span = TextSourceSpan::new(start, end, span.unit_start(), span.unit_end());
     Some(ShanaiLanDocumentTextGroupHeaderCandidate {
         source_span,
         raw_words,
         field_words,
-        distance_to_text_units: entry.unit_start().saturating_sub(text_marker_index + 1),
+        distance_to_text_units: entry.unit_start() - span.unit_end(),
         promotion_blocked_reason: "document-text-group-header-semantics-unproven",
     })
 }
@@ -368,8 +363,10 @@ pub(crate) fn shanai_lan_document_text_inline_style_candidate(
     bytes: &[u8],
     entry: &DocumentTextMapEntry,
 ) -> Option<ShanaiLanDocumentTextInlineStyleCandidate> {
-    let units = document_text_units(bytes);
-    let text_marker_index = entry.unit_start().checked_sub(1)?;
+    // At most 32 words before the marker plus the six-word opener.
+    let base = entry.unit_start().saturating_sub(39);
+    let units = be16_words(bytes.get(base * 2..entry.byte_start())?).collect::<Vec<_>>();
+    let text_marker_index = units.len().checked_sub(1)?;
     if units.get(text_marker_index).copied() != Some(DOCUMENT_TEXT_TEXT_RUN_MARKER) {
         return None;
     }
@@ -391,12 +388,12 @@ pub(crate) fn shanai_lan_document_text_inline_style_candidate(
     let post_inline_words = units.get(inline_end + 1..=text_marker_index)?.to_vec();
     let raw_words = units.get(context_start..=text_marker_index)?.to_vec();
     let source_span = TextSourceSpan::new(
-        context_start * 2,
-        (text_marker_index + 1) * 2,
-        context_start,
-        text_marker_index + 1,
+        (base + context_start) * 2,
+        entry.byte_start(),
+        base + context_start,
+        entry.unit_start(),
     );
-    let distance_to_text_units = entry.unit_start().saturating_sub(inline_end + 1);
+    let distance_to_text_units = text_marker_index - inline_end;
 
     Some(ShanaiLanDocumentTextInlineStyleCandidate {
         source_span,

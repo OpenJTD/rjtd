@@ -147,6 +147,37 @@ fn modern_direction_uses_margin_profile_and_keeps_unknown_shapes_fallback() {
 }
 
 #[test]
+fn repeated_tate_values_need_distinct_source_spans() {
+    let original = tate_document("12", 0x47, "", 0x210);
+    let bytes = document_text_raw_stream(&original).unwrap();
+    let span = original.document_text_flow().unwrap().source_span();
+    let body = &bytes[span.byte_start()..span.byte_end()];
+    let mut repeated = bytes[..span.byte_start()].to_vec();
+    repeated[28..32].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    repeated.extend_from_slice(body);
+    repeated.extend_from_slice(body);
+    let doc = parse_document(&cfb_with_streams(&[("/DocumentText", &repeated)])).unwrap();
+    assert_eq!(doc.plain_text(), "日本12、123日日本12、123日\n");
+    let candidates = doc.tatechuyoko_candidates();
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(
+        candidates[1].value_span().byte_start() - candidates[0].value_span().byte_start(),
+        body.len()
+    );
+    for candidate in candidates {
+        assert_eq!(
+            native_visible_text_span(&doc, "12", candidate.value_span()),
+            Some(candidate.value_span().clone())
+        );
+    }
+    let detached =
+        Document::from_document_text(&rjtd_core::document_text::parse_document_text(&repeated));
+    assert_eq!(detached.plain_text(), "日本、123日日本、123日\n");
+    assert_eq!(detached.unknown_objects().len(), 2);
+    assert!(detached.document_text_flow().is_none());
+}
+
+#[test]
 fn two_digit_tate_cache_becomes_visible_text_without_losing_raw_evidence() {
     let doc = tate_document("12", 0x47, "", 0x210);
     assert_eq!(

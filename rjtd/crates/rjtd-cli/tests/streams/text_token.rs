@@ -82,6 +82,13 @@ fn native_control_table_keeps_leading_body_text_out_of_its_rows() {
     assert!(output.status.success());
     let svg = String::from_utf8(output.stdout).unwrap();
     assert_eq!(svg.matches("rjtd-native-control-table-cell").count(), 6);
+    // These sources carry an unsupported directional preset. Admitting
+    // cell text must not add a generic solid grid over their undecoded paint.
+    assert!(!svg.contains("rjtd-native-control-table-border"));
+    assert!(!svg.contains("rjtd-column-grid-candidate"));
+    for cell in cells {
+        assert_eq!(svg.matches(&format!(">{cell}</text>")).count(), 1);
+    }
     assert_eq!(svg.matches("BEFORE-TABLE").count(), 1);
     assert_eq!(svg.matches("AFTER-TABLE").count(), 1);
 }
@@ -114,6 +121,13 @@ fn native_two_row_text_only_table_has_four_cells() {
     assert!(output.status.success());
     let svg = String::from_utf8(output.stdout).unwrap();
     assert_eq!(svg.matches("rjtd-native-control-table-cell").count(), 4);
+    // These sources carry an unsupported directional preset. Admitting
+    // cell text must not add a generic solid grid over their undecoded paint.
+    assert!(!svg.contains("rjtd-native-control-table-border"));
+    assert!(!svg.contains("rjtd-column-grid-candidate"));
+    for cell in cells {
+        assert_eq!(svg.matches(&format!(">{cell}</text>")).count(), 1);
+    }
     assert_eq!(svg.matches("BEFORE-TEXT-TABLE").count(), 1);
     assert_eq!(svg.matches("AFTER-TEXT-TABLE").count(), 1);
 }

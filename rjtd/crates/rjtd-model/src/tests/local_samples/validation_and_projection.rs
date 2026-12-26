@@ -3,6 +3,34 @@ use crate::*;
 use std::fs;
 
 #[test]
+#[ignore = "requires the local source-y baseline sweep"]
+fn links_each_rendered_cell_to_its_source_without_a_second_text_run() {
+    let path =
+        local_samples_dir().join("ichitaro-source-y-probe/corpus/baseline-sweep/060_table_3x3.jtd");
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let layer = core.get_page_layer_tree(0).unwrap();
+    let svg = core.render_page_svg(0).unwrap();
+    let (ops, sources) = layer.split_once(r#""textSources":["#).unwrap();
+    assert_eq!(ops.matches(r#""type":"textRun""#).count(), 1);
+    assert!(ops.contains(r#""text":"P01""#));
+    assert_eq!(ops.matches(r#""sourceIds":"#).count(), 9);
+    let replay = core.get_canvaskit_replay_plan(0, "default").unwrap();
+    assert_eq!(replay.matches(r#""opType":"textRun""#).count(), 1);
+    assert!(replay.contains(r#""path":"root/leaf/1","opType":"textRun""#));
+    assert!(replay.contains(r#""detail":"projectionKind=fallback;sourceId=0""#));
+    for index in 0..9 {
+        let id = index + 1;
+        let label = format!("R{:02}C{:02}", index / 3 + 1, index % 3 + 1);
+        let marker = format!(r#""renderText":"{label}""#);
+        let (_, rest) = ops.split_once(&marker).unwrap();
+        let cell = rest.split_once(r#""sourceIds":"#).unwrap().1;
+        assert!(cell.starts_with(&format!("[{id}]")));
+        assert!(sources.contains(&format!(r#""id":{id},"text":"{label}""#)));
+        assert_eq!(svg.matches(&format!(">{label}</text>")).count(), 1);
+    }
+}
+
+#[test]
 fn local_samples_produce_validation_warning_json_when_available() {
     let sample_dir = local_samples_dir();
     if !sample_dir.exists() {
@@ -386,4 +414,40 @@ fn local_samples_project_image_payload_diagnostics_when_available() {
     assert!(candidate_frame_bbox_count > 0);
     assert!(payload_frame_aspect_fit_count > 0);
     assert!(final_gate_blocker_count > 0);
+}
+
+#[test]
+fn local_table_cells_are_not_repeated_on_the_first_page_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030422194039-success-003-success_data-syokuhin.jtd");
+    if !path.exists() {
+        return;
+    }
+
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let body = core.plain_text();
+    let first = core.render_page_svg(0).unwrap();
+    let mut checked = 0;
+    // A unique source label already painted on a later page cannot also belong to page one.
+    for page in 1..core.page_count() {
+        let svg = core.render_page_svg(page).unwrap();
+        for line in &core.pages[page as usize] {
+            for fragment in page_text_line_fragments(core.document(), line) {
+                let text = fragment.text.trim();
+                if text.is_empty() || body.matches(text).count() != 1 {
+                    continue;
+                }
+                let label = format!(">{}</text>", escape_xml(text));
+                if svg.contains(&label) {
+                    assert!(
+                        !first.contains(&label),
+                        "duplicated text from page {}",
+                        page + 1
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
 }

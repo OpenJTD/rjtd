@@ -130,21 +130,25 @@ pub(crate) fn native_control_flow_text_projection(
         return None;
     }
 
-    let bytes = document_text_raw_stream(document)?;
-    let text_map = map_document_text(bytes);
-    let entries = text_map
-        .entries()
-        .iter()
+    let flow = document.document_text_flow()?;
+    let mut entries = flow
+        .events_overlapping(*first_end..*second_start)
         .filter(|entry| {
-            entry.kind() == DocumentTextMapKind::TextRun
+            entry.kind() == DocumentTextFlowKind::Text
                 && *first_end <= entry.unit_start()
                 && entry.unit_end() <= *second_start
-        })
-        .collect::<Vec<_>>();
-    let [entry] = entries.as_slice() else {
+        });
+    let entry = entries.next()?;
+    if entries.next().is_some() {
         return None;
-    };
-    let header = native_flow_preceding_header(bytes, *first_end * 2, entry.byte_start())?;
+    }
+    let mut headers = flow
+        .cell_line_headers(*first_end..entry.unit_start())
+        .filter(|header| header.offset_units == 0 && header.extent_units != 0);
+    let header = headers.next()?;
+    if headers.next().is_some() {
+        return None;
+    }
 
     let mut text_lines = native_flow_source_lines(entry)?;
     if text_lines.len() != 2 {
@@ -671,10 +675,18 @@ fn native_control_table_text_projection(
     if rows.len() != grid.row_count() || rows.len() != candidate.intervals().len() {
         return None;
     }
-    let bytes = document_text_raw_stream(document)?;
+    let fallback_flow;
+    let flow = if let Some(flow) = document.document_text_flow() {
+        flow
+    } else {
+        let bytes = document_text_raw_stream(document)?;
+        fallback_flow =
+            DocumentTextFlow::from_map("/DocumentText", bytes, &map_document_text(bytes));
+        &fallback_flow
+    };
     let parents = rows
         .iter()
-        .map(|row| native_parent_row_header(bytes, row.source_start))
+        .map(|row| native_parent_row_header(flow, row.source_start))
         .collect::<Option<Vec<_>>>()?;
     let grid_extent = parents.first()?.grid_extent;
     if grid_extent == 0
@@ -726,15 +738,6 @@ fn native_control_table_text_projection(
     }
     let default_font = document_default_font_size_px(document)?;
     let resolver = document_text_style_resolver(document)?;
-    let document_text_map = document_text_raw_stream(document).map(map_document_text)?;
-    let fallback_flow;
-    let flow = if let Some(flow) = document.document_text_flow() {
-        flow
-    } else {
-        let bytes = document_text_raw_stream(document)?;
-        fallback_flow = DocumentTextFlow::from_map("/DocumentText", bytes, &document_text_map);
-        &fallback_flow
-    };
     let sparse_rows = sparse_document_text_control_table_rows(flow);
     let first_headers = native_matched_cell_headers(rows.first()?, candidate.intervals().first()?)?;
     let first_offsets = first_headers
@@ -787,9 +790,8 @@ fn native_control_table_text_projection(
                 return None;
             }
             let span = TextSourceSpan::new(start * 2, end * 2, start, end);
-            let raw_text =
-                table_grid_segment_source_raw_text(Some(&document_text_map), candidate, segment)
-                    .unwrap_or_else(|| segment.text().to_string());
+            let raw_text = table_grid_segment_source_raw_text(Some(flow), candidate, segment)
+                .unwrap_or_else(|| segment.text().to_string());
             let leading_spaces = raw_text
                 .chars()
                 .take_while(|character| *character == ' ')
@@ -844,7 +846,7 @@ fn native_control_table_text_projection(
         &first_ends,
         &slots,
         native_control_table_trailing_empty_row_record(
-            bytes,
+            flow,
             resolved.last()?.interval.unit_end,
             grid_extent,
             parents[0].left_edge_units,
@@ -875,15 +877,18 @@ fn native_control_padding_width(
         return None;
     }
     let padding = span.subspan_by_units(0, leading_spaces);
-    for property in [4, 5] {
-        if resolver.uniform_optional_value_in_range(
-            padding.unit_start(),
-            padding.unit_end(),
-            property,
-        ) != Some(None)
-        {
-            return None;
-        }
+    // The two-column native probes save an explicit pair of zero bytes.
+    // Treat only that complete, uniform pair like the omitted pair for the
+    // grid advance. Mixed, one-sided and nonzero scales have no such evidence.
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::U8;
+    let scales = [4, 5].map(|id| {
+        resolver.uniform_optional_value_in_range(padding.unit_start(), padding.unit_end(), id)
+    });
+    if !matches!(
+        scales,
+        [Some(None), Some(None)] | [Some(Some(U8(0))), Some(Some(U8(0)))]
+    ) {
+        return None;
     }
     let font = document_text_font_size(resolver, &padding, Some(default_font))?;
     let width = leading_spaces as f32 * 2.0 * grid_unit * (font.px / default_font);
@@ -993,6 +998,29 @@ mod tests {
             native_control_padding_width(&larger_padding, &span, 7, default, default / 4.0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn control_cell_padding_accepts_uniform_zero_pair_only_as_a_pair() {
+        let span = TextSourceSpan::new(32, 44, 16, 22);
+        let width = |style: &[u8]| {
+            native_control_padding_width(&padding_resolver(style), &span, 3, 14.0, 3.5)
+        };
+        assert_eq!(
+            width(&[0xfe, 4, 1, 0, 5, 1, 0, 0xff, 0, 0, 0, 0, 0, 5]),
+            Some(21.0)
+        );
+        for style in [
+            &[0xfe, 4, 1, 0, 0xff, 0, 0, 0, 0, 0, 5][..],
+            &[0xfe, 5, 1, 0, 0xff, 0, 0, 0, 0, 0, 5][..],
+            &[0xfe, 4, 1, 0, 5, 1, 50, 0xff, 0, 0, 0, 0, 0, 5][..],
+            &[0xfe, 4, 1, 50, 5, 1, 50, 0xff, 0, 0, 0, 0, 0, 5][..],
+            &[
+                0, 0, 0, 0, 1, 0xfe, 4, 1, 0, 5, 1, 0, 0xff, 0, 0, 0, 0, 0, 4,
+            ][..],
+        ] {
+            assert_eq!(width(style), None);
+        }
     }
 
     #[test]
@@ -1565,13 +1593,14 @@ mod tests {
         let mut bytes = vec![0; 192];
         for unit in [16, 48, 64] {
             let words = [
-                0x001c_u16, 0x0010, 13, 0, 0x008f, 0, 160, 0, 14, 13, 0, 0x0010, 0x001f,
+                0x001c_u16, 0x0010, 15, 0, 0x008f, 3, 160, 0, 14, 0xffff, 0, 15, 0, 0x0010, 0x001f,
             ];
             for (index, word) in words.iter().enumerate() {
                 bytes[(unit + index) * 2..(unit + index + 1) * 2]
                     .copy_from_slice(&word.to_be_bytes());
             }
         }
+        let flow = DocumentTextFlow::from_map("/DocumentText", &bytes, &map_document_text(&bytes));
         let row = |index, start, end| DocumentTextControlTableRow {
             index,
             source_start: start,
@@ -1591,14 +1620,14 @@ mod tests {
             interval(4, 80, 81),
         ];
         assert_eq!(
-            native_control_table_trailing_empty_row_record(&bytes, 16, 160, 14, &rows, &intervals),
+            native_control_table_trailing_empty_row_record(&flow, 16, 160, 14, &rows, &intervals),
             Some(3)
         );
 
         // A gap in the row model must not be skipped even if a later header matches.
         assert_eq!(
             native_control_table_trailing_empty_row_record(
-                &bytes,
+                &flow,
                 16,
                 160,
                 14,
@@ -1609,7 +1638,7 @@ mod tests {
         );
         assert_eq!(
             native_control_table_trailing_empty_row_record(
-                &bytes,
+                &flow,
                 16,
                 160,
                 14,
@@ -1815,12 +1844,11 @@ mod tests {
         let layers = core.get_page_layer_tree(0).unwrap();
         assert_eq!(layers.matches("nativeControlFlowTextProjection").count(), 2);
 
-        let bytes = document_text_raw_stream(&core.document).unwrap();
-        let rows =
-            sparse_document_text_control_table_rows(core.document.document_text_flow().unwrap());
+        let flow = core.document.document_text_flow().unwrap();
+        let rows = sparse_document_text_control_table_rows(flow);
         assert_eq!(
             native_control_table_trailing_empty_row_record(
-                bytes,
+                flow,
                 770,
                 160,
                 14,

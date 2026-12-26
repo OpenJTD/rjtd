@@ -166,6 +166,16 @@ impl Paragraph {
         &self.inlines
     }
 
+    /// Visible text in model order. Ruby contributes its base once. Unknown
+    /// objects remain in the paragraph without inventing display characters.
+    pub fn visible_text_fragments(&self) -> impl Iterator<Item = &str> {
+        self.inlines.iter().filter_map(|inline| match inline {
+            Inline::Text(run) => Some(run.text()),
+            Inline::Ruby(ruby) => Some(ruby.base_text()),
+            Inline::Unknown(_) => None,
+        })
+    }
+
     pub fn style(&self) -> Option<&StyleRef> {
         self.style.as_ref()
     }

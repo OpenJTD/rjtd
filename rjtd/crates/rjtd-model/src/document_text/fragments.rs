@@ -255,15 +255,6 @@ pub(crate) fn fallback_text_fill_color() -> &'static str {
     "#111111"
 }
 
-pub(crate) fn document_text_units(bytes: &[u8]) -> Vec<u16> {
-    bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect()
-}
-
 pub(crate) fn fallback_text_origin(layout: PageLayout, document: &Document) -> Option<(f32, f32)> {
     if !document_has_shanai_lan_fdm_command_evidence(document) {
         return None;

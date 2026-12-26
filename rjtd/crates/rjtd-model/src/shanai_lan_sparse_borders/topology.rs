@@ -5,22 +5,24 @@ pub(crate) fn shanai_lan_sparse_table_border_topology_diagnostic(
 ) -> Option<ShanaiLanSparseTableBorderTopologyDiagnostic> {
     let bytes = document_text_raw_stream(document)?;
     let style_resolver = ShanaiLanSparseTableBorderStyleResolver::from_document_text_bytes(bytes);
-    let group_offsets = shanai_lan_text_group_offsets(bytes);
+    let (map, parsed_rows) = rjtd_core::document_text::map_document_text_with_row_headers(bytes);
+    let headers = ShanaiLanTextHeaders::from_map(bytes, &map);
     let line_mark_intervals = shanai_lan_line_mark_intervals(document);
-    let parsed_rows = parse_document_text_row_headers(bytes);
     let mut admitted_rows = Vec::new();
     let mut grid_extent_counts = BTreeMap::<u16, usize>::new();
 
     for record in parsed_rows {
-        if record.fixed_fields().subtype() != 0x008f
+        if !record.has_single_run_item()
             || !record.geometry_complete()
             || record.raw_tail_words() != [0xffff, 0x0000]
             || !shanai_lan_row_header_source_span_valid(bytes, &record)
         {
             continue;
         }
-        let Some(group_index) =
-            shanai_lan_row_header_group_index(&group_offsets, record.source_span().byte_start())
+        let Some(group_index) = headers
+            .group_offsets
+            .binary_search(&record.source_span().byte_start())
+            .ok()
         else {
             continue;
         };
@@ -56,7 +58,7 @@ pub(crate) fn shanai_lan_sparse_table_border_topology_diagnostic(
     let horizontal_candidates = shanai_lan_sparse_table_border_horizontal_candidates(&rows);
     let junction_candidates = shanai_lan_sparse_table_border_junction_candidates(&rows);
     let cell_gap_midpoints =
-        shanai_lan_sparse_table_border_cell_gap_midpoints(bytes, &group_offsets, &rows);
+        shanai_lan_sparse_table_border_cell_gap_midpoints(&headers.lines, &rows);
     let vertical_candidates = shanai_lan_sparse_table_border_vertical_candidates(
         &junction_candidates,
         &cell_gap_midpoints,
@@ -103,12 +105,6 @@ pub(crate) fn shanai_lan_sparse_table_border_topology_diagnostic(
         renderable,
         blockers,
     })
-}
-
-fn shanai_lan_row_header_group_index(group_offsets: &[usize], byte_start: usize) -> Option<usize> {
-    group_offsets
-        .iter()
-        .position(|offset| *offset == byte_start)
 }
 
 fn shanai_lan_row_header_source_span_valid(

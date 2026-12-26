@@ -12,6 +12,12 @@ Document・DocumentCore・export API・診断 JSON は rjtd の契約。元記�
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 
+`Document::plain_text`、`DocumentCore::plain_text`、WASM の `plainText()`、
+TXT 出力はモデルの各段落の末尾に改行を 1 つ付ける。改ページ処理や Markdown 出力と
+`Paragraph::visible_text_fragments` を共有し、ルビは親文字だけを 1 回出力する。
+未知のオブジェクトは表示文字を補わずモデルに保持する。CLI の `cat` は原文ストリームを
+直接読み、元の改行を保持する。
+
 ## 再現の入口
 
 repository root で `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli` を実行する。
@@ -148,7 +154,29 @@ app-core navigation では、source-spanned text runs との隣接関係が安�
 
 app-core `getPageLayerTree` は fallback `pageBackground` paint op、fallback `textRun` paint ops、rhwp-shaped top-level `textSources` および per-op `source` spans を出力する。parsed `/DocumentText` spans が分かる場合、text entries は JTD byte/unit source ranges も含む。layer envelope は schema/resource table versions、output options、empty font resources、feature lists、fallback `textV2` diagnostics も含む。geometry はまだ rjtd の fallback text paginator によるもので、decoded Ichitaro page layout ではない。
 
-`getCanvasKitReplayPlan` は同じ fallback projection を使う。rhwp-compatible `default` と `compat` modes を受け付け、unsupported mode を reject し、fallback `pageBackground`/`textRun` operations を direct `replayPlane:"background"`/`replayPlane:"flow"` items として report することで app render policy diagnostics が empty page のように見えないようにする。
+SVG と `getPageLayerTree` は表の配置判定を共有する。後続ページの本文を重複させる
+グリッドは 1 ページ目の診断表示にとどめる。描画する `tableProjection` のセルには
+`textSources` を参照する `sourceIds` を 1 件以上付けられる。原文の範囲と注釈を保持し、
+同じ断片の代替 `textRun` は重ねて描画しない。描画するセルの外の断片は通常の本文に残す。
+診断用グリッドは本文を抑止しない。
+
+SVG ではストリーム名に含まれる XML 禁止文字を `\u{3}` などの読める表記にする。
+モデルと JSON には元のコードポイントを保持する。
+
+1 行のセルで推定文字送り幅が表示可能な幅を超える場合、SVG とレイヤーツリーは
+全文を残して `textLength` と `lengthAdjust="spacingAndGlyphs"` を出力する。
+この調整は描画用の推定であり、セル幅の解読を示すものではない。
+
+PDF の横書きの通常テキストでは、半角カナに続く半角濁点・半濁点（U+FF9E、U+FF9F）
+を同じベースライン上の新しいチャンクの先頭にする。計測と描画の両方でこの処理を行い、
+PDF の文字マッピングで両方のコードポイントを保持する。アンカー指定、入れ子、縦書き、
+幅指定のあるテキストはこの処理の対象外とする。
+
+`getCanvasKitReplayPlan` は `default` と `compat` を受け付け、ページレイヤーの
+背景と代替テキスト描画だけを報告する。`root/leaf/N` は `root.ops` の実際の添字を示し、
+原文 ID は別に `textSources` を参照する。診断項目は原文 ID を持たずにパスを使う場合があり、
+表のセルは代替描画を行わずに原文 ID を保持できる。表の描画やネイティブのテキスト枠は
+代替テキストの直接再生項目に含めない。
 
 current style stream summaries は neutral observation labels を意図的に使う。
 

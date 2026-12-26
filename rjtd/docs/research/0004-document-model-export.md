@@ -12,6 +12,12 @@ The [archived disposition](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd7
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 
+`Document::plain_text`, `DocumentCore::plain_text`, the WASM `plainText()`
+method and TXT export write one newline per model paragraph. They share
+`Paragraph::visible_text_fragments` with pagination and Markdown. Ruby contributes
+its base once. Unknown objects stay in the model without added text. The CLI
+`cat` command projects the source text stream and keeps its own line breaks.
+
 ## Reproduction Entry Points
 
 From the repository root, build the CLI with `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli`. Use an input whose analysis and disclosure are
@@ -158,7 +164,33 @@ For app-core navigation, rjtd can project preserved `textControlBoundaries` onto
 
 App-core `getPageLayerTree` now emits a fallback `pageBackground` paint op, fallback `textRun` paint ops, and rhwp-shaped top-level `textSources` plus per-op `source` spans. These text entries include JTD byte/unit source ranges when parsed `/DocumentText` spans are known. The layer envelope includes schema/resource table versions, output options, empty font resources, feature lists, and fallback `textV2` diagnostics. The geometry is still produced by rjtd's fallback text paginator; it is not decoded Ichitaro page layout.
 
-`getCanvasKitReplayPlan` consumes the same fallback projection. It accepts rhwp-compatible `default` and `compat` modes, rejects unsupported modes, and reports fallback `pageBackground`/`textRun` operations as direct `replayPlane:"background"`/`replayPlane:"flow"` items so app render policy diagnostics do not look like an empty page.
+SVG and `getPageLayerTree` share the table placement decision. A grid that
+would repeat text on a later page stays diagnostic on page one. A rendered
+`tableProjection` cell can retain one or more `sourceIds` into `textSources`.
+Those source fragments keep their original ranges and annotations without a
+second fallback `textRun`. Fragments outside a painted cell remain in the
+ordinary page flow. A diagnostic grid never takes ownership of text.
+
+SVG writes XML-forbidden characters in stream names as visible Unicode escapes,
+for example `\u{3}`. The original code points remain in the model and JSON.
+
+For a single-line grid cell whose estimated advance exceeds its available
+width, SVG and the layer tree retain the complete text and provide
+`textLength` with `lengthAdjust="spacingAndGlyphs"`. This fit is a rendering
+estimate and does not establish a decoded cell width.
+
+When measuring and painting plain horizontal PDF text, a halfwidth kana
+followed by a spacing sound mark (U+FF9E or U+FF9F) starts a new shaping
+chunk at the mark on the same baseline. This keeps the two code points
+separate in the PDF text mapping. The adjustment skips anchored, nested,
+vertical and explicitly fitted runs.
+
+`getCanvasKitReplayPlan` accepts `default` and `compat` modes. It reports the
+background and the fallback text runs written by the page layer projection.
+Each `root/leaf/N` refers to the actual index in `root.ops`. The source ID
+refers separately to `textSources`. A diagnostic leaf can consume a path
+without a source. A grid cell can retain a source without a fallback leaf.
+Neither a table projection nor a native text slot is a direct fallback run.
 
 The current style stream summaries intentionally use neutral observation labels:
 

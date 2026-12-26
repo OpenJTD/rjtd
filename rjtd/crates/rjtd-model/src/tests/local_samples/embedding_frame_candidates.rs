@@ -1565,10 +1565,13 @@ fn local_success_data_test_preserves_embedding_frame_candidates_when_reference_p
         )
         .is_none()
     );
-    assert!(!table_grid_reference_layout_visible_fallback_allowed(
-        &document_with_unproven_layout,
-        abc_table_with_unproven_layout
-    ));
+    assert!(
+        !table_grid_reference_layout_visible_fallback_admission(
+            &document_with_unproven_layout,
+            abc_table_with_unproven_layout
+        )
+        .allowed
+    );
     let unproven_core = DocumentCore::from_document(document_with_unproven_layout.clone());
     let unproven_lines = unproven_core.page_lines(0).unwrap();
     let unproven_page_layout = PageLayout::new(
@@ -1595,6 +1598,7 @@ fn local_success_data_test_preserves_embedding_frame_candidates_when_reference_p
         0,
         abc_table_with_unproven_layout,
         abc_unproven_column_count,
+        Some(&source_unproven_layout),
     );
     assert!((fallback_unproven_layout.0 - source_unproven_layout.x).abs() < 0.001);
     assert!((fallback_unproven_layout.1 - source_unproven_layout.y).abs() < 0.001);

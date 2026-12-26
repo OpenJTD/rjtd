@@ -87,6 +87,14 @@ fn local_tsaiten_preserves_document_text_control_table_candidates_when_reference
         .column_segment_grid_candidate()
         .unwrap()
         .column_count();
+    let scoring_source = table_grid_source_derived_layout_candidate(
+        tsaiten_page_layout,
+        &document,
+        renamed_lines,
+        0,
+        scoring_table,
+        scoring_column_count,
+    );
     let scoring_generic_overlay = table_grid_overlay_layout(
         tsaiten_page_layout,
         &document,
@@ -94,6 +102,7 @@ fn local_tsaiten_preserves_document_text_control_table_candidates_when_reference
         0,
         scoring_table,
         scoring_column_count,
+        scoring_source.as_ref(),
     );
     let scoring_legacy_reference_overlay = tsaiten_table_grid_overlay_layout(
         tsaiten_page_layout,

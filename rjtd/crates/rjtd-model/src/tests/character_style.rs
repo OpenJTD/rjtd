@@ -130,6 +130,16 @@ fn renders_character_style_boundaries_without_splitting_utf16_pairs_or_losing_re
     assert!(layer.contains("\"scriptCandidate\":\"super\""));
     assert!(layer.contains("\"jtdUnitRange\":{\"start\":20,\"end\":22}"));
     assert!(layer.contains("\"characterStyleDecoded\":false"));
+    let replay = core.get_canvaskit_replay_plan(0, "default").unwrap();
+    assert_eq!(layer.matches(r#""type":"textRun""#).count(), 8);
+    assert_eq!(replay.matches(r#""opType":"textRun""#).count(), 8);
+    for source_id in 0..8 {
+        assert!(replay.contains(&format!(
+            r#""path":"root/leaf/{}","opType":"textRun""#,
+            source_id + 1
+        )));
+        assert!(replay.contains(&format!(r#"projectionKind=fallback;sourceId={source_id}""#)));
+    }
     assert_eq!(core.document.raw_streams()[0].bytes(), raw);
 }
 

@@ -135,28 +135,12 @@ fn control_row_text_precedes_native_table_header(
     flow.events()[first..]
         .iter()
         .take_while(|event| event.unit_start() < row.source_end)
-        .any(|event| {
-            native_control_row_header_end(flow, event.unit_start(), row.source_end).is_some()
-        })
+        .any(|event| native_control_row_header_end(event, row.source_end).is_some())
 }
 
-fn native_control_row_header_end(
-    flow: &DocumentTextFlow,
-    start: usize,
-    row_end: usize,
-) -> Option<usize> {
-    let record = flow.record_at(start)?;
-    let words = record.raw_words();
-    if record.record_class() != Some(0x0010)
-        || words.len() < 13
-        || words[3] != 0
-        || words[4] != 0x008f
-        || words[6] == 0
-        || record.unit_end() > row_end
-    {
-        return None;
-    }
-    Some(record.unit_end())
+fn native_control_row_header_end(record: &DocumentTextFlowEvent, row_end: usize) -> Option<usize> {
+    let fields = record.table_row_header_fields(0)?;
+    (fields[0] != 0 && record.unit_end() <= row_end).then_some(record.unit_end())
 }
 
 fn native_control_table_rows_are_framed(
@@ -170,8 +154,9 @@ fn native_control_table_rows_are_framed(
             if row.cells.len() != columns {
                 return false;
             }
-            let Some(parent_end) =
-                native_control_row_header_end(flow, row.source_start, row.source_end)
+            let Some(parent_end) = flow
+                .record_at(row.source_start)
+                .and_then(|event| native_control_row_header_end(event, row.source_end))
             else {
                 return false;
             };
@@ -603,7 +588,7 @@ pub(super) fn table_candidate_document_text_line_header_rows(
     if !candidate.is_document_text_control_run_candidate() {
         return Vec::new();
     }
-    let Some(bytes) = document_text_raw_stream(document) else {
+    let Some(flow) = document.document_text_flow() else {
         return Vec::new();
     };
 
@@ -613,8 +598,15 @@ pub(super) fn table_candidate_document_text_line_header_rows(
         .enumerate()
         .map(|(row_index, interval)| {
             let expected_cell_count = interval.column_segments().len();
-            let headers =
-                table_candidate_line_headers_for_interval(bytes, candidate.basis(), interval);
+            // Only complete, top-level cell frames belong to the row. A byte
+            // range starting or ending within a word excludes that word.
+            let start = interval.source_start();
+            let end = interval.source_end();
+            let units = match candidate.basis() {
+                TextCountRangeOverlapBasis::Byte => start.div_ceil(2)..end / 2,
+                TextCountRangeOverlapBasis::Unit => start..end,
+            };
+            let headers = flow.cell_line_headers(units).collect::<Vec<_>>();
             let matched_cell_count =
                 table_candidate_line_header_matched_cell_count(&headers, expected_cell_count);
             TableCandidateLineHeaderRow {
@@ -627,57 +619,6 @@ pub(super) fn table_candidate_document_text_line_header_rows(
             }
         })
         .collect()
-}
-
-#[cfg(feature = "rendering")]
-pub(super) fn table_candidate_line_headers_for_interval(
-    bytes: &[u8],
-    basis: TextCountRangeOverlapBasis,
-    interval: &TableCandidateInterval,
-) -> Vec<ShanaiLanLineHeader> {
-    let Some((mut offset, end)) = table_candidate_interval_byte_range(
-        bytes,
-        basis,
-        interval.source_start(),
-        interval.source_end(),
-    ) else {
-        return Vec::new();
-    };
-    if offset % 2 != 0 {
-        offset += 1;
-    }
-    let mut headers = Vec::new();
-    while offset + 24 <= end {
-        if let Some(header) = shanai_lan_line_header_at(bytes, offset) {
-            headers.push(header);
-            offset = header.end;
-        } else {
-            offset += 2;
-        }
-    }
-    headers
-}
-
-#[cfg(feature = "rendering")]
-pub(super) fn table_candidate_interval_byte_range(
-    bytes: &[u8],
-    basis: TextCountRangeOverlapBasis,
-    source_start: usize,
-    source_end: usize,
-) -> Option<(usize, usize)> {
-    if source_start >= source_end {
-        return None;
-    }
-    let (byte_start, byte_end) = match basis {
-        TextCountRangeOverlapBasis::Byte => (source_start, source_end),
-        TextCountRangeOverlapBasis::Unit => {
-            (source_start.checked_mul(2)?, source_end.checked_mul(2)?)
-        }
-    };
-    if byte_start >= bytes.len() || byte_start >= byte_end {
-        return None;
-    }
-    Some((byte_start, byte_end.min(bytes.len())))
 }
 
 #[cfg(feature = "rendering")]

@@ -2,7 +2,9 @@
 use std::io::{self, Cursor, Read, Write};
 
 use rjtd_core::ParseLimits;
-use rjtd_core::document_text::{map_document_text, parse_document_text};
+use rjtd_core::document_text::{
+    DocumentTextRecord, map_document_text_with_row_headers, parse_document_text,
+};
 use rjtd_model::parse_document_with_limits;
 
 const MAX_INPUT: usize = 128 * 1024;
@@ -63,7 +65,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if target == "document-text" {
         let parsed = parse_document_text(&input);
-        let map = map_document_text(&input);
+        let (map, rows) = map_document_text_with_row_headers(&input);
+        let mut next = map.content_span().map_or(0, |span| span.unit_start());
+        let limit = map
+            .content_span()
+            .map_or(input.len() / 2, |span| span.unit_end());
+        for &record in map.records() {
+            let span = record.source_span();
+            let start = span.unit_start();
+            assert!(next <= start && start < span.unit_end() && span.unit_end() <= limit);
+            assert_eq!(DocumentTextRecord::at(&input, start), Some(record));
+            next = span.unit_end();
+            let first = map
+                .entries()
+                .partition_point(|entry| entry.unit_end() <= start);
+            for entry in map.entries()[first..]
+                .iter()
+                .take_while(|entry| entry.unit_start() < next)
+            {
+                // Only the mapped opening control may overlap a complete frame.
+                assert_eq!(
+                    (entry.unit_start(), entry.unit_end(), entry.code()),
+                    (start, start + 1, Some(0x001c))
+                );
+            }
+        }
+        for row in rows {
+            let span = row.source_span();
+            assert_eq!(
+                span.unit_end() - span.unit_start(),
+                usize::from(row.total_len_words())
+            );
+            for pair in row.pairs() {
+                assert!(span.byte_start() <= pair.source_span().byte_start());
+                assert!(pair.source_span().byte_end() <= span.byte_end());
+            }
+        }
         let mut end = 0;
         for entry in map.entries() {
             assert!(entry.byte_start() >= end);
@@ -119,6 +156,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                }
+                if let Some(flow) = document.document_text_flow() {
+                    let mut cursor = flow.source_span().unit_start();
+                    for event in flow.events() {
+                        assert_eq!(event.unit_start(), cursor);
+                        assert!(event.unit_end() > cursor);
+                        if event.kind() == rjtd_model::DocumentTextFlowKind::Record {
+                            assert_eq!(event.raw_words().len(), event.unit_end() - cursor);
+                        }
+                        cursor = event.unit_end();
+                    }
+                    assert_eq!(cursor, flow.source_span().unit_end());
                 }
                 if let Some(event) = document.document_text_flow().and_then(|flow| {
                     flow.events().iter().find(|event| {

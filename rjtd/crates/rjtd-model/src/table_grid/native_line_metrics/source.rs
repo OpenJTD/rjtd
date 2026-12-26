@@ -4,10 +4,9 @@ use crate::TextSourceSpan;
 
 /// Observed repeated fixed-pitch attributes, kept as candidates in source flow.
 pub(crate) fn native_rule_fixed_pitch(event: &DocumentTextFlowEvent) -> Option<u16> {
-    let words = event.raw_words();
-    (event.record_class() == Some(0x0010)
-        && words.len() >= 16
-        && words[3..7] == [0, 0x20, 4, 8]
+    let words = event.verified_row_words()?;
+    (words.len() >= 16
+        && words[4..7] == [0x20, 4, 8]
         && words[8] == 8
         && words[7] == words[9]
         && (1..=5_000).contains(&words[7]))
@@ -18,29 +17,21 @@ pub(crate) fn native_rule_fixed_pitch(event: &DocumentTextFlowEvent) -> Option<u
 /// Bounded standalone paragraph profile with one saved fixed-pitch field.
 /// The zero pair is absent here, not a conflicting repeated table attribute.
 pub(crate) fn native_plain_paragraph_fixed_pitch(event: &DocumentTextFlowEvent) -> Option<u16> {
-    let words = event.raw_words();
-    (event.record_class() == Some(0x0010)
-        && words.len() == 16
-        && words[..7] == [0x1c, 0x10, 16, 0, 0x20, 4, 8]
-        && words[8..] == [0, 0, 0xffff, 0, 16, 0, 0x10, 0x1f]
-        && (1..=5_000).contains(&words[7]))
-    .then(|| words[7])
+    let words = event.verified_row_words()?;
+    let [0x20, 4, 8, pitch, 0, 0] = &words[4..words.len() - 6] else {
+        return None;
+    };
+    (1..=5_000).contains(pitch).then_some(*pitch)
 }
 
 pub(crate) fn native_rule_parent_offset(event: &DocumentTextFlowEvent) -> Option<usize> {
-    if event.record_class() != Some(0x0010) || event.raw_words().get(3) != Some(&0) {
-        return None;
-    }
-    match event.raw_words().get(4) {
-        Some(0x008f) => Some(0),
-        Some(0x20)
-            if native_rule_fixed_pitch(event).is_some()
-                && event.raw_words().get(10) == Some(&0x008f) =>
-        {
-            Some(6)
-        }
-        _ => None,
-    }
+    let offset = match event.verified_row_words()?[4] {
+        0x008f => 0,
+        0x20 if native_rule_fixed_pitch(event).is_some() => 6,
+        _ => return None,
+    };
+    event.table_row_header_fields(offset)?;
+    Some(offset)
 }
 
 #[cfg(feature = "rendering")]

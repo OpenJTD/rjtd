@@ -138,6 +138,11 @@ fn saved_toc_distinguishes_solid_dotted_and_adjacent_labels_with_backend_advance
     assert_json_brackets_balanced(&layer);
     assert_eq!(layer.matches("nativeTocCandidate").count(), 6);
     assert_eq!(layer.matches("tocLeaderCandidate").count(), 2);
+    // The six native text slots allocate sources. Two leaders only take leaves.
+    let replay = core.get_canvaskit_replay_plan(0, "compat").unwrap();
+    assert_eq!(replay.matches(r#""opType":"textRun""#).count(), 1);
+    assert!(replay.contains(r#""path":"root/leaf/9","opType":"textRun""#));
+    assert!(replay.contains(r#""detail":"projectionKind=fallback;sourceId=6""#));
     assert_eq!(core.document(), &original);
 }
 

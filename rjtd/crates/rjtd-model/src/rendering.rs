@@ -385,3 +385,28 @@ impl PageTextLine {
         self.char_end
     }
 }
+
+pub(crate) fn svg_visual_text(text: &str) -> String {
+    text.replace('\t', "\u{3000}\u{3000}")
+}
+
+pub(crate) fn escape_xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            // CFB stream names can contain controls (for example U+0003).
+            // XML 1.0 forbids these even as numeric references. Preserve the
+            // code point visibly without changing the model or JSON value.
+            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                escaped.extend(character.escape_unicode());
+            }
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}

@@ -102,7 +102,7 @@ pub(crate) fn diagnostic_success_data_test_reference_table_grid_overlay_layout(
 }
 
 pub(crate) fn document_has_success_data_test_projection_evidence(document: &Document) -> bool {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     plain_text.contains("次の計算をしなさい")
         && plain_text.contains("斜辺の直角三角形")
         && plain_text.contains("右の図のような円錐")

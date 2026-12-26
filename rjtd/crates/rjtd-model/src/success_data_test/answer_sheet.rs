@@ -2103,7 +2103,7 @@ pub(crate) fn success_data_test_answer_sheet_page(document: &Document, page_numb
 }
 
 pub(crate) fn success_data_test_answer_sheet_tail_evidence(document: &Document) -> bool {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     plain_text.contains("(1)表面積の比")
         && plain_text.contains("ＡＢ")
         && plain_text.contains("ＡＣ")
@@ -2427,7 +2427,7 @@ pub(crate) fn success_data_test_answer_sheet_text_slot_templates()
 pub(crate) fn success_data_test_answer_sheet_text_tokens(
     document: &Document,
 ) -> Option<Vec<String>> {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     let start = plain_text.find("(1)表面積の比")?;
     let tail = &plain_text[start..];
     let end = tail.rfind('®').unwrap_or(tail.len());

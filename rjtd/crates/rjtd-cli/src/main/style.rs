@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rjtd_core::document_text::read_document_text_payload;
+use rjtd_core::document_text::{DocumentTextMapKind, read_document_text_payload};
 use rjtd_core::style_stream::{
     DOCUMENT_VIEW_STYLES_PATH, PAGE_LAYOUT_STYLE_PATH, StyleStreamRecordSummary,
     TEXT_LAYOUT_STYLE_PATH, read_style_streams,
@@ -16,7 +16,7 @@ use super::style_support::{
     format_style_record_payload_digest, format_style_record_payload_preview, format_u16_hex_values,
     format_u32_hex_values, format_usize_values, page_layout_slot_parts,
 };
-use super::support::{be16_words, escaped_path, escaped_text, required_path, write_stdout_line};
+use super::support::{escaped_path, escaped_text, required_path, write_stdout_line};
 
 pub(crate) fn run_style_records(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let path = required_path(args.next(), "style-records")?;
@@ -282,71 +282,48 @@ pub(crate) fn run_paragraph_style_records(
     let path = required_path(args.next(), "paragraph-style-records")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let words = be16_words(payload.bytes()).collect::<Vec<_>>();
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i + 16 < words.len() {
-        // Match: 0x001c 0x0010 len 0x0000 0x0026 0x0005 [w6] [w7] [w8] [w9] [w10]
-        // followed by footer (len 0x0000 0x0010 0x001f) then text run
-        // Only match len=17 (0x0011) records with w4=0x0026 w5=0x0005
-        if words[i] != 0x001c || words[i + 1] != 0x0010 {
-            i += 1;
+    let map = payload.text_map();
+    let mut count = 0;
+    for record in map.records() {
+        let span = record.source_span();
+        if record.row_header_validation().is_none() || span.unit_end() - span.unit_start() != 17 {
             continue;
         }
-        let len = words[i + 2] as usize;
-        if len != 17 {
-            i += 1;
+        let words = payload.bytes()[span.byte_start()..span.byte_end()]
+            .as_chunks::<2>()
+            .0;
+        let word = |index: usize| u16::from_be_bytes(words[index]);
+        if word(4) != 0x0026 || word(5) != 5 {
             continue;
         }
-        if words[i + 4] != 0x0026 || words[i + 5] != 0x0005 {
-            i += 1;
-            continue;
-        }
-        // Verify footer: w[len-4]=len, w[len-3]=0, w[len-2]=class, w[len-1]=0x001f
-        let footer_start = i + len - 4;
-        if footer_start + 3 >= words.len() {
-            i += 1;
-            continue;
-        }
-        if words[footer_start] as usize != len
-            || words[footer_start + 1] != 0x0000
-            || words[footer_start + 2] != 0x0010
-            || words[footer_start + 3] != 0x001f
-        {
-            i += 1;
-            continue;
-        }
-        let w6 = words[i + 6];
-        let w7 = words[i + 7];
-        let w8 = words[i + 8];
-        let w10 = words[i + 10];
-        // Collect following text run (words after 0x001f until next control)
-        let text_start = i + len;
-        let mut text = String::new();
-        let mut j = text_start;
-        while j < words.len().min(text_start + 64) {
-            let ch = words[j];
-            if ch < 0x0020 || (0xd800..=0xdfff).contains(&ch) || ch == 0xffff {
-                break;
-            }
-            if let Some(c) = char::from_u32(ch as u32) {
-                text.push(c);
-            }
-            j += 1;
-        }
+        // Only preview the following mapped run, never a style section or a
+        // lookalike inside a record. Count characters, including surrogate pairs.
+        let next = map
+            .entries()
+            .partition_point(|entry| entry.unit_start() < span.unit_end());
+        let text = map
+            .entries()
+            .get(next)
+            .filter(|entry| {
+                entry.unit_start() == span.unit_end()
+                    && entry.kind() == DocumentTextMapKind::TextRun
+            })
+            .map_or("", |entry| entry.text())
+            .chars()
+            .take_while(|c| !c.is_control())
+            .take(24)
+            .collect::<String>();
         write_stdout_line(&format!(
             "record\t{}\tword={}\tw6=0x{:04x}\tw7={}\tw8=0x{:04x}\tw10=0x{:04x}\ttext={}",
             count,
-            i,
-            w6,
-            w7,
-            w8,
-            w10,
-            text.chars().take(24).collect::<String>()
+            span.unit_start(),
+            word(6),
+            word(7),
+            word(8),
+            word(10),
+            text
         ))?;
         count += 1;
-        i += len;
-        continue;
     }
     write_stdout_line(&format!("summary\trecords={}\tdecoded=false", count))?;
     Ok(())

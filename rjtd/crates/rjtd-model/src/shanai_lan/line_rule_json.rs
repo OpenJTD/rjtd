@@ -682,15 +682,9 @@ pub(crate) fn push_page_layer_shanai_lan_line_header_projection_candidate_summar
     selected_projection: Option<&ShanaiLanLineRuleProjection>,
 ) {
     let map = map_document_text(bytes);
-    let skipped_inline_spans = map
-        .entries()
-        .iter()
-        .filter(|entry| entry.kind() == DocumentTextMapKind::SkippedInlineText)
-        .map(|entry| (entry.byte_start(), entry.byte_end()))
-        .collect::<Vec<_>>();
-    let group_offsets = shanai_lan_text_group_offsets(bytes);
-    let line_headers = shanai_lan_line_headers_in_groups(bytes, &group_offsets);
-    let raw_max_extent_units = shanai_lan_text_max_extent_units(bytes).unwrap_or(0x0118);
+    let headers = ShanaiLanTextHeaders::from_map(bytes, &map);
+    let line_headers = headers.lines;
+    let raw_max_extent_units = headers.max_extent.unwrap_or(0x0118);
     let max_extent_units = raw_max_extent_units
         .saturating_sub(SHANAI_LAN_TEXT_GRID_EXTENT_GUTTER_UNITS)
         .max(1);
@@ -807,9 +801,7 @@ pub(crate) fn push_page_layer_shanai_lan_line_header_projection_candidate_summar
         }
         long_line_header_count += 1;
         *group_counts.entry(line_header.group_index).or_default() += 1;
-        let skipped_inline = skipped_inline_spans
-            .iter()
-            .any(|(start, end)| *start <= header.start && header.end <= *end);
+        let skipped_inline = line_header.skipped_inline;
         if skipped_inline {
             skipped_inline_long_line_header_count += 1;
         }
@@ -915,7 +907,6 @@ pub(crate) fn push_page_layer_shanai_lan_line_header_projection_candidate_summar
         output,
         map.entries(),
         &line_headers,
-        &skipped_inline_spans,
         &selected_horizontal_rules,
         line_mark_intervals,
     );
@@ -1087,7 +1078,6 @@ pub(crate) fn push_shanai_lan_line_header_same_segment_group_runs_json(
     output: &mut String,
     entries: &[DocumentTextMapEntry],
     line_headers: &[ShanaiLanLineHeaderInGroup],
-    skipped_inline_spans: &[(usize, usize)],
     selected_horizontal_rules: &BTreeSet<(usize, usize, u16, u16)>,
     line_mark_intervals: &[ShanaiLanLineMarkInterval],
 ) {
@@ -1128,7 +1118,6 @@ pub(crate) fn push_shanai_lan_line_header_same_segment_group_runs_json(
                 output,
                 entries,
                 &segment_headers[run_start..=run_end],
-                skipped_inline_spans,
                 selected_horizontal_rules,
                 line_mark_intervals,
                 offset_units,
@@ -1140,12 +1129,10 @@ pub(crate) fn push_shanai_lan_line_header_same_segment_group_runs_json(
     output.push(']');
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_shanai_lan_line_header_same_segment_group_run_summary_json(
     output: &mut String,
     entries: &[DocumentTextMapEntry],
     run: &[ShanaiLanLineHeaderInGroup],
-    skipped_inline_spans: &[(usize, usize)],
     selected_horizontal_rules: &BTreeSet<(usize, usize, u16, u16)>,
     line_mark_intervals: &[ShanaiLanLineMarkInterval],
     offset_units: u16,
@@ -1168,10 +1155,7 @@ pub(crate) fn push_shanai_lan_line_header_same_segment_group_run_summary_json(
         )) {
             selected_horizontal_count += 1;
         }
-        if skipped_inline_spans
-            .iter()
-            .any(|(start, end)| *start <= header.start && header.end <= *end)
-        {
+        if line_header.skipped_inline {
             skipped_inline_count += 1;
         }
         match entries
