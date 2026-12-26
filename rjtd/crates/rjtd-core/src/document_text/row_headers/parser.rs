@@ -26,10 +26,13 @@ pub fn parse_document_text_row_headers(data: &[u8]) -> Vec<DocumentTextRowHeader
     records
 }
 
-fn parse_document_text_row_header_at(
+/// The end of the `0x001c 0x0010` record that starts at `start`: its length
+/// word is at least 13, and its last four words, inside `units`, are
+/// `[length, 0, 0x0010, 0x001f]`.
+pub(in crate::document_text) fn row_header_record_end(
     units: &[u16],
     start: usize,
-) -> Option<DocumentTextRowHeaderRecord> {
+) -> Option<usize> {
     if units.get(start).copied() != Some(0x001c) || units.get(start + 1).copied() != Some(0x0010) {
         return None;
     }
@@ -40,15 +43,17 @@ fn parse_document_text_row_header_at(
     }
 
     let end = start.checked_add(total_len_words)?;
-    if end > units.len() {
-        return None;
-    }
+    let footer = units.get(end - 4..end)?;
+    (footer == [total_len_words as u16, 0x0000, 0x0010, 0x001f]).then_some(end)
+}
 
-    let footer_start = end.checked_sub(4)?;
-    let footer = units.get(footer_start..end)?;
-    if footer != [total_len_words as u16, 0x0000, 0x0010, 0x001f] {
-        return None;
-    }
+fn parse_document_text_row_header_at(
+    units: &[u16],
+    start: usize,
+) -> Option<DocumentTextRowHeaderRecord> {
+    let end = row_header_record_end(units, start)?;
+    let total_len_words = end - start;
+    let footer_start = end - 4;
 
     let fixed_words = units.get(start + 3..start + 9)?;
     let fixed_fields = DocumentTextRowHeaderFixedFields::new(fixed_words.try_into().ok()?);
