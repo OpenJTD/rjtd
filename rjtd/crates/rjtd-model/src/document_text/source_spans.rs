@@ -512,18 +512,9 @@ pub(crate) fn paragraph_by_index(
 
 #[cfg(feature = "rendering")]
 pub(crate) fn paragraph_text(paragraph: &Paragraph) -> String {
-    let mut text = String::new();
-
-    for inline in paragraph.inlines() {
-        match inline {
-            Inline::Text(run) => text.push_str(run.text()),
-            Inline::Ruby(ruby) => text.push_str(ruby.base_text()),
-            Inline::Unknown(_) => {}
-        }
-    }
-
-    text
+    paragraph.visible_text_fragments().collect()
 }
+
 pub(crate) fn document_text_raw_stream(document: &Document) -> Option<&[u8]> {
     raw_stream_bytes(document, DOCUMENT_TEXT_PATH)
 }

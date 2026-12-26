@@ -595,7 +595,7 @@ pub(crate) fn push_tsaiten_document_format_table_projection(
 }
 
 pub(crate) fn document_has_tsaiten_projection_evidence(document: &Document) -> bool {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     if !plain_text.contains("タイピング科目採点方法")
         || !plain_text.contains("235点以上")
         || !plain_text.contains("誤字・脱字・余字")

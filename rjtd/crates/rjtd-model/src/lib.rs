@@ -248,53 +248,40 @@ impl Document {
     }
 
     pub fn from_document_text(text: &ParsedDocumentText) -> Self {
-        let mut builder = DocumentTextModelBuilder::default();
-
-        for element in text.elements() {
-            match element {
-                DocumentTextElement::TextRun(text) => builder.push_text_run(text),
-                DocumentTextElement::InlineText(segment) => builder.push_inline_text(segment),
-                DocumentTextElement::SkippedInlineText(segment) => {
-                    builder.push_skipped_inline(segment)
-                }
-                DocumentTextElement::ControlBoundary(control) => {
-                    builder.push_control_boundary(control, None);
-                }
-            }
-        }
-
-        let (blocks, unknown_objects, text_control_boundaries) = builder.finish();
-        let mut document = Self::new(Metadata::default(), blocks);
-        for object in unknown_objects {
-            document.push_unknown_object(object);
-        }
-        for boundary in text_control_boundaries {
-            document.push_text_control_boundary(boundary);
-        }
-        document
+        Self::from_text_elements(text.elements().iter().map(|element| (element, None)), None)
     }
 
     pub fn from_document_text_payload(payload: &DocumentTextPayload) -> Self {
-        let map = payload.text_map();
-        let mut builder = DocumentTextModelBuilder::default();
-        let flow = DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), map);
-        let tatechuyoko = native_tatechuyoko_candidates(&flow);
+        let flow =
+            DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), payload.text_map());
+        Self::from_text_elements(payload.elements_with_source(), Some(flow))
+    }
 
-        for (element, entry) in payload.elements_with_source() {
-            let span = entry.map(TextSourceSpan::from_document_text_entry);
+    fn from_text_elements<'a>(
+        elements: impl Iterator<Item = (&'a DocumentTextElement, Option<&'a DocumentTextMapEntry>)>,
+        flow: Option<DocumentTextFlow>,
+    ) -> Self {
+        let mut builder = DocumentTextModelBuilder::default();
+        let tatechuyoko = flow
+            .as_ref()
+            .map(native_tatechuyoko_candidates)
+            .unwrap_or_default();
+        for (element, entry) in elements {
             match element {
-                DocumentTextElement::TextRun(text) => builder.push_text_run_with_span(text, span),
-                DocumentTextElement::InlineText(segment) => builder.push_inline_text_with_span(
-                    segment,
-                    entry.and_then(TextSourceSpan::inline_value_span),
-                ),
+                DocumentTextElement::TextRun(text) => {
+                    builder
+                        .push_text_run(text, entry.map(TextSourceSpan::from_document_text_entry));
+                }
+                DocumentTextElement::InlineText(segment) => {
+                    builder.push_inline_text(
+                        segment,
+                        entry.and_then(TextSourceSpan::inline_value_span),
+                    );
+                }
                 DocumentTextElement::SkippedInlineText(segment) => {
-                    builder.push_skipped_inline_with_span(segment, span.clone());
-                    if let Some(candidate) = tatechuyoko.iter().find(|c| {
-                        span.as_ref().is_some_and(|span| {
-                            c.value_span().unit_start() == span.unit_start() + 1
-                                && c.value_span().unit_end() + 1 == span.unit_end()
-                        }) && c.text() == segment.text()
+                    builder.push_skipped_inline(segment);
+                    if let Some(candidate) = entry.and_then(|entry| {
+                        DocumentTatechuyokoCandidate::for_skipped_inline(&tatechuyoko, entry)
                     }) {
                         builder.push_text(
                             candidate.text(),
@@ -304,7 +291,10 @@ impl Document {
                     }
                 }
                 DocumentTextElement::ControlBoundary(control) => {
-                    builder.push_control_boundary(control, span);
+                    builder.push_control_boundary(
+                        control,
+                        entry.map(TextSourceSpan::from_document_text_entry),
+                    );
                 }
             }
         }
@@ -317,7 +307,7 @@ impl Document {
         for boundary in text_control_boundaries {
             document.push_text_control_boundary(boundary);
         }
-        document.document_text_flow = Some(flow);
+        document.document_text_flow = flow;
         document
     }
 
@@ -327,6 +317,19 @@ impl Document {
 
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// Visible model text with one newline after each paragraph, including
+    /// empty paragraphs. Extracting source text directly retains its own breaks.
+    pub fn plain_text(&self) -> String {
+        let mut output = String::new();
+        for block in self.blocks() {
+            if let Block::Paragraph(paragraph) = block {
+                output.extend(paragraph.visible_text_fragments());
+                output.push('\n');
+            }
+        }
+        output
     }
 
     pub fn raw_streams(&self) -> &[RawStream] {

@@ -336,7 +336,7 @@ impl DocumentCore {
     }
 
     pub fn plain_text(&self) -> String {
-        document_plain_text(&self.document)
+        self.document.plain_text()
     }
 
     pub fn page_width_px(&self) -> f64 {

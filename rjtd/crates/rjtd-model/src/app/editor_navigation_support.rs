@@ -482,12 +482,7 @@ pub(crate) fn page_shape_for_paragraph(
     let mut line_start = 0usize;
     let mut char_offset = 0usize;
     let mut line_width = 0usize;
-    for inline in paragraph.inlines() {
-        let text = match inline {
-            Inline::Text(run) => run.text(),
-            Inline::Ruby(ruby) => ruby.base_text(),
-            Inline::Unknown(_) => continue,
-        };
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             let character_width = display_column_width(character);
             if line_width > 0 && line_width + character_width > wrap_columns {
@@ -916,7 +911,7 @@ pub(crate) fn paragraph_contains(paragraph: &Paragraph, needle: &str) -> bool {
         return true;
     }
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             let expected = needle.chars().nth(matched);
             if expected == Some(character) {
@@ -938,7 +933,7 @@ pub(crate) fn paragraph_trimmed_equals(paragraph: &Paragraph, expected: &str) ->
     let mut saw_non_whitespace = false;
     let mut trailing_whitespace = false;
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             if !saw_non_whitespace && character.is_whitespace() {
                 continue;
@@ -968,7 +963,7 @@ pub(crate) fn paragraph_trimmed_starts_with(paragraph: &Paragraph, expected: &st
     let mut expected_index = 0usize;
     let mut saw_non_whitespace = false;
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             if !saw_non_whitespace && character.is_whitespace() {
                 continue;
@@ -987,17 +982,6 @@ pub(crate) fn paragraph_trimmed_starts_with(paragraph: &Paragraph, expected: &st
     false
 }
 
-pub(crate) fn paragraph_text_fragments(paragraph: &Paragraph) -> impl Iterator<Item = &str> {
-    paragraph
-        .inlines()
-        .iter()
-        .filter_map(|inline| match inline {
-            Inline::Text(run) => Some(run.text()),
-            Inline::Ruby(ruby) => Some(ruby.base_text()),
-            Inline::Unknown(_) => None,
-        })
-}
-
 pub(crate) fn document_paragraph_character_count(document: &Document) -> Result<usize> {
     document
         .blocks()
@@ -1008,9 +992,11 @@ pub(crate) fn document_paragraph_character_count(document: &Document) -> Result<
         })
         .try_fold(0usize, |total, paragraph| {
             let character_count =
-                paragraph_text_fragments(paragraph).try_fold(0usize, |character_count, text| {
-                    checked_page_shape_add(character_count, text.chars().count())
-                })?;
+                paragraph
+                    .visible_text_fragments()
+                    .try_fold(0usize, |character_count, text| {
+                        checked_page_shape_add(character_count, text.chars().count())
+                    })?;
             checked_page_shape_add(total, character_count.max(1))
         })
 }
@@ -1101,19 +1087,6 @@ pub(crate) fn push_paginated_line(
         pages.push(std::mem::take(current_page));
     }
     current_page.push(line);
-}
-
-pub(crate) fn document_plain_text(document: &Document) -> String {
-    let mut output = String::new();
-
-    for block in document.blocks() {
-        if let Block::Paragraph(paragraph) = block {
-            output.push_str(&paragraph_text(paragraph));
-            output.push('\n');
-        }
-    }
-
-    output
 }
 
 pub(crate) fn checked_char_boundary(text: &str, char_offset: usize) -> Result<usize> {

@@ -1919,6 +1919,36 @@ fn exports_text_control_boundaries_to_json() {
 }
 
 #[test]
+fn visible_model_text_preserves_empty_paragraphs_and_skips_unknown_objects() {
+    let p = Paragraph::new(
+        vec![
+            Inline::Text(TextRun::new(" A", None)),
+            Inline::Unknown(UnknownObject::new(UnknownRecordKind::new(Some(7)), vec![1])),
+            Inline::Text(TextRun::new("𠮷 ", None)),
+        ],
+        None,
+    );
+    let doc = Document::new(
+        Metadata::default(),
+        vec![
+            Block::Paragraph(p),
+            Block::Unknown(UnknownBlock::new(UnknownRecordKind::new(Some(8)), vec![2])),
+            Block::Paragraph(Paragraph::default()),
+        ],
+    );
+    assert_eq!(doc.plain_text(), " A𠮷 \n\n");
+    assert_eq!(to_plain_text(&doc), doc.plain_text());
+    assert_eq!(
+        rjtd_model::DocumentCore::from_document(doc.clone()).plain_text(),
+        doc.plain_text()
+    );
+    assert_eq!(
+        to_markdown(&doc),
+        " A𠮷 \n\n<!-- UnknownBlock preserved by rjtd -->\n\n\n\n"
+    );
+}
+
+#[test]
 fn exports_ruby_inline_as_visible_base_with_preserved_annotation() {
     let annotation_source = UnknownObject::new(UnknownRecordKind::new(Some(0x001d)), vec![1]);
     let ruby = RubyAnnotation::new("午后", "ごご", 0x0082, annotation_source);

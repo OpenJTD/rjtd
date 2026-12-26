@@ -613,7 +613,7 @@ pub(crate) fn observed_form_text_projection(
     if page_number != 1 || !document_has_fax02_visual_list(document) {
         return None;
     }
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     let lines = plain_text
         .lines()
         .map(str::trim_end)
