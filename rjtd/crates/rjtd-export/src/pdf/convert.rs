@@ -1,6 +1,19 @@
 use super::fonts::{add_font_fallbacks, create_fontdb};
 use super::patch::ensure_pdf_form_xobject_form_types;
 use super::safety::{scrub_embedded_pdf_eof_markers, validate_pdf_preview_safety};
+use std::borrow::Cow;
+
+/// Measure and paint the same shaped runs. Changing the kana chunks only
+/// after measuring would leave the next run at the previous, shorter advance.
+fn pdf_page_tree(svg: &str, options: &usvg::Options) -> Result<usvg::Tree, String> {
+    let mut source = add_font_fallbacks(svg);
+    if source.contains("data-bold-paint-candidate=\"true\"")
+        || source.contains(['\u{ff9e}', '\u{ff9f}'])
+    {
+        source = prepare_pdf_text(&source, options)?;
+    }
+    usvg::Tree::from_str(&source, options).map_err(|error| format!("SVG parse failed: {error}"))
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn svgs_to_pdf(
@@ -33,9 +46,7 @@ pub(crate) fn svgs_to_pdf(
     let mut page_datas = Vec::new();
 
     for (page, svg) in svg_pages.iter().enumerate() {
-        let mut svg_with_fallback = add_font_fallbacks(svg);
-        let mut tree = usvg::Tree::from_str(&svg_with_fallback, &options)
-            .map_err(|error| format!("SVG parse failed: {error}"))?;
+        let mut tree = pdf_page_tree(svg, &options)?;
         if let Some(core) = core {
             let mut widths = std::collections::BTreeMap::new();
             for unit in core
@@ -62,15 +73,8 @@ pub(crate) fn svgs_to_pdf(
                 let resolved = core
                     .render_page_svg_with_text_widths(page as u32, &widths)
                     .map_err(|e| e.to_string())?;
-                svg_with_fallback = add_font_fallbacks(&resolved);
-                tree = usvg::Tree::from_str(&svg_with_fallback, &options)
-                    .map_err(|error| format!("Font-measured SVG parse failed: {error}"))?;
+                tree = pdf_page_tree(&resolved, &options)?;
             }
-        }
-        if svg_with_fallback.contains("data-bold-paint-candidate=\"true\"") {
-            let resolved = outline_synthetic_bold_strokes(&svg_with_fallback, &options)?;
-            tree = usvg::Tree::from_str(&resolved, &options)
-                .map_err(|error| format!("Bold-outline SVG parse failed: {error}"))?;
         }
         let (chunk, svg_ref) = svg2pdf::to_chunk(&tree, svg2pdf::ConversionOptions::default())
             .map_err(|error| format!("SVG chunk conversion failed: {error:?}"))?;
@@ -159,24 +163,80 @@ pub(crate) fn svgs_to_pdf(
     Ok(bytes)
 }
 
-/// svg2pdf emits filled/stroked text twice. Keep the model's filled text
-/// selectable and outline only its synthetic stroke, using the same fontdb.
-/// This consumes our flat, explicitly styled SVG text runs, not source records.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn outline_synthetic_bold_strokes(
-    svg: &str,
-    options: &usvg::Options,
-) -> Result<String, String> {
+/// A halfwidth kana and its spacing sound mark can share one shaping cluster.
+/// In that case usvg can give the first glyph an empty string, while svg2pdf
+/// stores one Unicode mapping per glyph ID. Start a new horizontal text chunk
+/// at the same baseline, retaining the original characters and current x.
+fn separate_kana_marks(run: &str, tag_end: usize) -> Cow<'_, str> {
+    let tag = &run[..tag_end];
+    let body = &run[tag_end + 1..run.len() - "</text>".len()];
+    if !body.contains(['\u{ff9e}', '\u{ff9f}'])
+        || body.contains('<')
+        || [
+            " text-anchor=",
+            " textLength=",
+            " writing-mode=",
+            " rotate=",
+            " dy=",
+            " dx=",
+        ]
+        .iter()
+        .any(|name| tag.contains(name))
+    {
+        return Cow::Borrowed(run);
+    }
+    let Some((_, position)) = tag.split_once(" y=\"") else {
+        return Cow::Borrowed(run);
+    };
+    let Some((y, _)) = position.split_once('"') else {
+        return Cow::Borrowed(run);
+    };
+    if !y.parse::<f32>().is_ok_and(f32::is_finite) {
+        return Cow::Borrowed(run);
+    }
+    let mut result = String::new();
+    let mut cursor = 0;
+    let mut previous_is_kana = false;
+    for (at, ch) in body.char_indices() {
+        if previous_is_kana && matches!(ch, '\u{ff9e}' | '\u{ff9f}') {
+            let index = tag_end + 1 + at;
+            result.push_str(&run[cursor..index]);
+            result.push_str(&format!("<tspan y=\"{y}\">{ch}</tspan>"));
+            cursor = index + ch.len_utf8();
+        }
+        previous_is_kana = matches!(ch, '\u{ff66}'..='\u{ff9d}');
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(run);
+    }
+    result.push_str(&run[cursor..]);
+    Cow::Owned(result)
+}
+
+/// Prepare the model's flat, explicitly styled SVG runs for PDF shaping.
+/// svg2pdf emits filled/stroked text twice. Keep the fill selectable and
+/// outline only the synthetic stroke using the same font database.
+pub(crate) fn prepare_pdf_text(svg: &str, options: &usvg::Options) -> Result<String, String> {
     let root_end = svg.find('>').ok_or("missing SVG opening tag")? + 1;
     let mut output = String::with_capacity(svg.len());
     let mut rest = svg;
     let mut index = 0;
+    let horizontal = !svg.contains("writing-mode=\"vertical");
     while let Some(start) = rest.find("<text ") {
         output.push_str(&rest[..start]);
         rest = &rest[start..];
-        let end = rest.find("</text>").ok_or("missing SVG text closing tag")? + 7;
+        let close = rest.find("</text>").ok_or("missing SVG text closing tag")?;
+        let end = close + "</text>".len();
+        let tag_end = rest[..close]
+            .find('>')
+            .ok_or("missing SVG text opening tag")?;
         let text = &rest[..end];
-        let tag_end = text.find('>').ok_or("missing SVG text opening tag")?;
+        let prepared = if horizontal {
+            separate_kana_marks(text, tag_end)
+        } else {
+            Cow::Borrowed(text)
+        };
+        let text = prepared.as_ref();
         if text[..tag_end].contains("data-bold-paint-candidate=\"true\"") {
             let replace_paint = |name: &str, value: &str| -> Result<String, String> {
                 let attribute = format!(" {name}=\"");

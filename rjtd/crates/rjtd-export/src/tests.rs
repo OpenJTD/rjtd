@@ -500,7 +500,7 @@ fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
-    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    use crate::pdf::convert::prepare_pdf_text;
     use crate::pdf::fonts::create_fontdb;
     let options = usvg::Options {
         fontdb: std::sync::Arc::new(create_fontdb()),
@@ -508,7 +508,7 @@ fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
     };
     // Exercise escaping, a surrounding transform, skew, color and distinct IDs.
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><g transform="translate(7 3)"><text x="10" y="30" font-family="sans-serif" font-size="20" fill="#cc0000" stroke="#cc0000" stroke-width="0.5" stroke-linejoin="round" transform="matrix(1 0 -0.25 1 7.5 0)" id="run" data-bold-paint-candidate="true">B&amp;D</text><text x="10" y="60" font-family="sans-serif" font-size="20" fill="#111111" stroke="#111111" stroke-width="0.5" id="second" data-bold-paint-candidate="true">X</text></g></svg>"##;
-    let resolved = outline_synthetic_bold_strokes(svg, &options).unwrap();
+    let resolved = prepare_pdf_text(svg, &options).unwrap();
     let tree = usvg::Tree::from_str(&resolved, &options).unwrap();
     let original = usvg::Tree::from_str(svg, &options).unwrap();
     for id in ["run", "second"] {
@@ -549,11 +549,61 @@ fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn pdf_text_keeps_halfwidth_kana_and_spacing_marks_in_distinct_chunks() {
+    use crate::pdf::convert::prepare_pdf_text;
+    let options = usvg::Options {
+        fontdb: std::sync::Arc::new(crate::pdf::fonts::create_fontdb()),
+        ..Default::default()
+    };
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text id="run" x="10" y="30" font-family="sans-serif" font-size="12">ﾊﾟｲﾝ&amp;ﾋﾞｰﾙ</text></svg>"#;
+    let prepared = prepare_pdf_text(svg, &options).unwrap();
+    assert!(prepared.contains(r#"ﾊ<tspan y="30">ﾟ</tspan>ｲﾝ&amp;ﾋ<tspan y="30">ﾞ</tspan>ｰﾙ"#));
+    assert_eq!(prepare_pdf_text(&prepared, &options).unwrap(), prepared);
+    let tree = usvg::Tree::from_str(&prepared, &options).unwrap();
+    let Some(usvg::Node::Text(text)) = tree.node_by_id("run") else {
+        panic!("selectable kana text lost");
+    };
+    let chunks = text.chunks();
+    assert_eq!(
+        chunks.iter().map(|chunk| chunk.text()).collect::<Vec<_>>(),
+        ["ﾊ", "ﾟｲﾝ&ﾋ", "ﾞｰﾙ"]
+    );
+    assert!(
+        chunks[1..]
+            .iter()
+            .all(|chunk| chunk.x().is_none() && chunk.y() == Some(30.0))
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pdf_text_leaves_positioned_runs_and_other_marks_unchanged() {
+    use crate::pdf::convert::prepare_pdf_text;
+    let options = usvg::Options::default();
+    for run in [
+        r#"<text y="10" textLength="35">ﾋﾞ</text>"#,
+        r#"<text y="10" text-anchor="middle">ﾋﾞ</text>"#,
+        r#"<text y="10" writing-mode="vertical-rl">ﾋﾞ</text>"#,
+        r#"<text y="10" dx="1">ﾋﾞ</text>"#,
+        r#"<text y="10"><tspan>ﾋﾞ</tspan></text>"#,
+        r#"<text y="10 20">ﾋﾞ</text>"#,
+        r#"<text x="20">ﾋﾞ</text>"#,
+        r#"<text y="10">ﾞビAﾟﾊ</text>"#,
+    ] {
+        let svg = format!("<svg>{run}</svg>");
+        assert_eq!(prepare_pdf_text(&svg, &options).unwrap(), svg);
+    }
+    assert!(prepare_pdf_text(r#"<svg><text y="10"</text></svg>"#, &options).is_err());
+    assert!(prepare_pdf_text(r#"<svg><text y="10">ﾋﾞ</svg>"#, &options).is_err());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn bold_outline_preparation_leaves_unmarked_svg_text_unchanged() {
-    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    use crate::pdf::convert::prepare_pdf_text;
     let svg = r#"<svg width="100" height="80"><text x="1" y="20" fill="red" stroke="blue">ordinary &amp; outlined</text></svg>"#;
     assert_eq!(
-        outline_synthetic_bold_strokes(svg, &usvg::Options::default()).unwrap(),
+        prepare_pdf_text(svg, &usvg::Options::default()).unwrap(),
         svg
     );
 }
