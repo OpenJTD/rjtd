@@ -136,15 +136,27 @@ text:
 - a `0x001f` started text, and the words after it, up to the next control code,
   were output as characters.
 
-rjtd now skips the whole record and reads on after its final `0x001f` when the
-record matches the framing that `parse_document_text_row_headers` accepts. The
-words inside are not inspected. Every accepted record in the `/DocumentText` and
-sheet text of the private corpus reads, from `w4` to the `0xffff` at `w[L-6]`,
-as a gapless list of items, each a tag, a word count and that many words. The
-`w4=0x008f` form of RFC 0007, with `L = w5 + 12`, is a list of one item, and its
-composite record with the `0x0020` prefix is a list of two. Below, a record with
-a `0x008f` item is called a table row record. That is a name for its shape, not
-a meaning of the tag; the tags and values stay decoded-false.
+Text extraction, the source map and the row inventory share one scanner. A
+non-inline frame starts with `0x001c, class, L`, occupies at least seven words
+and ends with `L, 0, class, 0x001f` within the text segment. Its contents cannot
+start another run or inline segment. This includes unknown classes. An invalid
+outer frame does not authorize a length-based skip. Class `0x0001` follows the
+separate inline rules above.
+
+For class `0x0010` with at least 13 words the scanner checks `w3=0`, a gapless
+sequence of tag, word count and that many values, and a final `0xffff, 0` before
+the footer. Only item boundaries are inspected for tags. The JSON flow event
+reports `rowHeaderValidation.status` as `structurallyValid` or
+`framedButUnverified`. The latter includes a `reason`. Both retain `rawWords`
+and `decoded:false`. A failed item check prevents layout from using the fields
+but preserves the entire frame and the text following it. Shorter frames carry
+no item-list verdict.
+
+The row samples in the original study below have this item structure. RFC 0007
+describes a single `0x008f` item with `L = w5 + 12` and a two-item form prefixed
+by `0x0020`. The run inventory covers the `0x008f`-first form. Geometry alone
+cannot establish that a later item belongs to a run. Here “table row record”
+describes the presence of a `0x008f` item. Its meaning remains unverified.
 
 Evidence. Of the generated samples below, 23 are to be submitted to
 OpenJTD/corpus. Until they are there, the pull request that added this section
@@ -318,6 +330,11 @@ Observed streams with `SsmgV.01` at byte 0 and `TextV.01` at byte 20 have a
 big-endian `u32` content length at byte 28, measured in UTF-16 units. Content
 starts at byte 32; the style section follows those declared units. This is the
 same boundary used by the DocumentText style-section parser.
+
+The body scanner, style diagnostics and sheet reader share the length field.
+A sheet query requires a complete named body in the chosen stream and returns
+an error for a truncated header or extent. Normal document recovery can still
+read the complete UTF-16 units available in a truncated body.
 
 Visible text can begin immediately at byte 32 without a `0x001f` marker. The
 controlled `PAGE 01` family and independent local `sample_macro` / `toolbox`

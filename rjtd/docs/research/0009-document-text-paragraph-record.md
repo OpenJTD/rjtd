@@ -519,6 +519,11 @@ its active-stroke meaning is not admitted. Colors use the existing BGR24 mapping
 with unset/`ffffffff` retaining black. Unsupported values, malformed widths,
 truncated style sections, source gaps, and other row patterns reject the profile.
 
+A grid with verified geometry and an unsupported stroke preset (including `7`)
+retains its cell text. The control-table renderer suppresses the older solid
+black border in this case. Missing grid evidence and unsupported paint are
+separate outcomes. This does not establish what preset `7` should draw.
+
 The renderer uses 0.8/2.56 CSS-px thin/thick widths and a 3.2/3.2 CSS-px dash
 pattern as bounded paint approximations. Native prints show 0.6/1.92 pt widths
 and 2.4 pt dashes, but the UI exposes presets rather than numeric units: these
@@ -622,6 +627,11 @@ not rewritten. The local outgoing advance becomes1000, while subsequent plain
 bands retain592. This applies to the initial body line or the explicit-break cell
 line carrying the prefix, not the entire table. PageMark word20=8/word21=1000
 can describe the first body line and must not override later ruled bands.
+
+For the leading spaces of a control-table cell, the grid advance accepts style
+properties 4 and 5 when both are absent throughout the padding or both are
+uniformly zero. A one-sided, changing or nonzero pair remains unverified.
+This rule applies only to padding and does not decode the general scale fields.
 
 Leading source grid padding is excluded only when resolving visible font size;
 raw text/ranges and whitespace-only spans remain intact. This avoids rejecting

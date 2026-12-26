@@ -403,6 +403,10 @@ active stroke での意味は許可しない。color は既存 BGR24 mapping、u
 保持する。unknown value、幅不正、切断された style section、source gap、他の row pattern
 はこの profile を拒否する。
 
+グリッドの形状を確認できても、線のプリセット（`7` など）に対応していない場合がある。
+その場合もセルの本文を保持し、従来の黒い実線による代替描画を抑止する。グリッドの根拠が
+ない場合とは区別する。プリセット `7` の描画方法は未解読である。
+
 renderer の細線/太線幅は0.8/2.56 CSS-px、dash pattern は3.2/3.2 CSS-px の限定した近似値。
 native 印刷では0.6/1.92pt 幅と2.4pt dash を観測したが、UI は数値単位でなく preset を
 示すため source length unit の解読とは主張しない。join、dash phase、corner glyph clipping、
@@ -480,6 +484,10 @@ word10に`008f`を含み、ruled field/style unitの位置が6wordずれる。�
 その行のoutgoing advanceは1000、後続plain bandは592を保持する。prefixのある最初のbody
 または明示改行cell行に適用し、表全体へ適用しない。PageMark word20=8/word21=1000は
 最初のbodyを示す場合があり、後続ruled bandをoverrideしてはならない。
+
+表のセル先頭の空白では、スタイル属性 4 と 5 が空白の全範囲で両方とも未指定、
+または両方とも一様にゼロのときにグリッドの送りを使う。片方だけの指定、途中の変化、
+ゼロ以外の値は未確認のままとする。この規則は空白に限り、倍率の一般的な解読には使わない。
 
 先頭grid paddingはvisible font解決時だけ除き、raw text/rangeとwhitespace-only spanは保持。
 paddingの旧fontによって最初の拡大cellをmixedとして拒否することを避ける。異なるadvanceの

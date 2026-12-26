@@ -64,11 +64,12 @@ target/debug/examples/fuzz_interpretation document /path/to/input.jtd
 target/debug/examples/fuzz_interpretation document-text /path/to/stream.bin
 ```
 
-Python runner は合成 seed 四つ（mini/regular CFB と text stream 二つ）と、各 seed の
-固定境界入力六つ・再現可能な mutation を使う。生成 CFB を再生成してバイト一致を必須とし、
+Python runner は合成 seed 五つ（mini/regular CFB と text stream 三つ）と、各 seed の
+固定境界入力六つ・再現可能な mutation を使う。行ヘッダーの seed には値中のマーカー、セル、
+過大な項目長を含める。生成 CFB を再生成してバイト一致を必須とし、
 seed に storage timestamp を含めない。`--root`/`--revision` で物理 source snapshot を指定できる。
 入力ごとに process timeout を設け、input 128 KiB、累積展開/stream 256 KiB と
-record/image 上限を適用する。text map の byte/UTF-16 範囲と抽出 text の整合も検証する。
+record/image 上限を適用する。text map の byte/UTF-16 範囲、レコード境界と抽出 text の整合も検証する。
 受理した文書では原本保持と上限付き directory ID 読み出しも確認し、対応 ASCII patch は
 再解析と物理 patch 範囲以外の全バイト保持を検証する。renderer/font は初期化しない。
 coverage-guided fuzzing、網羅的 robustness、native layout の
