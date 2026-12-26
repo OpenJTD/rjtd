@@ -1259,10 +1259,10 @@ pub(crate) fn push_success_data_test_source_pitch_evidence_json(
     push_success_data_test_page_mark_selected_fields_json(output, page_mark_entry);
     output.push_str(",\"linePitchAgreementGate\":");
     let empty_page_mark_fields: &[u16] = &[];
-    let (line_start, line_end, page_mark_u16_fields) = page_mark_entry.map_or_else(
-        || (None, None, empty_page_mark_fields),
-        |entry| (entry.line_start(), entry.line_end(), entry.u16_fields()),
-    );
+    let (line_start, line_end, page_mark_u16_fields) = page_mark_entry
+        .map_or((None, None, empty_page_mark_fields), |entry| {
+            (entry.line_start(), entry.line_end(), entry.u16_fields())
+        });
     push_page_mark_line_pitch_agreement_gate_json(
         output,
         layout,
