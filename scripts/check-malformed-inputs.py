@@ -12,6 +12,17 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def row_frames():
+    # Markers in an opaque item, a cell, then a framed row with an excessive count.
+    words = [
+        0x1f, 65,
+        0x1c, 0x10, 17, 0, 0x8f, 5, 30, 0, 1, 0x1d, 0x1f, 0xffff, 0, 17, 0, 0x10, 0x1f,
+        0x1c, 0x30, 12, 0, 2, 8, 0xff, 0, 12, 0, 0x30, 0x1f, 66,
+        0x1c, 0x10, 15, 0, 0x8f, 0xffff, 1, 0, 0, 0xffff, 0, 15, 0, 0x10, 0x1f, 67,
+    ]
+    return b"".join(word.to_bytes(2, "big") for word in words)
+
+
 def mutations(data, count, rng):
     yield b""
     yield b"\0"
@@ -95,7 +106,8 @@ def check(args):
         seeds = [("document", "synthetic-cfb", document.read_bytes()),
                  ("document", "synthetic-regular-cfb", regular.read_bytes()),
                  ("document-text", "marker-unicode", (fixtures / "marker-unicode.bin").read_bytes()),
-                 ("document-text", "named-style-tail", (fixtures / "named-style-tail.bin").read_bytes())]
+                 ("document-text", "named-style-tail", (fixtures / "named-style-tail.bin").read_bytes()),
+                 ("document-text", "row-frames", row_frames())]
         rng = random.Random(args.seed)
         for kind, identity, data in seeds:
             record = {"target": kind, "seed_id": identity, "seed_sha256": hashlib.sha256(data).hexdigest(),
