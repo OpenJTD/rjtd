@@ -422,17 +422,12 @@ pub(crate) struct ShanaiLanLineRuleGraphComponentSummary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
 pub(crate) struct ShanaiLanLineHeaderInGroup {
+    pub(crate) skipped_inline: bool,
     pub(crate) group_index: usize,
     pub(crate) header: ShanaiLanLineHeader,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShanaiLanLineMarkInterval {
-    pub(crate) record_index: usize,
-    pub(crate) unit_start: usize,
-    pub(crate) unit_end: usize,
-    pub(crate) flag_word: u16,
-}
+pub(crate) use rjtd_core::layout_mark::line_mark::LineMarkInterval as ShanaiLanLineMarkInterval;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(feature = "rendering")]

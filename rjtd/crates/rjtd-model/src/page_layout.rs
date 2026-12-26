@@ -709,41 +709,19 @@ pub(super) fn page_layer_tree_json(
             push_page_layer_observed_form_text_slot_json(&mut output, layout, projection, slot);
         }
     }
-    let mut first_op = false;
     let vertical_placement = vertical_page_text_placement(layout, lines);
     let layout_box_text_projection =
         layout_box_text_projection(&core.document, layout, page_num as usize + 1);
-    let native_control_tables = native_control_table_text_projections(
-        &core.document,
-        layout,
+    let mut table_projection = PageTableProjection::new(
+        core,
         page_num as usize + 1,
+        layout,
         core.writing_mode,
+        lines,
+        form_projection.as_ref(),
+        shanai_lan_text_projection.as_ref(),
     );
-    let native_control_flow = native_control_flow_text_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-        &native_control_tables,
-    );
-    let native_rule_flow = native_rule_flow_text_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-        &native_control_tables,
-        native_control_flow.as_ref(),
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-
-    let native_rule_borders = native_rule_border_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    if let Some(segments) = &native_rule_borders {
+    if let Some(segments) = &table_projection.borders {
         for segment in segments {
             output.push(',');
             output.push_str(&native_rule_border_layer_json(segment));
@@ -872,9 +850,12 @@ pub(super) fn page_layer_tree_json(
             push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
         }
     }
-    for projection in [native_control_flow.as_ref(), native_rule_flow.as_ref()]
-        .into_iter()
-        .flatten()
+    for projection in [
+        table_projection.control_flow.as_ref(),
+        table_projection.rule_flow.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         for slot in &projection.slots {
             let source_id = text_sources.len();
@@ -897,7 +878,7 @@ pub(super) fn page_layer_tree_json(
             push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
         }
     }
-    for projection in &native_control_tables {
+    for projection in &table_projection.tables {
         for slot in &projection.slots {
             let source_id = text_sources.len();
             output.push(',');
@@ -1059,25 +1040,23 @@ pub(super) fn page_layer_tree_json(
                 if fragment.text.is_empty() {
                     continue;
                 }
-                if fragment.source_span.as_ref().is_some_and(|span| {
-                    native_control_table_text_projection_contains(&native_control_tables, span)
-                        || native_control_flow_text_projection_contains(
-                            native_control_flow.as_ref(),
-                            span,
-                        )
-                        || native_control_flow_text_projection_contains(
-                            native_rule_flow.as_ref(),
-                            span,
-                        )
-                }) {
-                    continue;
-                }
-
                 let source_id = text_sources.len();
-                if !first_op {
-                    output.push(',');
+                match table_projection.fragment_owner(&fragment) {
+                    // Native slots already emitted a text source. A grid cell can
+                    // own multiple original fragments without repainting them.
+                    Some(TableFragmentOwner::Native) => continue,
+                    Some(TableFragmentOwner::GridCell { grid, row, column }) => {
+                        table_projection.grids[grid]
+                            .cell_source_ids
+                            .entry((row, column))
+                            .or_default()
+                            .push(source_id);
+                        push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+                        continue;
+                    }
+                    None => {}
                 }
-                first_op = false;
+                output.push(',');
                 let source_color = style_resolver
                     .as_ref()
                     .zip(paint_span.as_ref())
@@ -1125,9 +1104,7 @@ pub(super) fn page_layer_tree_json(
                             native_rule_body_top_y(
                                 &core.document,
                                 layout,
-                                native_rule_flow.is_some()
-                                    || native_rule_borders.is_some()
-                                    || !native_control_tables.is_empty(),
+                                table_projection.has_rule_layout(),
                                 span,
                             )
                         })
@@ -1199,13 +1176,7 @@ pub(super) fn page_layer_tree_json(
     }
 
     if page_num == 0 {
-        let grids = first_page_table_grids(
-            core,
-            page_num as usize + 1,
-            &native_control_tables,
-            [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-        );
-        for (overlay_index, grid) in grids.iter().enumerate() {
+        for (overlay_index, grid) in table_projection.grids.iter().enumerate() {
             output.push(',');
             push_page_layer_table_grid_candidate_json(
                 &mut output,

@@ -6,45 +6,6 @@ pub(crate) enum ModelTextSource {
     Inline,
 }
 
-pub(crate) struct DocumentTextSourceSpans<'a> {
-    pub(crate) entries: &'a [DocumentTextMapEntry],
-    pub(crate) index: usize,
-}
-
-impl<'a> DocumentTextSourceSpans<'a> {
-    pub(crate) fn new(entries: &'a [DocumentTextMapEntry]) -> Self {
-        Self { entries, index: 0 }
-    }
-
-    pub(crate) fn next(&mut self, kind: DocumentTextMapKind, text: &str) -> Option<TextSourceSpan> {
-        while let Some(entry) = self.entries.get(self.index) {
-            self.index += 1;
-            if entry.kind() == kind && (text.is_empty() || entry.text() == text) {
-                let span = TextSourceSpan::from_document_text_entry(entry);
-                if kind == DocumentTextMapKind::InlineText {
-                    let length = span.unit_end().checked_sub(span.unit_start())?;
-                    if length != entry.text().encode_utf16().count().checked_add(2)? {
-                        return None;
-                    }
-                    return Some(span.subspan_by_units(1, length - 1));
-                }
-                return Some(span);
-            }
-        }
-        None
-    }
-
-    pub(crate) fn next_control(&mut self, code: u16) -> Option<TextSourceSpan> {
-        while let Some(entry) = self.entries.get(self.index) {
-            self.index += 1;
-            if entry.kind() == DocumentTextMapKind::ControlBoundary && entry.code() == Some(code) {
-                return Some(TextSourceSpan::from_document_text_entry(entry));
-            }
-        }
-        None
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DocumentTextTocRow {
     pub(crate) title: String,
@@ -257,17 +218,21 @@ pub(crate) fn is_strict_unit_001c_single_boundary_candidate(
     entries: &[DocumentTextMapEntry],
     candidate: &TextBoundaryCandidate,
 ) -> bool {
-    candidate.basis() == TextCountRangeOverlapBasis::Unit
-        && candidate.delimiter_code() == PARAGRAPH_BOUNDARY_DELIMITER_CANDIDATE
-        && candidate.interval_count() == 1
-        && range_starts_after_control_gap(entries, candidate.source_start())
-        && range_ends_on_aligned_text(entries, candidate.source_end())
-        && !range_visible_text(entries, candidate.source_start(), candidate.source_end()).is_empty()
-        && text_line_break_count(&range_visible_text(
-            entries,
-            candidate.source_start(),
-            candidate.source_end(),
-        )) <= 1
+    if candidate.basis() != TextCountRangeOverlapBasis::Unit
+        || candidate.delimiter_code() != PARAGRAPH_BOUNDARY_DELIMITER_CANDIDATE
+        || candidate.interval_count() != 1
+        || !range_starts_after_control_gap(entries, candidate.source_start())
+        || !range_ends_on_aligned_text(entries, candidate.source_end())
+    {
+        return false;
+    }
+    let text = range_visible_text_for_basis(
+        entries,
+        candidate.source_start(),
+        candidate.source_end(),
+        candidate.basis(),
+    );
+    !text.is_empty() && text_line_break_count(&text) <= 1
 }
 
 pub(crate) fn best_layout_exact2_evidence_for_points(
@@ -376,50 +341,6 @@ pub(crate) fn previous_unit_entry(
         .iter()
         .filter(|entry| entry.unit_end() <= offset)
         .max_by_key(|entry| entry.unit_end())
-}
-
-pub(crate) fn range_visible_text(
-    entries: &[DocumentTextMapEntry],
-    start: usize,
-    end: usize,
-) -> String {
-    entries
-        .iter()
-        .filter(|entry| range_overlaps_entry(entry, start, end))
-        .map(|entry| range_text_overlap(entry, start, end))
-        .collect()
-}
-
-#[cfg(feature = "rendering")]
-pub(crate) fn range_overlaps_entry_for_basis(
-    entry: &DocumentTextMapEntry,
-    start: usize,
-    end: usize,
-    basis: TextCountRangeOverlapBasis,
-) -> bool {
-    if start >= end {
-        return false;
-    }
-    let (entry_start, entry_end) = entry_range_for_basis(entry, basis);
-    entry_start < end && entry_end > start
-}
-
-#[cfg(feature = "rendering")]
-pub(crate) fn entry_range_for_basis(
-    entry: &DocumentTextMapEntry,
-    basis: TextCountRangeOverlapBasis,
-) -> (usize, usize) {
-    match basis {
-        TextCountRangeOverlapBasis::Byte => (entry.byte_start(), entry.byte_end()),
-        TextCountRangeOverlapBasis::Unit => (entry.unit_start(), entry.unit_end()),
-    }
-}
-
-pub(crate) fn range_overlaps_entry(entry: &DocumentTextMapEntry, start: usize, end: usize) -> bool {
-    if start == end {
-        return entry.unit_start() <= start && start <= entry.unit_end();
-    }
-    start < entry.unit_end() && end > entry.unit_start()
 }
 
 pub(crate) fn source_interval_overlaps(

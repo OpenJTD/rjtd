@@ -60,67 +60,65 @@ pub(crate) fn text_paragraph_boundary_candidates_from_layout(
     paragraph_candidates
 }
 
-#[cfg(feature = "rendering")]
 pub(crate) fn range_visible_text_for_basis(
     entries: &[DocumentTextMapEntry],
     start: usize,
     end: usize,
     basis: TextCountRangeOverlapBasis,
 ) -> String {
-    entries
+    let Some(range) = basis.unit_range(start, end) else {
+        return String::new();
+    };
+    let first = entries.partition_point(|entry| entry.unit_end() <= range.start);
+    entries[first..]
         .iter()
-        .filter(|entry| range_overlaps_entry_for_basis(entry, start, end, basis))
-        .map(|entry| range_text_overlap_for_basis(entry, start, end, basis))
+        .take_while(|entry| entry.unit_start() < range.end)
+        .map(|entry| range_text_overlap(entry, range.start, range.end))
         .collect()
 }
 
-#[cfg(feature = "rendering")]
-pub(crate) fn range_text_overlap_for_basis(
-    entry: &DocumentTextMapEntry,
-    start: usize,
-    end: usize,
-    basis: TextCountRangeOverlapBasis,
-) -> String {
-    if entry.kind() == DocumentTextMapKind::ControlBoundary || start >= end {
-        return String::new();
-    }
-
-    let (entry_start, entry_end) = entry_range_for_basis(entry, basis);
-    let overlap_start = entry_start.max(start);
-    let overlap_end = entry_end.min(end);
-    if overlap_start >= overlap_end {
-        return String::new();
-    }
-
-    let (relative_start, relative_end) = match basis {
-        TextCountRangeOverlapBasis::Byte => (
-            overlap_start.saturating_sub(entry.byte_start()) / 2,
-            overlap_end
-                .saturating_sub(entry.byte_start())
-                .saturating_add(1)
-                / 2,
-        ),
-        TextCountRangeOverlapBasis::Unit => (
-            overlap_start.saturating_sub(entry.unit_start()),
-            overlap_end.saturating_sub(entry.unit_start()),
-        ),
+pub(crate) fn range_text_overlap(entry: &DocumentTextMapEntry, start: usize, end: usize) -> String {
+    let inline = match entry.kind() {
+        DocumentTextMapKind::TextRun => false,
+        DocumentTextMapKind::InlineText => true,
+        DocumentTextMapKind::SkippedInlineText | DocumentTextMapKind::ControlBoundary => {
+            return String::new();
+        }
     };
-    text_by_utf16_units(entry.text(), relative_start, relative_end)
+    visible_text_overlap(
+        entry.text(),
+        entry.unit_start()..entry.unit_end(),
+        inline,
+        start..end,
+    )
 }
 
-pub(crate) fn range_text_overlap(entry: &DocumentTextMapEntry, start: usize, end: usize) -> String {
-    if entry.kind() == DocumentTextMapKind::ControlBoundary || start >= end {
+/// Both the source map and the flow preserve inline delimiters. Only their
+/// contents are visible. If decoding removed words, preserve the whole value
+/// but do not guess a partial UTF-16 offset in it.
+pub(super) fn visible_text_overlap(
+    text: &str,
+    mut span: std::ops::Range<usize>,
+    inline: bool,
+    range: std::ops::Range<usize>,
+) -> String {
+    if range.is_empty() || range.end <= span.start || range.start >= span.end {
         return String::new();
     }
-    let overlap_start = entry.unit_start().max(start);
-    let overlap_end = entry.unit_end().min(end);
-    if overlap_start >= overlap_end {
-        return String::new();
+    if range.start <= span.start && range.end >= span.end {
+        return text.to_owned();
+    }
+    if inline {
+        if span.len() != text.encode_utf16().count() + 2 {
+            return String::new();
+        }
+        span.start += 1;
+        span.end -= 1;
     }
     text_by_utf16_units(
-        entry.text(),
-        overlap_start - entry.unit_start(),
-        overlap_end - entry.unit_start(),
+        text,
+        range.start.saturating_sub(span.start),
+        range.end.min(span.end).saturating_sub(span.start),
     )
 }
 
@@ -311,28 +309,24 @@ pub(crate) fn text_for_source_overlap(
     overlap_start: usize,
     overlap_end: usize,
 ) -> String {
-    let (relative_start, relative_end) = match basis {
-        TextCountRangeOverlapBasis::Byte => (
-            overlap_start.saturating_sub(span.byte_start()) / 2,
-            overlap_end
-                .saturating_sub(span.byte_start())
-                .saturating_add(1)
-                / 2,
-        ),
-        TextCountRangeOverlapBasis::Unit => (
-            overlap_start.saturating_sub(span.unit_start()),
-            overlap_end.saturating_sub(span.unit_start()),
-        ),
+    let Some(range) = basis.unit_range(overlap_start, overlap_end) else {
+        return String::new();
     };
-    text_by_utf16_units(text, relative_start, relative_end)
+    visible_text_overlap(text, span.unit_start()..span.unit_end(), false, range)
 }
 
 pub(crate) fn text_by_utf16_units(text: &str, start: usize, end: usize) -> String {
+    if start >= end {
+        return String::new();
+    }
     let mut output = String::new();
     let mut current = 0usize;
     for character in text.chars() {
+        if current >= end {
+            break;
+        }
         let next = current + character.len_utf16();
-        if next > start && current < end {
+        if next > start {
             output.push(character);
         }
         current = next;

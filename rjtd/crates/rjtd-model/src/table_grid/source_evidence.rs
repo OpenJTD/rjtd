@@ -12,44 +12,13 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
     let candidate = item.candidate;
     let grid = &item.grid;
     let source_flow_rendered = matches!(item.suppression, Some(TableGridSuppression::SourceFlow));
-    let reference_layout =
-        reference_table_grid_overlay_layout(layout, document, candidate, grid.column_count());
-    let source_layout = table_grid_source_derived_layout_candidate(
-        layout,
-        document,
-        lines,
-        overlay_index,
-        candidate,
-        grid.column_count(),
-    );
-    let source_render_layout = source_layout
-        .as_ref()
-        .filter(|layout| table_grid_source_derived_layout_is_renderable(layout))
-        .map(TableGridRenderLayout::from_source_derived);
-    let source_render_layout_present = source_render_layout.is_some() && item.suppression.is_none();
-    let render_layout = source_render_layout
-        .or_else(|| {
-            reference_layout
-                .as_ref()
-                .map(TableGridRenderLayout::from_reference)
-        })
-        .filter(|_| item.suppression.is_none());
+    let source_layout = &item.source_layout;
+    let render_layout = &item.render_layout;
     let reference_projection = render_layout
         .as_ref()
         .is_some_and(|layout| layout.reference_backed);
-    let reference_fallback_admission = if let Some(reason) = item.suppression {
-        TableGridReferenceFallbackAdmission {
-            allowed: false,
-            blocked_reason: Some(match reason {
-                TableGridSuppression::SourceFlow => {
-                    "source-flow-text-placement-suppresses-table-fallback"
-                }
-                TableGridSuppression::LaterPage => "table-text-flows-onto-later-page",
-            }),
-        }
-    } else {
-        table_grid_reference_layout_visible_fallback_admission(document, candidate)
-    };
+    let source_render_layout_present = render_layout.is_some() && !reference_projection;
+    let reference_fallback_admission = item.reference_admission;
     let (
         x,
         y,
@@ -78,6 +47,7 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
             overlay_index,
             candidate,
             grid.column_count(),
+            source_layout.as_ref(),
         );
         (
             x,
@@ -91,11 +61,7 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
         )
     };
     let height = row_height * grid.row_count() as f32;
-    let projection_kind = if render_layout.is_some() {
-        "tableProjection"
-    } else {
-        table_grid_projection_kind(false)
-    };
+    let projection_kind = table_grid_projection_kind(render_layout.is_some());
     output.push_str("{\"type\":\"tableGridCandidate\",\"bbox\":");
     output.push_str(&format!(
         "{{\"x\":{x:.3},\"y\":{y:.3},\"width\":{width:.3},\"height\":{height:.3}}}"
@@ -193,7 +159,7 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
     output.push_str(",\"referenceFallbackAdmissionGate\":");
     push_table_grid_reference_fallback_admission_gate_json(
         output,
-        reference_layout.is_some(),
+        item.reference_layout_present,
         reference_projection,
         source_layout.as_ref(),
         source_render_layout_present,
@@ -214,15 +180,14 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
     let line_header_rows = table_candidate_document_text_line_header_rows(document, candidate);
     let line_mark_intervals = shanai_lan_line_mark_intervals(document);
     let page_mark = document.page_marks().first();
-    let document_text_map = document_text_raw_stream(document).map(map_document_text);
     for (row_index, interval) in candidate.intervals().iter().enumerate() {
         let row_y = y + row_index as f32 * row_height;
-        for (column_index, segment) in interval.column_segments().iter().enumerate() {
-            let column_index =
-                table_grid_segment_column_index(document, candidate, interval, column_index);
-            if column_index >= render_column_count {
-                break;
-            }
+        for (column_index, segment) in interval
+            .column_segments()
+            .iter()
+            .take(render_column_count)
+            .enumerate()
+        {
             if !first_cell {
                 output.push(',');
             }
@@ -241,9 +206,17 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
             output.push_str(",\"text\":");
             output.push_str(&json_string(segment.text()));
             let render_text =
-                table_grid_cell_render_text(document_text_map.as_ref(), candidate, segment);
+                table_grid_cell_render_text(document.document_text_flow(), candidate, segment);
             output.push_str(",\"renderText\":");
             output.push_str(&json_string(&render_text.text));
+            if let Some(length) = render_layout
+                .as_ref()
+                .and_then(|layout| layout.cell_text_fit_length(column_index, &render_text.text))
+            {
+                output.push_str(&format!(
+                    ",\"textLength\":{length:.3},\"lengthAdjust\":\"spacingAndGlyphs\""
+                ));
+            }
             output.push_str(",\"renderTextBasis\":");
             output.push_str(&json_string(render_text.basis));
             output.push_str(",\"preservesSourceWhitespace\":");
@@ -262,6 +235,10 @@ pub(crate) fn push_page_layer_table_grid_candidate_json(
             );
             output.push_str(",\"sourceRange\":");
             push_table_grid_segment_source_range_json(output, candidate, segment);
+            if let Some(ids) = item.cell_source_ids.get(&(row_index, column_index)) {
+                output.push_str(",\"sourceIds\":");
+                push_usize_array_json(output, ids);
+            }
             output.push_str(",\"sourceEvidence\":");
             push_table_grid_cell_source_evidence_json(
                 output,

@@ -1162,6 +1162,24 @@ fn document_core_renders_raw_stream_notice_when_text_is_empty() {
 }
 
 #[test]
+fn svg_encodes_non_xml_stream_name_characters_only_at_the_output_boundary() {
+    let name = "/Embedding 1/\u{3}EmbeddedPress<&>";
+    let mut document = Document::default();
+    document.push_raw_stream(RawStream::new(name, vec![0, 1]));
+    let core = DocumentCore::from_document(document);
+    let svg = core.render_page_svg(0).unwrap();
+    assert!(svg.contains(r"/Embedding 1/\u{3}EmbeddedPress&lt;&amp;&gt;"));
+    assert!(!svg.contains('\u{3}'));
+    assert_eq!(core.document().raw_streams()[0].name(), name);
+    assert_eq!(
+        escape_xml("\0\u{b}\u{c}\u{1f}\u{fffe}\u{ffff}"),
+        r"\u{0}\u{b}\u{c}\u{1f}\u{fffe}\u{ffff}"
+    );
+    assert_eq!(escape_xml("\t\n\r𠮷"), "\t\n\r𠮷");
+    assert_eq!(svg_visual_text("A\tB"), "A\u{3000}\u{3000}B");
+}
+
+#[test]
 fn parser_preserves_line_mark_stream_for_layout_corroboration() {
     let line_mark = line_mark_words_0_to_20();
     let bytes = cfb_with_streams(&[

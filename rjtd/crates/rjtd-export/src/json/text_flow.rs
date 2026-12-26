@@ -1,4 +1,4 @@
-use rjtd_model::DocumentTextFlow;
+use rjtd_model::{DocumentTextFlow, RowHeaderValidation};
 
 use super::primitives::{push_json_string, push_u16_array_json};
 use super::text_layout::push_text_source_span_json;
@@ -31,6 +31,20 @@ pub(crate) fn push_document_text_flow_json(output: &mut String, flow: &DocumentT
                 Some(value) => output.push_str(&value.to_string()),
                 None => output.push_str("null"),
             }
+        }
+        if let Some(validation) = event.row_header_validation() {
+            output.push_str(",\"rowHeaderValidation\":{\"status\":");
+            match validation {
+                RowHeaderValidation::StructurallyValid => {
+                    push_json_string(output, "structurallyValid");
+                }
+                RowHeaderValidation::FramedButUnverified(reason) => {
+                    push_json_string(output, "framedButUnverified");
+                    output.push_str(",\"reason\":");
+                    push_json_string(output, reason.as_str());
+                }
+            }
+            output.push('}');
         }
         output.push_str(",\"rawWords\":");
         push_u16_array_json(output, event.raw_words());

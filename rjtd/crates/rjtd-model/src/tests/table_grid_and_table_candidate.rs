@@ -1024,7 +1024,15 @@ fn keeps_table_text_in_page_flow_when_a_row_moves_to_a_later_page() {
     let payload = document_text_with_two_row_control_table();
     let bytes = cfb_with_streams(&[("/DocumentText", &payload)]);
     let mut core = DocumentCore::from_bytes(&bytes).unwrap();
-    let grids = first_page_table_grids(&core, 1, &[], [None, None]);
+    let grids = first_page_table_grids(
+        &core,
+        1,
+        core.page_layout_for(0),
+        &core.pages[0],
+        false,
+        &[],
+        [None, None],
+    );
     assert_eq!(grids.len(), 1);
     assert!(grids[0].suppression.is_none());
 
@@ -1035,12 +1043,31 @@ fn keeps_table_text_in_page_flow_when_a_row_moves_to_a_later_page() {
         .into_iter()
         .map(|segment| vec![segment.line])
         .collect();
-    let grids = first_page_table_grids(&core, 1, &[], [None, None]);
+    let grids = first_page_table_grids(
+        &core,
+        1,
+        core.page_layout_for(0),
+        &core.pages[0],
+        false,
+        &[],
+        [None, None],
+    );
     assert!(matches!(
         grids[0].suppression,
         Some(TableGridSuppression::LaterPage)
     ));
-    assert!(first_page_table_grids(&core, 2, &[], [None, None]).is_empty());
+    assert!(
+        first_page_table_grids(
+            &core,
+            2,
+            core.page_layout_for(1),
+            &core.pages[1],
+            false,
+            &[],
+            [None, None]
+        )
+        .is_empty()
+    );
     let first = core.render_page_svg(0).unwrap();
     let second = core.render_page_svg(1).unwrap();
     assert!(first.contains("R01C01"));
@@ -1049,6 +1076,65 @@ fn keeps_table_text_in_page_flow_when_a_row_moves_to_a_later_page() {
     let layer = core.get_page_layer_tree(0).unwrap();
     assert!(layer.contains("table-text-flows-onto-later-page"));
     assert!(layer.contains("\"projectionKind\":\"diagnosticProjection\""));
+}
+
+#[test]
+fn cell_text_fitting_constrains_only_overflow_and_keeps_source_spacing() {
+    assert_eq!(table_cell_fit_length("表", 12.0, 20.0), None);
+    assert_eq!(table_cell_fit_length("  表  ", 12.0, 20.0), Some(20.0));
+    assert_eq!(table_cell_fit_length("𠮷野", 12.0, 12.0), Some(12.0));
+    assert_eq!(table_cell_fit_length("AB", 12.0, 0.0), None);
+}
+
+#[test]
+fn only_complete_fragments_inside_a_rendered_cell_belong_to_the_grid() {
+    let payload = document_text_with_two_row_control_table();
+    let flow = DocumentTextFlow::from_map("/DocumentText", &payload, &map_document_text(&payload));
+    let mut candidate = table_candidates_from_document_text_controls(&flow, 0).remove(0);
+    assert_eq!(candidate.basis(), TextCountRangeOverlapBasis::Unit);
+    let cell = &candidate.intervals()[1].column_segments()[1];
+    let (start, end) = (cell.source_start().unwrap(), cell.source_end().unwrap());
+    let span = |a, b| TextSourceSpan::new(a * 2, b * 2, a, b);
+    let whole = span(start, end);
+    assert_eq!(rendered_cell_for_span(&candidate, 3, &whole), Some((1, 1)));
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start, start + 1)),
+        Some((1, 1))
+    );
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start + 1, end)),
+        Some((1, 1))
+    );
+    assert_eq!(rendered_cell_for_span(&candidate, 1, &whole), None);
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start - 1, start)),
+        None
+    );
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start - 1, end)),
+        None
+    );
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start, start)),
+        None
+    );
+
+    candidate.basis = TextCountRangeOverlapBasis::Byte;
+    candidate.source_start *= 2;
+    candidate.source_end *= 2;
+    for interval in &mut candidate.intervals {
+        interval.source_start *= 2;
+        interval.source_end *= 2;
+        for cell in &mut interval.column_segments {
+            cell.source_start = cell.source_start.map(|value| value * 2);
+            cell.source_end = cell.source_end.map(|value| value * 2);
+        }
+    }
+    assert_eq!(rendered_cell_for_span(&candidate, 3, &whole), Some((1, 1)));
+    assert_eq!(
+        rendered_cell_for_span(&candidate, 3, &span(start, end + 1)),
+        None
+    );
 }
 
 #[test]

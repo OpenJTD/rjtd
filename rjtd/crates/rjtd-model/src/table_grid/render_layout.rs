@@ -1,110 +1,21 @@
 use super::*;
 use crate::*;
 
-pub(crate) struct FirstPageTableGrid<'a> {
-    pub(crate) candidate: &'a TableCandidate,
-    pub(crate) grid: TableCandidateColumnGridCandidate,
-    pub(crate) suppression: Option<TableGridSuppression>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum TableGridSuppression {
-    SourceFlow,
-    LaterPage,
-}
-
-// A grid is painted as a whole on page one. If any of its source text flows
-// onto a later page, keep the ordinary text on every page, including page one.
-pub(crate) fn first_page_table_grids<'a>(
-    core: &'a DocumentCore,
-    page_number: usize,
-    tables: &[NativeControlTableTextProjection],
-    flows: [Option<&NativeControlFlowTextProjection>; 2],
-) -> Vec<FirstPageTableGrid<'a>> {
-    if page_number != 1 {
-        return Vec::new();
-    }
-    let mut grids: Vec<_> = core
-        .document
-        .table_candidates()
-        .iter()
-        .filter_map(|candidate| {
-            let grid = candidate.column_segment_grid_candidate()?;
-            let suppression =
-                native_control_text_projections_overlap_candidate(tables, flows, candidate)
-                    .then_some(TableGridSuppression::SourceFlow);
-            Some(FirstPageTableGrid {
-                candidate,
-                grid,
-                suppression,
-            })
-        })
-        .collect();
-    if grids.is_empty() {
-        return grids;
-    }
-    for line in core.pages.iter().skip(1).flatten() {
-        for fragment in page_text_line_fragments(&core.document, line) {
-            let Some(span) = fragment.source_span else {
-                continue;
-            };
-            for grid in &mut grids {
-                if grid.suppression.is_none()
-                    && table_candidate_overlaps_source_span(grid.candidate, &span)
-                {
-                    grid.suppression = Some(TableGridSuppression::LaterPage);
-                }
-            }
-        }
-    }
-    grids
-}
-
 pub(crate) fn push_table_grid_candidate_svg(
     svg: &mut String,
-    layout: PageLayout,
     document: &Document,
     lines: &[PageTextLine],
-    page_number: usize,
     grids: &[FirstPageTableGrid<'_>],
 ) {
-    if grids.is_empty() {
-        return;
-    }
-    let form_projection_present =
-        observed_form_text_projection(document, layout, page_number).is_some();
     for item in grids {
-        if item.suppression.is_some() {
-            continue;
-        }
-        let candidate = item.candidate;
-        let grid = &item.grid;
-        let reference_layout =
-            reference_table_grid_overlay_layout(layout, document, candidate, grid.column_count());
-        let source_layout = table_grid_source_derived_layout_candidate(
-            layout,
-            document,
-            lines,
-            0,
-            candidate,
-            grid.column_count(),
-        );
-        let source_render_layout = source_layout
-            .as_ref()
-            .filter(|layout| {
-                !form_projection_present && table_grid_source_derived_layout_is_renderable(layout)
-            })
-            .map(TableGridRenderLayout::from_source_derived);
-        let source_render_layout_present = source_render_layout.is_some();
-        let reference_fallback_admission =
-            table_grid_reference_layout_visible_fallback_admission(document, candidate);
-        let reference_render_layout = reference_layout
-            .as_ref()
-            .filter(|_| reference_fallback_admission.allowed)
-            .map(TableGridRenderLayout::from_reference);
-        let Some(render_layout) = source_render_layout.or(reference_render_layout) else {
+        let Some(render_layout) = &item.render_layout else {
             continue;
         };
+        let candidate = item.candidate;
+        let grid = &item.grid;
+        let source_layout = &item.source_layout;
+        let source_render_layout_present = !render_layout.reference_backed;
+        let reference_fallback_admission = item.reference_admission;
         let x = render_layout.x;
         let y = render_layout.y;
         let width = render_layout.width;
@@ -185,7 +96,6 @@ pub(crate) fn push_table_grid_candidate_svg(
                 "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{row_height:.1}\" fill=\"#f4f4f4\" stroke=\"none\"/>"
             ));
         }
-        let document_text_map = document_text_raw_stream(document).map(map_document_text);
         for row_index in 0..grid.row_count() {
             let row_y = y + row_index as f32 * row_height;
             for column_index in 0..render_column_count {
@@ -200,26 +110,26 @@ pub(crate) fn push_table_grid_candidate_svg(
 
         for (row_index, interval) in candidate.intervals().iter().enumerate() {
             let row_y = y + row_index as f32 * row_height;
-            for (column_index, segment) in interval.column_segments().iter().enumerate() {
-                let column_index =
-                    table_grid_segment_column_index(document, candidate, interval, column_index);
-                if column_index >= render_column_count {
-                    break;
-                }
-                let column_x = render_layout.column_x_at(column_index);
-                let column_width = render_layout.column_width_at(column_index);
-                let text_x = if render_layout.cell_text_centered {
-                    column_x + (column_width * 0.5) + render_layout.cell_text_x_adjustment
-                } else {
-                    column_x + 3.0
-                };
+            for (column_index, segment) in interval
+                .column_segments()
+                .iter()
+                .take(render_column_count)
+                .enumerate()
+            {
+                let text_x = render_layout.cell_text_x(column_index);
                 let text_y = row_y + (row_height * render_layout.cell_text_baseline_factor);
                 let source_attrs = table_grid_segment_source_svg_attrs(candidate, segment);
                 let source_evidence_attrs = table_grid_cell_source_evidence_svg_attrs(
                     document, candidate, interval, segment,
                 );
                 let render_text =
-                    table_grid_cell_render_text(document_text_map.as_ref(), candidate, segment);
+                    table_grid_cell_render_text(document.document_text_flow(), candidate, segment);
+                let fit_attrs = render_layout
+                    .cell_text_fit_length(column_index, &render_text.text)
+                    .map(|length| {
+                        format!(" textLength=\"{length:.3}\" lengthAdjust=\"spacingAndGlyphs\"")
+                    })
+                    .unwrap_or_default();
                 let whitespace_attrs = if render_text.preserves_source_whitespace {
                     " xml:space=\"preserve\" data-render-text-preserves-source-whitespace=\"true\""
                 } else {
@@ -230,7 +140,7 @@ pub(crate) fn push_table_grid_candidate_svg(
                     render_layout.cell_text_centered,
                 );
                 svg.push_str(&format!(
-                    "<text x=\"{text_x:.1}\" y=\"{text_y:.1}\" font-family=\"Hiragino Sans, Hiragino Kaku Gothic ProN, Yu Gothic, Meiryo, Noto Sans CJK JP, sans-serif\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"#333333\" letter-spacing=\"0\" data-render-text-basis=\"{}\"{}{}{}{}{}>{}</text>",
+                    "<text x=\"{text_x:.1}\" y=\"{text_y:.1}\" font-family=\"Hiragino Sans, Hiragino Kaku Gothic ProN, Yu Gothic, Meiryo, Noto Sans CJK JP, sans-serif\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"#333333\" letter-spacing=\"0\" data-render-text-basis=\"{}\"{}{}{}{}{}{}>{}</text>",
                     render_layout.font_size,
                     if render_layout.header_fill && row_index == 0 {
                         "700"
@@ -247,7 +157,8 @@ pub(crate) fn push_table_grid_candidate_svg(
                     source_attrs,
                     source_evidence_attrs,
                     whitespace_probe_attrs,
-                    escape_xml(&preview_svg_cell_text(layout, &render_text.text, column_width))
+                    fit_attrs,
+                    escape_xml(&render_text.text)
                 ));
             }
         }
@@ -256,13 +167,12 @@ pub(crate) fn push_table_grid_candidate_svg(
 }
 
 pub(crate) fn table_grid_cell_render_text(
-    document_text_map: Option<&DocumentTextMap>,
+    flow: Option<&DocumentTextFlow>,
     candidate: &TableCandidate,
     segment: &TableCandidateColumnSegment,
 ) -> TableGridCellRenderText {
     if !segment.text().is_empty()
-        && let Some(raw_text) =
-            table_grid_segment_source_raw_text(document_text_map, candidate, segment)
+        && let Some(raw_text) = table_grid_segment_source_raw_text(flow, candidate, segment)
     {
         let normalized = clean_table_control_cell_text(&raw_text);
         if normalized == segment.text() && raw_text != segment.text() {
@@ -372,7 +282,7 @@ pub(crate) fn table_grid_cell_whitespace_probe_svg_attrs(
 }
 
 pub(crate) fn table_grid_segment_source_raw_text(
-    document_text_map: Option<&DocumentTextMap>,
+    flow: Option<&DocumentTextFlow>,
     candidate: &TableCandidate,
     segment: &TableCandidateColumnSegment,
 ) -> Option<String> {
@@ -382,8 +292,7 @@ pub(crate) fn table_grid_segment_source_raw_text(
     if start >= end {
         return None;
     }
-    let raw_text =
-        range_visible_text_for_basis(document_text_map?.entries(), start, end, candidate.basis());
+    let raw_text = flow?.text_for_range(start, end, candidate.basis());
     (!raw_text.is_empty()).then_some(raw_text)
 }
 
@@ -394,15 +303,12 @@ pub(crate) fn table_grid_overlay_layout(
     overlay_index: usize,
     candidate: &TableCandidate,
     column_count: usize,
+    source: Option<&TableGridSourceDerivedLayout>,
 ) -> (f32, f32, f32, f32, f32) {
-    if let Some(source_layout) = source_derived_table_grid_overlay_layout(
-        layout,
-        document,
-        lines,
-        overlay_index,
-        candidate,
-        column_count,
-    ) {
+    // Sparse sibling evidence is diagnostic only and has no compact overlay bounds.
+    if let Some(source_layout) = source.filter(|layout| {
+        layout.provenance == TableGridSourceDerivedLayoutProvenance::DecodedCompactPlacement
+    }) {
         return (
             source_layout.x,
             source_layout.y,
@@ -411,20 +317,15 @@ pub(crate) fn table_grid_overlay_layout(
             source_layout.column_width,
         );
     }
-    let width = layout.body_width_px();
-    let row_height = 18.0;
-    let column_width = width / column_count.max(1) as f32;
-    if let Some(anchor_line) = table_candidate_anchor_line_index(document, lines, candidate) {
-        let y = layout.margin_px() + APP_FONT_SIZE_PX + (anchor_line as f32 * APP_LINE_HEIGHT_PX)
-            - 4.0
-            + overlay_index as f32 * 4.0;
-        return (layout.margin_px(), y, width, row_height, column_width);
-    }
-    let text_bottom =
-        layout.margin_px() + APP_FONT_SIZE_PX + (lines.len() as f32 * APP_LINE_HEIGHT_PX) + 18.0;
-    let overlay_top = (layout.height_px() - layout.margin_px() - 210.0).max(layout.margin_px());
-    let y = text_bottom.min(overlay_top) + overlay_index as f32 * 96.0;
-    (layout.margin_px(), y, width, row_height, column_width)
+    let (x, y, width, height, column_width, _) = table_grid_fallback_overlay_layout(
+        layout,
+        document,
+        lines,
+        overlay_index,
+        candidate,
+        column_count,
+    );
+    (x, y, width, height, column_width)
 }
 
 pub(crate) fn table_grid_fallback_overlay_layout(
@@ -1437,53 +1338,6 @@ pub(crate) fn table_grid_line_header_cell_slot_width_units(
         slot_widths.push(next_offset - header.offset_units);
     }
     (slot_widths.len() == column_count).then_some(slot_widths)
-}
-
-pub(crate) fn table_grid_segment_column_index(
-    _document: &Document,
-    _candidate: &TableCandidate,
-    _interval: &TableCandidateInterval,
-    segment_index: usize,
-) -> usize {
-    segment_index
-}
-
-pub(crate) fn table_grid_candidate_is_rendered(
-    layout: PageLayout,
-    document: &Document,
-    lines: &[PageTextLine],
-    page_number: usize,
-    candidate: &TableCandidate,
-) -> bool {
-    let Some(grid) = candidate.column_segment_grid_candidate() else {
-        return false;
-    };
-    if observed_form_text_projection(document, layout, page_number).is_some() {
-        return false;
-    }
-    if source_derived_table_grid_overlay_layout(
-        layout,
-        document,
-        lines,
-        0,
-        candidate,
-        grid.column_count(),
-    )
-    .as_ref()
-    .is_some_and(table_grid_source_derived_layout_is_renderable)
-    {
-        return true;
-    }
-    table_grid_reference_layout_visible_fallback_allowed(document, candidate)
-        && reference_table_grid_overlay_layout(layout, document, candidate, grid.column_count())
-            .is_some()
-}
-
-pub(crate) fn table_grid_reference_layout_visible_fallback_allowed(
-    document: &Document,
-    candidate: &TableCandidate,
-) -> bool {
-    table_grid_reference_layout_visible_fallback_admission(document, candidate).allowed
 }
 
 pub(crate) fn table_grid_reference_layout_visible_fallback_admission(

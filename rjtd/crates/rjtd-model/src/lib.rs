@@ -138,6 +138,8 @@ use table_grid::*;
 use table_grid_diagnostics::*;
 #[cfg(feature = "rendering")]
 use table_grid_render_projection::*;
+#[cfg(feature = "rendering")]
+pub use table_grid_render_projection::{TableCellLineHeaderEvidence, TableLineHeaderRowEvidence};
 use table_text_candidate_model::*;
 pub use table_text_candidate_model::{
     TableCandidate, TableCandidateColumnGridCandidate, TableCandidateColumnSegment,
@@ -273,29 +275,20 @@ impl Document {
     }
 
     pub fn from_document_text_payload(payload: &DocumentTextPayload) -> Self {
-        let map = map_document_text(payload.bytes());
-        Self::from_document_text_payload_with_map(payload, &map)
-    }
-
-    fn from_document_text_payload_with_map(
-        payload: &DocumentTextPayload,
-        map: &DocumentTextMap,
-    ) -> Self {
-        let mut spans = DocumentTextSourceSpans::new(map.entries());
+        let map = payload.text_map();
         let mut builder = DocumentTextModelBuilder::default();
         let flow = DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), map);
         let tatechuyoko = native_tatechuyoko_candidates(&flow);
 
-        for element in payload.parsed_text().elements() {
+        for (element, entry) in payload.elements_with_source() {
+            let span = entry.map(TextSourceSpan::from_document_text_entry);
             match element {
-                DocumentTextElement::TextRun(text) => builder
-                    .push_text_run_with_span(text, spans.next(DocumentTextMapKind::TextRun, text)),
+                DocumentTextElement::TextRun(text) => builder.push_text_run_with_span(text, span),
                 DocumentTextElement::InlineText(segment) => builder.push_inline_text_with_span(
                     segment,
-                    spans.next(DocumentTextMapKind::InlineText, segment.text()),
+                    entry.and_then(TextSourceSpan::inline_value_span),
                 ),
                 DocumentTextElement::SkippedInlineText(segment) => {
-                    let span = spans.next(DocumentTextMapKind::SkippedInlineText, segment.text());
                     builder.push_skipped_inline_with_span(segment, span.clone());
                     if let Some(candidate) = tatechuyoko.iter().find(|c| {
                         span.as_ref().is_some_and(|span| {
@@ -311,7 +304,7 @@ impl Document {
                     }
                 }
                 DocumentTextElement::ControlBoundary(control) => {
-                    builder.push_control_boundary(control, spans.next_control(control.code()));
+                    builder.push_control_boundary(control, span);
                 }
             }
         }
@@ -493,8 +486,8 @@ impl IchitaroParser {
         if payload.decompressed_container().is_some() {
             reserve_and_verify_cfb_streams(source_container, budget)?;
         }
-        let map = map_document_text(payload.bytes());
-        let mut document = Document::from_document_text_payload_with_map(&payload, &map);
+        let map = payload.text_map();
+        let mut document = Document::from_document_text_payload(&payload);
         for entry in document_text_toc_entries(map.entries()) {
             document.push_toc_entry(entry);
         }
@@ -660,7 +653,9 @@ mod tests;
 pub use document_text_text_style::{DocumentSourceCharacterStyleCandidate, DocumentSourceFontSize};
 
 #[cfg(feature = "rendering")]
-use rjtd_core::document_text::{DocumentTextStyleResolver, parse_document_text_row_headers};
+use rjtd_core::document_text::DocumentTextStyleResolver;
+#[cfg(all(test, feature = "rendering"))]
+use rjtd_core::document_text::parse_document_text_row_headers;
 #[cfg(feature = "rendering")]
 use rjtd_core::style_stream::{
     DOCUMENT_VIEW_STYLES_PATH, StyleStreamRecordSummary, StyleStreamSubrecordSummary,

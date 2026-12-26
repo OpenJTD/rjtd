@@ -38,40 +38,19 @@ pub(crate) fn render_text_page_svg(
         measured_widths,
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    let mut native_control_tables =
-        native_control_table_text_projections(document, layout, page_number, writing_mode);
-    let native_control_flow = native_control_flow_text_projection(
-        document,
-        layout,
-        page_number,
-        writing_mode,
-        &native_control_tables,
-    );
-    let native_rule_flow = native_rule_flow_text_projection(
-        document,
-        layout,
-        page_number,
-        writing_mode,
-        &native_control_tables,
-        native_control_flow.as_ref(),
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    let table_grids = first_page_table_grids(
+    let table_projection = PageTableProjection::new(
         core,
         page_number,
-        &native_control_tables,
-        [native_rule_flow.as_ref(), native_control_flow.as_ref()],
+        layout,
+        writing_mode,
+        lines,
+        form_projection.as_ref(),
+        shanai_lan_text_projection.as_ref(),
     );
-    let native_rule_borders =
-        native_rule_border_projection(document, layout, page_number, writing_mode)
-            .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
     let native_figures = native_figure_projection(document, layout, page_number, writing_mode);
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
-    if let Some(segments) = &native_rule_borders {
-        for table in &mut native_control_tables {
-            table.border = None;
-        }
+    if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }
     if native_image.is_none() && native_figures.is_none() && native_equation.is_none() {
@@ -294,30 +273,8 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .and_then(|span| field_for_span(&fields, span));
                 let paint_span = field_paint_span(field, fragment.source_span.as_ref());
-                if fragment.text.is_empty() {
-                    continue;
-                }
-                if fragment_overlaps_rendered_table_projection(
-                    layout,
-                    document,
-                    lines,
-                    page_number,
-                    &fragment,
-                    &table_grids,
-                ) {
-                    continue;
-                }
-                if fragment.source_span.as_ref().is_some_and(|span| {
-                    native_control_table_text_projection_contains(&native_control_tables, span)
-                        || native_control_flow_text_projection_contains(
-                            native_control_flow.as_ref(),
-                            span,
-                        )
-                        || native_control_flow_text_projection_contains(
-                            native_rule_flow.as_ref(),
-                            span,
-                        )
-                }) {
+                if fragment.text.is_empty() || table_projection.fragment_owner(&fragment).is_some()
+                {
                     continue;
                 }
                 let source_font_size = style_resolver
@@ -360,9 +317,7 @@ pub(crate) fn render_text_page_svg(
                         native_rule_body_top_y(
                             document,
                             layout,
-                            native_rule_flow.is_some()
-                                || native_rule_borders.is_some()
-                                || !native_control_tables.is_empty(),
+                            table_projection.has_rule_layout(),
                             span,
                         )
                     })
@@ -419,17 +374,17 @@ pub(crate) fn render_text_page_svg(
     }
     push_native_control_flow_text_svg(
         &mut svg,
-        native_control_flow.as_ref(),
+        table_projection.control_flow.as_ref(),
         &font_family,
         measured_widths,
     );
     push_native_control_flow_text_svg(
         &mut svg,
-        native_rule_flow.as_ref(),
+        table_projection.rule_flow.as_ref(),
         &font_family,
         measured_widths,
     );
-    push_native_control_table_text_svg(&mut svg, &native_control_tables, &font_family);
+    push_native_control_table_text_svg(&mut svg, &table_projection.tables, &font_family);
     if let Some(projection) = layout_box_text_projection(document, layout, page_number) {
         push_layout_box_text_projection_svg(&mut svg, &projection, &font_family);
     }
@@ -446,7 +401,7 @@ pub(crate) fn render_text_page_svg(
         page_number,
         &font_family,
     );
-    push_table_grid_candidate_svg(&mut svg, layout, document, lines, page_number, &table_grids);
+    push_table_grid_candidate_svg(&mut svg, document, lines, &table_projection.grids);
     if native_image.is_none() {
         push_image_payload_diagnostic_svg(&mut svg, layout, document, page_number);
     }
