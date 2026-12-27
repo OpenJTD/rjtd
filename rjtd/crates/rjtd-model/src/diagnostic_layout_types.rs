@@ -175,6 +175,17 @@ pub(crate) struct LayoutBoxTextProjection {
     pub(crate) position_table_present: bool,
     pub(crate) page_assignment_decoded: bool,
     pub(crate) slots: Vec<LayoutBoxTextSlot>,
+    pub(crate) decorations: Vec<FrameRectangle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg(feature = "rendering")]
+pub(crate) struct FrameRectangle {
+    pub(crate) id: u16,
+    pub(crate) bounds: [f32; 4],
+    pub(crate) radius: f32,
+    pub(crate) color: String,
+    pub(crate) stroke: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +212,8 @@ pub(crate) struct LayoutBoxTextSlot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
 pub(crate) struct LayoutBoxFrameSource {
+    pub(crate) color: Option<String>,
+    pub(crate) advance_mm100: Option<u32>,
     pub(crate) frame_id: u16,
     pub(crate) parent_frame_id: Option<u16>,
     pub(crate) raw_word6: u16,

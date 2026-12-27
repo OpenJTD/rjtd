@@ -428,8 +428,9 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
         source_span: Some(slot.source_span.clone()),
         ruby_annotation: None,
     };
+    let (fill, advance) = slot.frame_ink();
     let (positions, text_width) = if projection.projection_kind == "recorded-frame-text-candidate" {
-        let positions = recorded_text_positions(&slot.text, slot.font_size);
+        let positions = recorded_text_positions(&slot.text, advance);
         let width = positions.last().copied().unwrap_or(0.0);
         (positions, width)
     } else {
@@ -446,6 +447,12 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
     output.push_str(",\"text\":");
     output.push_str(&json_string(&slot.text));
     output.push_str(&format!(",\"fontSize\":{:.3}", slot.font_size));
+    if advance != slot.font_size {
+        output.push_str(&format!(
+            ",\"gridScaleCandidate\":{:.6}",
+            advance / slot.font_size
+        ));
+    }
     if let Some(frame) = &slot.frame_source {
         output.push_str(&format!(
             ",\"frameSource\":{{\"source\":\"/Frame\",\"frameId\":{},\"parentFrameId\":{},\"rawWord6\":{},\"recordByteRange\":{{\"start\":{},\"end\":{}}},\"xMm100\":{},\"yMm100\":{},\"decoded\":false}}",
@@ -456,7 +463,7 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
     }
 
     output.push_str(&format!(
-        ",\"baseline\":{:.3},\"rotation\":0.000,\"isVertical\":false,\"orientation\":\"horizontal\",\"fontFamily\":{},\"fillColor\":\"#111111\",\"projectionKind\":{},\"source\":",
+        ",\"baseline\":{:.3},\"rotation\":0.000,\"isVertical\":false,\"orientation\":\"horizontal\",\"fontFamily\":{},\"fillColor\":\"{fill}\",\"projectionKind\":{},\"source\":",
         slot.y + slot.font_size,
         json_string(font_family),
         json_string(projection.projection_kind),

@@ -169,6 +169,7 @@ pub(crate) fn layout_box_text_projection(
         position_table_present: raw_stream_bytes(document, LAYOUT_BOX_TEXT_POSITION_TABLES_PATH)
             .is_some(),
         page_assignment_decoded: false,
+        decorations: Vec::new(),
         slots,
     })
 }
@@ -531,6 +532,8 @@ fn frame_linked_layout_box_text_projection(
             inferred_origin_pt: None,
             placement_basis: "frame-mm100-relative-to-text-anchor",
             frame_source: Some(LayoutBoxFrameSource {
+                color: None,
+                advance_mm100: None,
                 frame_id: frame.object_id(),
                 parent_frame_id: Some(root_id),
                 raw_word6: frame.object_type(),
@@ -569,6 +572,7 @@ fn frame_linked_layout_box_text_projection(
         position_table_present: raw_stream_bytes(document, LAYOUT_BOX_TEXT_POSITION_TABLES_PATH)
             .is_some(),
         page_assignment_decoded: false,
+        decorations: Vec::new(),
         slots,
     })
 }

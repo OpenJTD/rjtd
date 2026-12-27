@@ -855,6 +855,9 @@ pub(super) fn page_layer_projection_json(
         }
     }
     let add_box_text = |layers: &mut PageLayerOutput, projection: &LayoutBoxTextProjection| {
+        for decoration in &projection.decorations {
+            layers.push(|out| decoration.push_layer(out));
+        }
         for slot in &projection.slots {
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),

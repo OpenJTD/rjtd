@@ -1,7 +1,9 @@
 //! Text-frame candidates on pages already admitted by physical row evidence.
 //! Use directory IDs for ownership. The text block order may differ from the
 //! allocation order, and an empty directory entry still occupies a frame.
+mod styled;
 use super::*;
+use rjtd_core::document_text::DocumentTextStyleResolver;
 use rjtd_core::document_text::{layout_box_text_spans, map_document_text_content};
 
 #[derive(Clone, Copy)]
@@ -31,6 +33,7 @@ struct Metrics {
     pitch: u32,
     inset: [u32; 4],
     vertical: bool,
+    profile: Option<styled::Profile>,
 }
 
 impl Metrics {
@@ -54,6 +57,7 @@ impl Metrics {
         }
         let (mut size, mut gap, mut padding) = (None, None, None);
         let mut vertical = false;
+        let (mut cols, mut lines) = (None, None);
         while fields != [255, 255, 0, 0] {
             let tag = read_be16_at(fields, 0)?;
             let len = usize::from(read_be16_at(fields, 2)?);
@@ -65,6 +69,9 @@ impl Metrics {
                 }
                 0x6009 if gap.is_none() && value.starts_with(&[255, 1]) => {
                     gap = Some(u32::from(read_be16_at(value, 2)?));
+                    if value.len() == 41 && value[4..11] == [1, 0, 0, 1, 0, 0, 1] {
+                        cols = read_be16_at(value, 11);
+                    }
                 }
                 0x6006 if padding.is_none() => {
                     let mut insets = [0; 4];
@@ -87,6 +94,9 @@ impl Metrics {
                     }
                     padding = Some(insets);
                 }
+                0x6007 if lines.is_none() && value.starts_with(&[3, 0]) => {
+                    lines = read_be16_at(value, 2);
+                }
                 0x6005 | 0x6007 => {}
                 _ => return None,
             }
@@ -97,6 +107,7 @@ impl Metrics {
             pitch: font + gap?,
             inset: padding.unwrap_or([0; 4]),
             vertical,
+            profile: styled::Profile::read(tail, cols, lines),
         })
     }
 }
@@ -130,6 +141,7 @@ pub(crate) fn recorded_box_text(
     }
     let frames = layout_box_frame_records(doc, records.len(), records.len())?;
     let entries = layout_box_text_spans(bytes, frames.len())?;
+    let styles = DocumentTextStyleResolver::from_layout_box_bytes(bytes, frames.len());
     let mut sources = BTreeMap::new();
     for ((frame, record), (id, span)) in frames.into_iter().zip(&records).zip(entries) {
         if frame.object_id() != id
@@ -188,8 +200,9 @@ pub(crate) fn recorded_box_text(
                 position_table_present: tables,
                 page_assignment_decoded: false,
                 slots: Vec::new(),
+                decorations: Vec::new(),
             });
-        let children = source.project(layout, anchor, parent, &mut page.slots)?;
+        let children = source.project(layout, anchor, parent, page, doc, styles.as_ref())?;
         for child in children {
             if !sources.contains_key(&child.id) {
                 nested.push(child);
@@ -208,6 +221,7 @@ pub(crate) fn recorded_box_text(
 }
 
 struct Piece<'a> {
+    grid_cell: Option<(u16, u16, u16)>,
     text: &'a str,
     unit: usize,
     row: u32,
@@ -305,6 +319,7 @@ impl<'a> Rows<'a> {
                                     text_display_column_width(annotation.text()).max(1) as f32;
                                 let font = (base.font * 0.5).min(2.0 * width / cols);
                                 rows.pieces.push(Piece {
+                                    grid_cell: None,
                                     text: annotation.text(),
                                     unit: annotation.unit_start() + 1,
                                     row: base.row,
@@ -383,6 +398,7 @@ impl<'a> Rows<'a> {
                 .min(2.0 * available as f32 / self.used.checked_add(cols)?.max(1) as f32);
             if !piece.trim().is_empty() {
                 self.pieces.push(Piece {
+                    grid_cell: self.grid.zip(self.cell).map(|(g, (a, b))| (g, a, b)),
                     text: piece,
                     unit,
                     row: self.row,
@@ -408,7 +424,9 @@ impl BoxSource<'_> {
         layout: PageLayout,
         anchor: FrameAnchor,
         parent: Option<u16>,
-        slots: &mut Vec<LayoutBoxTextSlot>,
+        page: &mut LayoutBoxTextProjection,
+        doc: &Document,
+        styles: Option<&DocumentTextStyleResolver>,
     ) -> Option<Vec<FrameAnchor>> {
         let frame = self.frame;
         let (x, y) = match read_be16_at(frame.raw_bytes(), 16)? {
@@ -431,55 +449,40 @@ impl BoxSource<'_> {
         }
         let map = map_document_text_content(self.content);
         let flow = DocumentTextFlow::from_map(LAYOUT_BOX_TEXT_PATH, self.content, &map);
-        let rows = Rows::collect(&flow, width, self.metrics)?;
-        // A vertical frame here only admits upright, full-width glyphs.
-        if self.metrics.vertical
-            && rows
-                .pieces
-                .iter()
-                .any(|p| p.text.chars().count() != 1 || text_display_column_width(p.text) != 2)
-        {
-            return None;
-        }
-        let vertical = self.metrics.vertical;
-        let n = rows.pieces.last().map_or(1, |p| p.row.saturating_add(1));
-        let font = self.metrics.font as f32;
-        let per_column = (height / self.metrics.font).max(1);
-        let step = if vertical {
-            (width as f32 / n.div_ceil(per_column) as f32).min(self.metrics.pitch as f32)
-        } else {
-            (height as f32 / n as f32).min(self.metrics.pitch as f32)
+        let styled =
+            styles.and_then(|styles| styled::project(doc, self, &flow, styles, [x, y, w, h]));
+        let plan = match styled {
+            Some(plan) => plan,
+            None => PlacedRows::plain(
+                Rows::collect(&flow, width, self.metrics)?,
+                self.metrics,
+                width,
+                height,
+            )?,
         };
         let px = |v: f32| millimeters_to_css_px(v / 100.0);
-        for piece in rows.pieces {
-            let size = piece.font.min(step);
-            let (dx, dy) = if vertical {
-                (
-                    width as f32 - (piece.row / per_column) as f32 * step - size,
-                    (piece.row % per_column) as f32 * font,
-                )
-            } else {
-                let y = piece.row as f32 * step;
-                (piece.x, if piece.ruby { y - size } else { y })
-            };
+        page.decorations.extend(plan.decoration);
+        for piece in plan.pieces {
+            let (dx, dy, size) = (piece.x, piece.y, piece.size);
             let start = self.start + piece.unit;
             let end = start + piece.text.encode_utf16().count();
+            let advance = piece.advance.map_or(size, |v| v as f32);
             if size <= 0.0
                 || dx < 0.0
-                || dy < 0.0
+                || dy < -(top as f32)
                 || dy + size > height as f32 + 0.1
-                || dx + size * text_display_column_width(piece.text) as f32 * 0.5
+                || dx + advance * text_display_column_width(&piece.text) as f32 * 0.5
                     > width as f32 + 0.1
             {
                 return None;
             }
-            slots.push(LayoutBoxTextSlot {
+            page.slots.push(LayoutBoxTextSlot {
                 role: if piece.ruby {
                     "frame-ruby"
                 } else {
                     "frame-text"
                 },
-                text: piece.text.to_owned(),
+                text: piece.text,
                 x: px((x + left) as f32 + dx),
                 y: px((y + top) as f32 + dy),
                 font_size: px(size),
@@ -494,6 +497,8 @@ impl BoxSource<'_> {
                 inferred_origin_pt: None,
                 placement_basis: "recorded-frame-anchor-candidate",
                 frame_source: Some(LayoutBoxFrameSource {
+                    color: piece.color,
+                    advance_mm100: piece.advance,
                     frame_id: anchor.id,
                     parent_frame_id: parent,
                     raw_word6: frame.object_type(),
@@ -504,15 +509,119 @@ impl BoxSource<'_> {
             });
         }
         Some(
-            rows.children
+            plan.children
                 .into_iter()
-                .map(|(id, row)| FrameAnchor {
+                .map(|(id, dy)| FrameAnchor {
                     id,
                     page: anchor.page,
                     x: x + left,
-                    y: y + top + (row as f32 * step).round() as u32,
+                    y: y + top + dy,
                 })
                 .collect(),
         )
+    }
+}
+
+struct Positioned {
+    text: String,
+    unit: usize,
+    ruby: bool,
+    x: f32,
+    y: f32,
+    size: f32,
+    advance: Option<u32>,
+    color: Option<String>,
+}
+
+#[derive(Default)]
+struct PlacedRows {
+    pieces: Vec<Positioned>,
+    children: Vec<(u16, u32)>,
+    decoration: Option<FrameRectangle>,
+}
+
+impl PlacedRows {
+    fn plain(rows: Rows<'_>, metrics: Metrics, width: u32, height: u32) -> Option<Self> {
+        // A vertical frame here only admits upright, full-width glyphs.
+        if metrics.vertical
+            && rows
+                .pieces
+                .iter()
+                .any(|p| p.text.chars().count() != 1 || text_display_column_width(p.text) != 2)
+        {
+            return None;
+        }
+        let vertical = metrics.vertical;
+        let n = rows.pieces.last().map_or(1, |p| p.row.saturating_add(1));
+        let font = metrics.font as f32;
+        let per_column = (height / metrics.font).max(1);
+        let step = if vertical {
+            (width as f32 / n.div_ceil(per_column) as f32).min(metrics.pitch as f32)
+        } else {
+            (height as f32 / n as f32).min(metrics.pitch as f32)
+        };
+        let mut placed = PlacedRows::default();
+        for piece in rows.pieces {
+            let size = piece.font.min(step);
+            let (dx, dy) = if vertical {
+                (
+                    width as f32 - (piece.row / per_column) as f32 * step - size,
+                    (piece.row % per_column) as f32 * font,
+                )
+            } else {
+                let y = piece.row as f32 * step;
+                (piece.x, if piece.ruby { y - size } else { y })
+            };
+            placed.pieces.push(Positioned {
+                text: piece.text.to_owned(),
+                unit: piece.unit,
+                ruby: piece.ruby,
+                x: dx,
+                y: dy,
+                size,
+                advance: None,
+                color: None,
+            });
+        }
+        placed.children = rows
+            .children
+            .into_iter()
+            .map(|(id, row)| (id, (row as f32 * step).round() as u32))
+            .collect();
+        Some(placed)
+    }
+}
+
+impl LayoutBoxTextSlot {
+    pub(crate) fn frame_ink(&self) -> (&str, f32) {
+        let frame = self.frame_source.as_ref();
+        let color = frame.and_then(|f| f.color.as_deref()).unwrap_or("#111111");
+        let advance = frame
+            .and_then(|f| f.advance_mm100)
+            .map(hundredth_millimeters_to_css_px)
+            .unwrap_or(self.font_size);
+        (color, advance)
+    }
+}
+
+impl FrameRectangle {
+    pub(crate) fn push_svg(&self, out: &mut String) {
+        let [x, y, w, h] = self.bounds;
+        let (fill, stroke) = if self.stroke.is_some() {
+            ("none", self.color.as_str())
+        } else {
+            (self.color.as_str(), "none")
+        };
+        out.push_str(&format!(r#"<rect class="rjtd-recorded-frame" data-frame-id="{}" data-decoded="false" data-reference-backed="true" x="{x:.3}" y="{y:.3}" width="{w:.3}" height="{h:.3}" rx="{:.3}" fill="{fill}" stroke="{stroke}" stroke-width="{:.3}"/>"#,self.id,self.radius,self.stroke.unwrap_or(0.0)));
+    }
+
+    pub(crate) fn push_layer(&self, out: &mut String) {
+        let [x, y, w, h] = self.bounds;
+        let (fill, stroke) = if self.stroke.is_some() {
+            ("null".to_owned(), json_string(&self.color))
+        } else {
+            (json_string(&self.color), "null".to_owned())
+        };
+        out.push_str(&format!(r#"{{"type":"rect","projectionKind":"recordedFrameDecoration","sourceStream":"/LayoutBox","frameId":{},"decoded":false,"referenceBacked":true,"geometryDecoded":false,"bbox":{{"x":{x:.3},"y":{y:.3},"width":{w:.3},"height":{h:.3}}},"radius":{:.3},"fillColor":{fill},"strokeColor":{stroke},"strokeWidth":{:.3}}}"#,self.id,self.radius,self.stroke.unwrap_or(0.0)));
     }
 }

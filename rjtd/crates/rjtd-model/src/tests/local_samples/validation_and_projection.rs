@@ -163,8 +163,25 @@ fn recorded_pictures_follow_source_pages_when_available() {
             }
             // Compare the top of each bounded raster with the local PDF,
             // not the order of the embedding streams or unrelated vector art.
-            if name.ends_with("-fujimoto_file.jtd") && page == 0 {
-                for (frame, top) in [(1, 8996), (3, 8374), (8, 21112)] {
+            if page == 0 {
+                let tops: &[(u16, u32)] = if name.ends_with("-fujimoto_file.jtd") {
+                    &[(1, 8996), (3, 8374), (8, 21112)]
+                } else if name.ends_with("-natsu.jtd") {
+                    &[
+                        (5, 10715),
+                        (6, 13246),
+                        (7, 13576),
+                        (13, 7726),
+                        (14, 12793),
+                        (19, 12725),
+                        (23, 24994),
+                        (25, 18677),
+                        (27, 24384),
+                    ]
+                } else {
+                    &[]
+                };
+                for &(frame, top) in tops {
                     let key =
                         format!(r#"<image class="rjtd-recorded-picture" data-frame-id="{frame}""#);
                     let tag = svg.split_once(&key).unwrap().1.split_once('>').unwrap().0;
@@ -185,6 +202,67 @@ fn recorded_pictures_follow_source_pages_when_available() {
             }
         }
     }
+}
+
+#[test]
+fn recorded_styled_frames_keep_their_paint_and_picture_clearance_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030422210439-success-002-success_data-natsu.jtd");
+    if !path.exists() {
+        return;
+    }
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let page = core.page_box_text(core.page_layout(), 1).unwrap();
+    assert_eq!(page.decorations.len(), 6);
+    let svg = core.render_page_svg(0).unwrap();
+    let layers = core.get_page_layer_tree(0).unwrap();
+    assert_eq!(svg.matches(r#"class="rjtd-recorded-frame""#).count(), 6);
+    assert_eq!(
+        layers
+            .matches(r#""projectionKind":"recordedFrameDecoration""#)
+            .count(),
+        6
+    );
+    for (id, color, outline) in [
+        (4, "#ff9933", false),
+        (20, "#008000", false),
+        (21, "#008000", true),
+        (22, "#008000", true),
+        (24, "#800000", true),
+        (26, "#800000", true),
+    ] {
+        let shape = page.decorations.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(shape.color, color);
+        assert_eq!(shape.stroke.is_some(), outline);
+    }
+    let mut checked = 0;
+    let mut headings = 0;
+    for slot in &page.slots {
+        let f = slot.frame_source.as_ref().unwrap();
+        if f.frame_id != 4 {
+            continue;
+        }
+        let (color, advance) = slot.frame_ink();
+        let mut x = slot.x;
+        let y = slot.y + slot.font_size;
+        if color == "#990066" {
+            headings += 1;
+        }
+        // The left cell adjoins an inset picture from 107.15 to 125.82 mm.
+        if (hundredth_millimeters_to_css_px(10715)..hundredth_millimeters_to_css_px(12582))
+            .contains(&y)
+        {
+            for c in slot.text.chars() {
+                if !c.is_whitespace() {
+                    assert!(x >= hundredth_millimeters_to_css_px(5999));
+                    checked += 1;
+                }
+                x += advance * display_column_width(c) as f32 * 0.5;
+            }
+        }
+    }
+    assert!(checked > 50);
+    assert_eq!(headings, 2);
 }
 
 #[test]

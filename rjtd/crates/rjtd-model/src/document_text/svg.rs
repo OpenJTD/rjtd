@@ -469,13 +469,21 @@ pub(crate) fn push_layout_box_text_projection_svg(
         projection.position_table_present
     ));
     let font_family = escape_xml(font_family);
+    for decoration in &projection.decorations {
+        decoration.push_svg(svg);
+    }
     for slot in &projection.slots {
+        let (fill, advance) = slot.frame_ink();
+        let scale = advance / slot.font_size;
+        if advance != slot.font_size {
+            svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-frame-scale-candidate="true">"#,slot.x*(1.0-scale)));
+        }
         let record_index = slot
             .layout_record_index
             .map(|index| index.to_string())
             .unwrap_or_else(|| "-".to_string());
         svg.push_str(&format!(
-            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\" x=\"{:.1}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#111111\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
+            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\" x=\"{:.1}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
             escape_xml(projection.source),
             escape_xml(slot.role),
             slot.block_index,
@@ -487,6 +495,9 @@ pub(crate) fn push_layout_box_text_projection_svg(
             slot.font_size,
             escape_xml(&svg_visual_text(&slot.text))
         ));
+        if advance != slot.font_size {
+            svg.push_str("</g>");
+        }
     }
     svg.push_str("</g>");
 }
