@@ -25,7 +25,12 @@ pub(crate) fn run_text_tokens(mut args: impl Iterator<Item = String>) -> Result<
             }
             DocumentTextElement::InlineText(segment) => {
                 write_stdout_line(&format!(
-                    "inline\t0x{:04x}\t{}",
+                    "{}\t0x{:04x}\t{}",
+                    if segment.is_terminated() {
+                        "inline"
+                    } else {
+                        "truncated-inline"
+                    },
                     segment.selector(),
                     escaped_text(segment.text())
                 ))?;

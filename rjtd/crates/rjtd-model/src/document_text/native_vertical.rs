@@ -7,4 +7,6 @@ pub(crate) use render::*;
 pub use source::{DocumentTatechuyokoCandidate, WritingMode};
 pub(crate) use source::{modern_source_writing_mode, native_tatechuyoko_candidates};
 #[cfg(feature = "rendering")]
-pub(crate) use source::{modern_view_writing_mode, native_tatechuyoko_end};
+pub(crate) use source::{
+    modern_view_writing_mode, native_tatechuyoko_end, view_margin_writing_mode,
+};

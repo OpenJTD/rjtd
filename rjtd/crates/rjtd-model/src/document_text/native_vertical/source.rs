@@ -58,6 +58,12 @@ pub(crate) fn modern_view_writing_mode(styles: &[UnknownStyle]) -> Option<Writin
     let payload = view
         .payload()
         .get(offset..offset.checked_add(margin.payload_len())?)?;
+    view_margin_writing_mode(payload)
+}
+
+/// Direction evidence in the margin payload alone. This does not establish
+/// the full modern view profile, which also requires a valid paper record.
+pub(crate) fn view_margin_writing_mode(payload: &[u8]) -> Option<WritingMode> {
     if payload.get(..2) != Some(&[0, 0xd8]) {
         return None;
     }

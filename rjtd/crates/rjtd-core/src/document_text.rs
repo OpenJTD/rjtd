@@ -1,9 +1,13 @@
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::compressed_document::{
     decompress_just_compressed_document_with_budget, is_just_compressed_document,
 };
-use crate::container::read_cfb_stream;
+use crate::container::{
+    CfbDirectoryEntry, CfbDirectoryEntryKind, inspect_cfb_directory, read_cfb_stream,
+    read_cfb_stream_by_id_with_limit,
+};
 use crate::{DecompressionBudget, Error, ParseLimits, Result};
 
 mod records;
@@ -217,11 +221,19 @@ impl DocumentTextMapKind {
 pub struct InlineTextSegment {
     selector: u16,
     text: String,
+    terminated: bool,
+    ruby_annotation: Option<u16>,
 }
 
 impl InlineTextSegment {
-    fn new(selector: u16, text: String) -> Self {
-        Self { selector, text }
+    /// True if the closing marker was present before the next record or extent.
+    pub fn is_terminated(&self) -> bool {
+        self.terminated
+    }
+
+    /// Selector of an adjacent, delimited reading in an observed ruby pair.
+    pub fn ruby_annotation_selector(&self) -> Option<u16> {
+        self.ruby_annotation
     }
 
     pub fn selector(&self) -> u16 {
@@ -466,25 +478,92 @@ fn read_compressed_or_embedded_document_text(
     data: &[u8],
     budget: &mut DecompressionBudget,
 ) -> Result<DocumentTextPayload> {
-    let stream = match read_cfb_stream(data, COMPRESSED_DOCUMENT_PATH) {
-        Ok(stream) => stream,
-        Err(Error::NotFound(_)) => return read_embedded_document_text(data),
+    let Some(inner_document) = read_compressed_container_with_budget(data, budget)? else {
+        return match single_sheet_payload(data, budget)? {
+            Some(payload) => Ok(payload),
+            None => read_embedded_document_text(data),
+        };
+    };
+    let mut payload = match read_cfb_stream(&inner_document, DOCUMENT_TEXT_PATH) {
+        Ok(bytes) => DocumentTextPayload::new(bytes, None),
+        Err(error @ Error::NotFound(_)) => {
+            single_sheet_payload(&inner_document, budget)?.ok_or(error)?
+        }
         Err(error) => return Err(error),
     };
-
-    if !is_just_compressed_document(&stream) {
-        return read_embedded_document_text(data);
-    }
-
-    let inner_document = decompress_just_compressed_document_with_budget(&stream, budget)?;
-    let bytes = read_cfb_stream(&inner_document, DOCUMENT_TEXT_PATH)?;
-    let mut payload = DocumentTextPayload::new(bytes, None);
     payload.decompressed_container = Some(inner_document);
     Ok(payload)
 }
 
+/// Read a recognized compressed container without requiring a primary body.
+/// Used by the model's sheet inventory with the same LH5 limits as text loading.
+pub fn read_compressed_container_with_budget(
+    data: &[u8],
+    budget: &mut DecompressionBudget,
+) -> Result<Option<Vec<u8>>> {
+    budget.check_input_size(data.len())?;
+    match read_cfb_stream(data, COMPRESSED_DOCUMENT_PATH) {
+        Ok(stream) if is_just_compressed_document(&stream) => {
+            decompress_just_compressed_document_with_budget(&stream, budget).map(Some)
+        }
+        Ok(_) | Err(Error::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Candidate storage suffix only. Neither sheet order nor identity is implied.
+pub fn document_sheet_suffix(path: &str) -> Option<&str> {
+    let suffix = path
+        .strip_prefix("/ObjectSheets/DocSheet/DOCS_")?
+        .strip_suffix(DOCUMENT_TEXT_PATH)?;
+    (!suffix.is_empty() && !suffix.contains('/')).then_some(suffix)
+}
+
+pub(crate) fn sheet_entries(data: &[u8]) -> Result<impl Iterator<Item = CfbDirectoryEntry>> {
+    Ok(inspect_cfb_directory(data)?.into_iter().filter(|entry| {
+        entry.kind() == CfbDirectoryEntryKind::Stream
+            && entry.path().and_then(document_sheet_suffix).is_some()
+    }))
+}
+
+fn single_sheet_payload(
+    data: &[u8],
+    budget: &DecompressionBudget,
+) -> Result<Option<DocumentTextPayload>> {
+    let mut sheets = sheet_entries(data)?;
+    let Some(entry) = sheets.next() else {
+        return Ok(None);
+    };
+    let path = entry
+        .path()
+        .ok_or(Error::Unsupported("missing sheet path"))?;
+    let suffix = document_sheet_suffix(path).ok_or(Error::Unsupported("missing sheet suffix"))?;
+    if sheets.next().is_some()
+        || !suffix
+            .parse::<u32>()
+            .is_ok_and(|id| format!("{id:04}") == suffix)
+    {
+        return Err(Error::Unsupported(
+            "no unique primary document body; select a sheet explicitly",
+        ));
+    }
+    let size = usize::try_from(entry.size())
+        .map_err(|_| Error::InvalidData("sheet stream size exceeds platform range".into()))?;
+    budget.check_stream_size(size)?;
+    let stream = read_cfb_stream_by_id_with_limit(data, entry.id(), size)?;
+    if !stream.is_complete() {
+        return Err(Error::InvalidData(format!(
+            "incomplete sheet stream {path}"
+        )));
+    }
+    sheet_text_range(stream.bytes())?;
+    let mut payload = DocumentTextPayload::new(stream.bytes().to_vec(), None);
+    payload.source_name = path.into();
+    Ok(Some(payload))
+}
+
 pub fn has_embedded_document_text(data: &[u8]) -> bool {
-    embedded_document_text(data).is_some()
+    embedded_fragments(data).next().is_some()
 }
 
 fn read_embedded_document_text(data: &[u8]) -> Result<DocumentTextPayload> {
@@ -492,38 +571,46 @@ fn read_embedded_document_text(data: &[u8]) -> Result<DocumentTextPayload> {
         .ok_or_else(|| Error::NotFound(format!("stream `{DOCUMENT_TEXT_PATH}`")))
 }
 
-fn embedded_document_text(data: &[u8]) -> Option<DocumentTextPayload> {
-    let offsets = find_document_text_magic_offsets(data);
-    let mut bytes = Vec::new();
-    let mut text_parts = Vec::new();
-
-    for (index, start) in offsets.iter().copied().enumerate() {
-        let next_start = offsets.get(index + 1).copied().unwrap_or(data.len());
-        let end = next_start.min(start.saturating_add(EMBEDDED_DOCUMENT_TEXT_MAX_SPAN));
-        if end <= start {
-            continue;
-        }
-        let fragment = &data[start..end];
+/// Share the exact recovery criteria with detection, which only needs the
+/// first usable fragment. Keep just one boundary ahead of the current one.
+fn embedded_fragments(data: &[u8]) -> impl Iterator<Item = (&[u8], String)> {
+    let mut offsets = data
+        .windows(DOCUMENT_TEXT_MAGIC.len())
+        .enumerate()
+        .filter_map(|(offset, window)| (window == DOCUMENT_TEXT_MAGIC).then_some(offset))
+        .peekable();
+    std::iter::from_fn(move || {
+        let start = offsets.next()?;
+        let next = offsets.peek().copied().unwrap_or(data.len());
+        let end = next.min(start.saturating_add(EMBEDDED_DOCUMENT_TEXT_MAX_SPAN));
+        Some(&data[start..end])
+    })
+    .filter_map(|fragment| {
         // A physical-file fragment may cross sector or object boundaries. Its
         // declared logical length cannot safely truncate salvageable text.
         let range = text_segment_range(fragment).map(|range| range.start..fragment.len() / 2);
         let text = clean_embedded_text(&parse_document_text_range(fragment, range).plain_text());
-        if text.trim().is_empty() || text_parts.iter().any(|part| part == &text) {
+        (!text.is_empty()).then_some((fragment, text))
+    })
+}
+
+fn embedded_document_text(data: &[u8]) -> Option<DocumentTextPayload> {
+    let mut seen = HashSet::new();
+    let mut bytes = Vec::new();
+    let mut recovered = String::new();
+    for (fragment, text) in embedded_fragments(data) {
+        if seen.contains(&text) {
             continue;
         }
-
         if !bytes.is_empty() {
             bytes.extend_from_slice(&[0, 0]);
+            recovered.push('\n');
         }
         bytes.extend_from_slice(fragment);
-        text_parts.push(text);
+        recovered.push_str(&text);
+        seen.insert(text);
     }
-
-    if text_parts.is_empty() {
-        None
-    } else {
-        Some(DocumentTextPayload::new(bytes, Some(text_parts.join("\n"))))
-    }
+    (!bytes.is_empty()).then(|| DocumentTextPayload::new(bytes, Some(recovered)))
 }
 
 fn clean_embedded_text(text: &str) -> String {
@@ -594,13 +681,6 @@ fn is_plausible_embedded_character(character: char) -> bool {
         )
 }
 
-fn find_document_text_magic_offsets(data: &[u8]) -> Vec<usize> {
-    data.windows(DOCUMENT_TEXT_MAGIC.len())
-        .enumerate()
-        .filter_map(|(offset, window)| (window == DOCUMENT_TEXT_MAGIC).then_some(offset))
-        .collect()
-}
-
 pub fn extract_document_text(data: &[u8]) -> String {
     parse_document_text(data).plain_text()
 }
@@ -622,6 +702,10 @@ fn has_named_text_segment(data: &[u8]) -> bool {
 /// Read one complete sheet body. Unlike marker-based fragment recovery,
 /// sheet selection requires the entire declared extent in this stream.
 pub fn extract_document_sheet_text(data: &[u8]) -> Result<String> {
+    Ok(parse_document_text_range(data, Some(sheet_text_range(data)?)).plain_text())
+}
+
+fn sheet_text_range(data: &[u8]) -> Result<std::ops::Range<usize>> {
     if !has_named_text_segment(data) {
         return Err(Error::Unsupported(
             "sheet body without a named TextV.01 extent",
@@ -634,7 +718,7 @@ pub fn extract_document_sheet_text(data: &[u8]) -> Result<String> {
             "truncated sheet body text extent".into(),
         ));
     }
-    Ok(parse_document_text_range(data, Some(range)).plain_text())
+    Ok(range)
 }
 
 fn declared_text_range(data: &[u8]) -> Option<std::ops::Range<usize>> {
@@ -958,22 +1042,107 @@ mod tests {
     }
 
     #[test]
-    fn looks_for_a_ruby_annotation_up_to_the_inline_limit() {
-        let text = |length: usize| {
-            let base = "あ".repeat(length);
-            parse_document_text(&text_with_ruby_base(0x0009, &base, &ruby_tail(0x0088)))
-        };
-        let longest = "あ".repeat(SKIPPED_INLINE_MAX_UNITS - 1);
-        assert_eq!(
-            text(SKIPPED_INLINE_MAX_UNITS - 1).plain_text(),
-            format!("一、{longest}の授業")
-        );
-        assert!(
-            text(SKIPPED_INLINE_MAX_UNITS)
-                .elements()
+    fn recovers_long_framed_ruby_without_consuming_the_following_run() {
+        for n in [255, 256, 513, 10_000] {
+            let base = "𠮷".repeat(n);
+            let reading = "よ".repeat(n);
+            let mut tail = ruby_tail(0x0888);
+            tail.splice(11..13, reading.encode_utf16());
+            let bytes = text_with_ruby_base(0x0009, &base, &tail);
+            let map = map_document_text(&bytes);
+            let annotation = map
+                .entries()
                 .iter()
-                .all(|element| !matches!(element, DocumentTextElement::InlineText(_)))
+                .find(|e| e.selector() == Some(0x0888))
+                .unwrap();
+            assert_eq!(annotation.text(), reading);
+            assert_eq!(annotation.unit_end() - annotation.unit_start(), n + 2);
+            assert_eq!(extract_document_text(&bytes), format!("一、{base}の授業"));
+        }
+    }
+
+    #[test]
+    fn a_bare_opener_cannot_consume_a_later_inline_record() {
+        let words = [
+            0x1d, 66, 0x1c, 1, 7, 0, 0, 3, 0x1d, 65, 0x1e, 5, 0, 1, 0x1f, 67,
+        ];
+        let data = text_segment_fixture(&words, 2);
+        assert_eq!(extract_document_text(&data), "AC");
+        assert!(matches!(
+            parse_document_text(&data).elements()[0],
+            DocumentTextElement::ControlBoundary(_)
+        ));
+    }
+
+    #[test]
+    fn a_partial_unicode_reading_does_not_promote_a_ruby_pair() {
+        for damaged in [0xd800, 0xdc00, 0x0000, 0xffff] {
+            let mut tail = ruby_tail(0x88);
+            tail[12] = damaged;
+            let raw = text_with_ruby_base(9, "𠮷\u{fe00}", &tail);
+            let parsed = parse_document_text(&raw);
+            assert_eq!(parsed.plain_text(), "一、𠮷\u{fe00}の授業");
+            assert!(parsed.elements().iter().any(
+                |e| matches!(e, DocumentTextElement::InlineText(s) if s.ruby_annotation_selector().is_none())
+            ));
+            assert!(parsed.elements().iter().any(
+                |e| matches!(e, DocumentTextElement::SkippedInlineText(s) if s.raw_bytes().ends_with(&[damaged.to_be_bytes(), [0, 30]].concat()))
+            ));
+        }
+    }
+
+    #[test]
+    fn identical_framed_inlines_have_distinct_source_offsets() {
+        let pair = text_with_ruby_base(0x0011, "𠮷", &ruby_tail(0x90));
+        let bytes = [pair.as_slice(), pair.as_slice()].concat();
+        let map = map_document_text(&bytes);
+        let entries = map
+            .entries()
+            .iter()
+            .filter(|e| e.selector() == Some(0x11))
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[1].unit_start() - entries[0].unit_start(),
+            pair.len() / 2
         );
+        assert_eq!(entries[0].unit_end() - entries[0].unit_start(), 4);
+        assert_eq!(extract_document_text(&bytes), "一、𠮷の授業一、𠮷の授業");
+    }
+
+    #[test]
+    fn truncated_inline_stops_before_the_next_record_and_never_pairs_across_it() {
+        let mut units = vec![0x1c, 1, 7, 0, 0, 3, 0x1d, 65];
+        units.extend(row_header_words(&[(0x24, vec![1])]));
+        units.push(66);
+        let bytes = text_segment_fixture(&units, 2);
+        let map = map_document_text(&bytes);
+        let inline = map
+            .entries()
+            .iter()
+            .find(|e| e.selector() == Some(3))
+            .unwrap();
+        assert_eq!(inline.text(), "A");
+        assert_eq!(
+            inline.unit_end(),
+            map.records()[0].source_span().unit_start()
+        );
+        let parsed = parse_document_text(&bytes);
+        assert!(parsed.elements().iter().any(
+            |e| matches!(e, DocumentTextElement::InlineText(v) if !v.is_terminated()
+                && v.ruby_annotation_selector().is_none())
+        ));
+        assert_eq!(parsed.plain_text(), "AB");
+    }
+
+    #[test]
+    fn long_unmatched_inline_cannot_borrow_a_later_terminator() {
+        let mut units = vec![0x1c, 1, 7, 0, 0, 9, 0x1d];
+        units.extend(std::iter::repeat_n(65, 400));
+        units.extend([0x1f, 66, 0x1e]);
+        units.extend(ruby_tail(0x88));
+        let bytes = text_segment_fixture(&units, 2);
+        assert_eq!(extract_document_text(&bytes), "B");
     }
 
     #[test]
@@ -1168,6 +1337,35 @@ mod tests {
         assert_eq!(payload.source_name(), EMBEDDED_DOCUMENT_TEXT_PATH);
         assert_eq!(payload.text(), "Note");
         assert!(payload.bytes().starts_with(b"SsmgV.01"));
+    }
+
+    #[test]
+    fn recovers_unique_embedded_fragments_in_first_seen_order() {
+        let fragment = |s: &str| {
+            let mut bytes = b"SsmgV.01\0\x1f".to_vec();
+            bytes.extend(s.encode_utf16().flat_map(u16::to_be_bytes));
+            bytes
+        };
+        let mut input = fragment(" ");
+        assert!(!super::has_embedded_document_text(&input));
+        let mut expected = Vec::new();
+        for i in (0..4096).rev() {
+            let label = format!("行{i:04}");
+            input.extend(fragment(&label));
+            expected.push(label);
+        }
+        // The physical bytes differ but the cleaned values are already present.
+        input.extend(fragment("行4095\r"));
+        input.extend(fragment("行0000"));
+        assert!(super::has_embedded_document_text(&input));
+        let payload = super::embedded_document_text(&input).unwrap();
+        assert_eq!(payload.text(), expected.join("\n"));
+        assert!(payload.bytes().starts_with(&fragment("行4095")));
+        assert!(payload.bytes().ends_with(&fragment("行0000")));
+        assert_eq!(
+            payload.bytes().len(),
+            (fragment("行0000").len() + 2) * expected.len() - 2
+        );
     }
 
     #[test]
