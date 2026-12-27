@@ -159,7 +159,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
         pages,
         layout: sheet.layout,
         boxes,
-        pictures: RecordedPictures::default(),
+        pictures: RecordedPictures::collect(doc, &sheet, &anchors),
         figures: figures::collect(doc, &sheet, &anchors).unwrap_or_default(),
         rules: None,
     })

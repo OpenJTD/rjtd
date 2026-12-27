@@ -72,6 +72,34 @@ fn recorded_report_prefix_and_reflow_preserve_every_paragraph_when_available() {
             let layer = core.get_page_layer_tree(1).unwrap();
             assert!(layer.contains("recorded-frame-text-candidate"));
             assert!(layer.contains("indexed-report-row-candidate"));
+            let svg = core.render_page_svg(1).unwrap();
+            assert_eq!(
+                layer.matches("recordedFrameConnector").count()
+                    + layer.matches("recordedFrameOutline").count(),
+                27
+            );
+            assert_eq!(
+                svg.matches("rjtd-recorded-connector").count()
+                    + svg.matches("rjtd-recorded-outline").count(),
+                27
+            );
+            assert!(
+                !core
+                    .render_page_svg(0)
+                    .unwrap()
+                    .contains("rjtd-title-rounded-frame")
+            );
+            for (page, paths) in [(0, 1), (2, 0), (9, 4), (10, 4), (11, 4), (12, 0)] {
+                assert_eq!(
+                    core.render_page_svg(page)
+                        .unwrap()
+                        .matches("rjtd-recorded-outline")
+                        .count(),
+                    paths,
+                    "page {}",
+                    page + 1
+                );
+            }
             let mut stale = core.document().clone();
             stale.metadata.saved_logical_pages = Some(count - 1);
             assert!(legacy_pages(&stale, WritingMode::Horizontal).is_none());

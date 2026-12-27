@@ -211,6 +211,13 @@ fn frame_at(doc: &Document, id: u16) -> Option<&ObjectFrameRecordCandidate> {
 }
 
 fn checked_frame(frame: &ObjectFrameRecordCandidate) -> Option<&ObjectFrameRecordCandidate> {
+    if read_be16_at(frame.raw_bytes(), 26)? != 0 || read_be16_at(frame.raw_bytes(), 30)? != 0 {
+        return None;
+    }
+    frame_record(frame)
+}
+
+fn frame_record(frame: &ObjectFrameRecordCandidate) -> Option<&ObjectFrameRecordCandidate> {
     (frame.record_kind() == 0x102
         && frame.declared_record_bytes() == 56
         && frame.record_len() == 60
@@ -218,7 +225,7 @@ fn checked_frame(frame: &ObjectFrameRecordCandidate) -> Option<&ObjectFrameRecor
         && read_be16_at(frame.raw_bytes(), 10)? == 0
         && frame.width() != 0
         && frame.height() != 0
-        && [26, 30, 34, 38]
+        && [34, 38]
             .into_iter()
             .all(|i| read_be16_at(frame.raw_bytes(), i) == Some(0)))
     .then_some(frame)

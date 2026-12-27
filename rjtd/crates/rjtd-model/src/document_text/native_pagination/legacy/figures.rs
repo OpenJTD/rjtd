@@ -1,6 +1,7 @@
 //! Bind checked FDM geometry to its recorded paragraph or text frame. Figure
 //! slots are local to one storage, while frame IDs are document-wide.
 use super::*;
+mod grouped;
 mod outline;
 
 pub(super) type PageFigures = BTreeMap<usize, Vec<Figure>>;
@@ -10,12 +11,13 @@ pub(super) struct Figure {
     id: u16,
     slot: usize,
     stream: usize,
+    grouped: bool,
     shape: Shape,
 }
 
 #[derive(Debug, Clone)]
 enum Shape {
-    Line([f32; 4]),
+    Line([f32; 4], f32),
     Outline(outline::Outline),
 }
 
@@ -88,13 +90,16 @@ pub(super) fn collect(
     if !tail.is_empty() || rows.is_empty() || sources.next().is_some() {
         return None;
     }
-    // Frame word 6 is a permutation across all kinds of objects. The
-    // Figure table follows physical type-4 rows, not that permutation.
+    // The Figure table follows physical type-4 rows. In grouped files
+    // IDs may be sparse and word 6 can be shared by a frame and a drawing.
     let all = doc.object_frame_records();
-    let serials = all.iter().map(|f| f.object_type()).collect::<BTreeSet<_>>();
-    if serials.len() != all.len() || !serials.into_iter().map(usize::from).eq(1..=all.len()) {
+    let ids = all.iter().map(|f| f.object_id()).collect::<BTreeSet<_>>();
+    if ids.len() != all.len() {
         return None;
     }
+    let serials = all.iter().map(|f| f.object_type()).collect::<BTreeSet<_>>();
+    let flat_serials =
+        serials.len() == all.len() && serials.into_iter().map(usize::from).eq(1..=all.len());
     let frames = doc
         .object_frame_records()
         .iter()
@@ -117,25 +122,32 @@ pub(super) fn collect(
         }
     }
     let mut seen = BTreeSet::new();
+    let main_groups = vectors
+        .get("/FigureData/main_data/FDMVector")
+        .map(|(_, v)| v.fdm_index_entry_candidates())
+        .filter(|e| e.first().is_some_and(|x| x.group_slot().is_some()));
     let mut result = PageFigures::new();
     for (f, row) in frames.into_iter().zip(rows) {
         let id = f.object_id();
-        let frame = frame_at(doc, id)?;
-        if frame.row_index() != f.row_index()
-            || row[..6] != [6, 1, 0, 12, 0, 0]
-            || read_be16_at(row, 10)? != 1
-            || read_be16_at(row, 14)? != 0x100
-        {
+        if row[..6] != [6, 1, 0, 12, 0, 0] || read_be16_at(row, 14)? != 0x100 {
             return None;
         }
+        let group = read_be16_at(row, 10)?;
         let owner = match (read_be16_at(row, 6)?, read_be16_at(row, 8)?) {
-            (0, 0) => None,
-            (parent, 1) => Some(parent),
+            (page, 0) if page.checked_add(1)? == group => None,
+            (parent, 1) if group == 1 => Some(parent),
             _ => return None,
         };
-        let slot = usize::from(read_be16_at(row, 12)?);
-        if !seen.insert((owner, slot)) {
+        let local = read_be16_at(row, 12)?;
+        let slot = usize::from(local);
+        if !seen.insert((owner, group, slot)) {
             return None;
+        }
+        // A nested flat index addresses a separate layout storage. Its
+        // origin can lie outside the owning box. Reject that projection
+        // independently of the checked main page groups.
+        if main_groups.is_some() && owner.is_some() {
+            continue;
         }
         let a = owners.get(&id)?;
         if a.parent != owner {
@@ -144,15 +156,44 @@ pub(super) fn collect(
         let folder = owner.map_or_else(|| "main_data".to_owned(), |p| format!("layout_data {p}"));
         let base = format!("/FigureData/{folder}");
         let &(stream, v) = vectors.get(format!("{base}/FDMVector").as_str())?;
-        let entry = v.fdm_index_entry_candidates().get(slot)?;
-        if entry.row_index() != slot
+        let entries = v.fdm_index_entry_candidates();
+        let grouped = entries.first()?.group_slot().is_some();
+        let index = if grouped {
+            if owner.is_some() || usize::from(group) != a.page {
+                return None;
+            }
+            entries
+                .binary_search_by_key(&Some((group, local)), |e| e.group_slot())
+                .ok()?
+        } else {
+            if group != 1 || !flat_serials || frame_at(doc, id)?.row_index() != f.row_index() {
+                return None;
+            }
+            slot
+        };
+        let entry = entries.get(index)?;
+        if entry.row_index() != index
             || entry.index_path() != format!("{base}/FDMIndex")
             || entry.vector_path() != v.path()
+            || !entry.valid_vector_offset()
         {
             return None;
         }
-        if !entry.valid_vector_offset() {
-            return None;
+        if grouped {
+            let Some(shapes) = grouped::project(doc, sheet, f, a, v, entry) else {
+                continue;
+            };
+            result
+                .entry(a.page)
+                .or_default()
+                .extend(shapes.into_iter().map(|shape| Figure {
+                    id,
+                    slot,
+                    stream,
+                    grouped,
+                    shape,
+                }));
+            continue;
         }
         if entry.kind() != 0x100 {
             let b = entry.bbox();
@@ -172,7 +213,10 @@ pub(super) fn collect(
             return None;
         }
         let shape = if entry.kind() == 0x100 {
-            Shape::Line(points(v, entry, sheet.frame_bounds(f, a)?)?)
+            Shape::Line(
+                points(v, entry, sheet.frame_bounds(f, a)?)?,
+                hundredth_millimeters_to_css_px(20),
+            )
         } else {
             let Some(mark) = outline::project(v, entry, sheet.frame_bounds(f, a)?) else {
                 continue;
@@ -183,8 +227,14 @@ pub(super) fn collect(
             id,
             slot,
             stream,
+            grouped,
             shape,
         });
+    }
+    if let Some(entries) = main_groups
+        && entries.len() != seen.iter().filter(|(owner, _, _)| owner.is_none()).count()
+    {
+        return None;
     }
     Some(result)
 }
@@ -196,30 +246,35 @@ impl DocumentCore {
             .and_then(|l| l.figures.get(&page))
             .map_or(&[], Vec::as_slice)
     }
+    pub(crate) fn has_grouped_figures(&self) -> bool {
+        self.recorded_layout
+            .as_ref()
+            .is_some_and(|l| l.figures.values().flatten().any(|f| f.grouped))
+    }
     pub(crate) fn push_recorded_figures_svg(&self, out: &mut String, page: usize) {
-        let pen = hundredth_millimeters_to_css_px(20);
         for line in self.figures_on(page) {
-            let [x1, y1, x2, y2] = match &line.shape {
-                Shape::Line(p) => *p,
+            let reference = !line.grouped;
+            let ([x1, y1, x2, y2], pen) = match &line.shape {
+                Shape::Line(p, pen) => (*p, *pen),
                 Shape::Outline(mark) => {
-                    out.push_str(&format!(r##"<path class="rjtd-recorded-outline" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="true" d="{}" fill="{}" stroke="#000000" stroke-width="{:.3}"/>"##,line.id,line.stream,line.slot,mark.d,mark.fill.as_deref().unwrap_or("none"),mark.pen));
+                    out.push_str(&format!(r##"<path class="rjtd-recorded-outline" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="{reference}" d="{}" fill="{}" stroke="#000000" stroke-width="{:.3}"/>"##,line.id,line.stream,line.slot,mark.d,mark.fill.as_deref().unwrap_or("none"),mark.pen));
                     continue;
                 }
             };
-            out.push_str(&format!(r##"<line class="rjtd-recorded-connector" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="true" x1="{x1:.3}" y1="{y1:.3}" x2="{x2:.3}" y2="{y2:.3}" stroke="#000000" stroke-width="{pen:.3}"/>"##,line.id,line.stream,line.slot));
+            out.push_str(&format!(r##"<line class="rjtd-recorded-connector" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="{reference}" x1="{x1:.3}" y1="{y1:.3}" x2="{x2:.3}" y2="{y2:.3}" stroke="#000000" stroke-width="{pen:.3}"/>"##,line.id,line.stream,line.slot));
         }
     }
     pub(crate) fn push_recorded_figures_layer(&self, layers: &mut PageLayerOutput, page: usize) {
-        let pen = hundredth_millimeters_to_css_px(20);
         for line in self.figures_on(page) {
-            let [x1, y1, x2, y2] = match &line.shape {
-                Shape::Line(p) => *p,
+            let reference = !line.grouped;
+            let ([x1, y1, x2, y2], pen) = match &line.shape {
+                Shape::Line(p, pen) => (*p, *pen),
                 Shape::Outline(mark) => {
-                    layers.push(|out|out.push_str(&format!(r##"{{"type":"path","projectionKind":"recordedFrameOutline","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":true,"d":{},"fillColor":{},"strokeColor":"#000000","strokeWidth":{:.3}}}"##,line.id,line.stream,line.slot,json_string(&mark.d),mark.fill.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.pen)));
+                    layers.push(|out|out.push_str(&format!(r##"{{"type":"path","projectionKind":"recordedFrameOutline","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":{reference},"d":{},"fillColor":{},"strokeColor":"#000000","strokeWidth":{:.3}}}"##,line.id,line.stream,line.slot,json_string(&mark.d),mark.fill.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.pen)));
                     continue;
                 }
             };
-            layers.push(|out|out.push_str(&format!(r##"{{"type":"line","projectionKind":"recordedFrameConnector","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":true,"visible":true,"x1":{x1:.3},"y1":{y1:.3},"x2":{x2:.3},"y2":{y2:.3},"strokeColor":"#000000","strokeWidth":{pen:.3}}}"##,line.id,line.stream,line.slot)));
+            layers.push(|out|out.push_str(&format!(r##"{{"type":"line","projectionKind":"recordedFrameConnector","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":{reference},"visible":true,"x1":{x1:.3},"y1":{y1:.3},"x2":{x2:.3},"y2":{y2:.3},"strokeColor":"#000000","strokeWidth":{pen:.3}}}"##,line.id,line.stream,line.slot)));
         }
     }
 }

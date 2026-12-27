@@ -1915,14 +1915,15 @@ pub(super) fn layout_box_record_origin_pt(record: &LayoutBoxRecordCandidate) -> 
         .map(|value| f32::from(value) * (2.0 / 3.0))
 }
 
-// The old title-frame heuristic also matches some picture records. A verified
-// image binding owns its frame even when it is anchored to a later page.
+// The old title-frame heuristic also matches pictures and drawings. A verified
+// object binding owns its frame even when it is anchored to a later page.
 fn rendered_page_frames(
     core: &DocumentCore,
     layout: PageLayout,
     page_number: usize,
 ) -> Option<PageFrameProjection> {
-    if core.has_paired_grid() && core.has_recorded_boxes() {
+    // Grouped frames use the purported title type as a serial number.
+    if core.has_grouped_figures() || (core.has_paired_grid() && core.has_recorded_boxes()) {
         return None;
     }
     let mut projection = page_frame_projection(&core.document, layout, page_number)?;
