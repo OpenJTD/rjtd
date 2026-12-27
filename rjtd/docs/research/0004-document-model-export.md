@@ -18,6 +18,13 @@ method and TXT export write one newline per model paragraph. They share
 its base once. Unknown objects stay in the model without added text. The CLI
 `cat` command projects the source text stream and keeps its own line breaks.
 
+HTML emits `ruby` and `rt` for the [observed pairs](0003-document-text.md)
+and requests under-placement for the below-base variants. For the single
+linked footnote profile, the reference must match exactly one current text
+run by both marker and source range. The exporter links that reference to
+an escaped note after the body. This reading order does not establish the
+printed page, bottom area or separator. Unbound notes remain source evidence.
+
 ## Reproduction Entry Points
 
 From the repository root, build the CLI with `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli`. Use an input whose analysis and disclosure are
@@ -305,7 +312,7 @@ For PDF regression coverage, `rjtd-export` includes a conditional local-sample s
 
 - Paragraphs are derived from extracted newlines, not decoded JTD paragraph records.
 - Style streams are preserved as raw named `UnknownStyle` data, but style IDs are not attached to paragraphs or text runs yet.
-- Only the observed ruby base/phonetic annotation pair is represented as structured `Inline::Ruby` model data; broader ruby/style semantics are not decoded yet.
+- The observed complete pairs become `Inline::Ruby`. Broader ruby and style semantics remain unresolved.
 - JTTC `JustCompressedDocument` support is limited to the observed single-member `-lh5-` profile.
 - Embedded document text source boundaries are heuristic.
 
@@ -313,7 +320,7 @@ For PDF regression coverage, `rjtd-export` includes a conditional local-sample s
 
 - Decode paragraph and inline record boundaries in `/DocumentText`.
 - Decode the preserved style streams and attach style references to paragraphs and text runs.
-- Decode the remaining ruby/style controls beyond the currently observed base/phonetic pair.
+- Decode the remaining ruby and style controls beyond the observed pairs.
 - Interpret `.jttc` template/control-heavy `DocumentText` as model content instead of blank paragraphs.
 - Replace embedded `/EmbeddedDocumentText` synthesis with proper object/stream ownership.
 - Add stable expected JSON fixtures when redistributable samples are available.

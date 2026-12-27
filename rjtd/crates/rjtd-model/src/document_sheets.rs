@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 
 use rjtd_core::container::{CfbDirectoryEntry, CfbDirectoryEntryKind, CfbStreamSnapshot};
-use rjtd_core::document_text::{DOCUMENT_TEXT_PATH, extract_document_sheet_text};
+use rjtd_core::document_text::{
+    DOCUMENT_TEXT_PATH, document_sheet_suffix, extract_document_sheet_text,
+    read_compressed_container_with_budget,
+};
 use rjtd_core::{Error, ParseLimits, ResourceBudget, Result};
 
 use crate::{Document, SourceContainer};
 
-const SHEET_STORAGE: &str = "/ObjectSheets/DocSheet/";
 const ITEM_INFO: &str = "/ObjectSheets/DocSheet/DocItemInfo";
 const METADATA_PATHS: [&str; 4] = [
     "/ObjectSheets/SheetInfo",
@@ -79,6 +81,30 @@ impl DocumentSheetCandidate<'_> {
 }
 
 impl Document {
+    /// Open the original containers for explicit sheet inventory and extraction.
+    /// No primary body, page layout or UI order is selected. This also works
+    /// when several nested bodies exist and the root stream is absent.
+    pub fn open_sheet_archive_with_limits(data: &[u8], limits: ParseLimits) -> Result<Self> {
+        let mut budget = limits.resource_budget();
+        budget.check_input_size(data.len())?;
+        crate::reserve_and_verify_cfb_streams(data, &mut budget)?;
+        let entries = rjtd_core::container::inspect_cfb_directory(data)?;
+        let has_root = entries.iter().any(|e| {
+            e.kind() == CfbDirectoryEntryKind::Stream && e.path() == Some(DOCUMENT_TEXT_PATH)
+        });
+        let inner = if has_root {
+            None
+        } else {
+            read_compressed_container_with_budget(data, budget.decompression_budget_mut())?
+        };
+        if let Some(bytes) = &inner {
+            crate::reserve_and_verify_cfb_streams(bytes, &mut budget)?;
+        }
+        let mut doc = Self::default();
+        doc.retain_original_containers(data, inner);
+        Ok(doc)
+    }
+
     /// Discovers source bodies without inferring UI order or adding them to the
     /// primary document text. Entries are ordered by container and CFB path.
     pub fn document_sheets(&self) -> Result<DocumentSheetInventory<'_>> {
@@ -101,7 +127,7 @@ impl Document {
                 let Some(path) = entry.path() else { continue };
                 if path != DOCUMENT_TEXT_PATH
                     && !METADATA_PATHS.contains(&path)
-                    && sheet_suffix(path).is_none()
+                    && document_sheet_suffix(path).is_none()
                 {
                     continue;
                 }
@@ -133,7 +159,7 @@ impl Document {
             inventory
                 .sheets
                 .extend(streams.into_iter().map(|(path, body)| {
-                    let storage_id_candidate = sheet_suffix(path).and_then(|suffix| {
+                    let storage_id_candidate = document_sheet_suffix(path).and_then(|suffix| {
                         let id = suffix.parse::<u32>().ok()?;
                         (format!("{id:04}") == suffix).then_some(id)
                     });
@@ -149,14 +175,6 @@ impl Document {
         }
         Ok(inventory)
     }
-}
-
-fn sheet_suffix(path: &str) -> Option<&str> {
-    let storage = path
-        .strip_prefix(SHEET_STORAGE)?
-        .strip_suffix(DOCUMENT_TEXT_PATH)?;
-    let suffix = storage.strip_prefix("DOCS_")?;
-    (!suffix.is_empty() && !suffix.contains('/')).then_some(suffix)
 }
 
 fn read_complete_stream(

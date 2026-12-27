@@ -630,6 +630,43 @@ fn promotes_ruby_base_and_annotation_to_structured_inline() {
 }
 
 #[test]
+fn ruby_pairs_keep_the_observed_selector_and_the_original_reading() {
+    for (base, reading) in [(1u16, 0x80u16), (3, 0x82), (9, 0x88), (0x11, 0x90)] {
+        for selector in [reading, reading + 0x800] {
+            let raw = ruby_with_selectors(base, selector);
+            let parsed = rjtd_core::document_text::parse_document_text(&raw);
+            let document = Document::from_document_text(&parsed);
+            assert_eq!(document.plain_text(), "一、午后の授業\n");
+            let Block::Paragraph(para) = &document.blocks()[0] else {
+                unreachable!()
+            };
+            assert_ruby_inline(&para.inlines()[1], "午后", "ごご");
+            let Inline::Ruby(ruby) = &para.inlines()[1] else {
+                unreachable!()
+            };
+            assert_eq!(ruby.annotation_selector(), selector);
+            assert_eq!(ruby.annotation_source().payload(), &raw[34..54]);
+        }
+    }
+}
+
+#[test]
+fn mismatched_and_incomplete_annotations_stay_opaque() {
+    let mut broken = document_text_with_ruby();
+    broken[55] = 0;
+    for raw in [ruby_with_selectors(3, 0x0088), broken] {
+        let parsed = rjtd_core::document_text::parse_document_text(&raw);
+        let document = Document::from_document_text(&parsed);
+        assert_eq!(document.plain_text(), "一、午后の授業\n");
+        assert_eq!(document.unknown_objects().len(), 1);
+        let Block::Paragraph(para) = &document.blocks()[0] else {
+            unreachable!()
+        };
+        assert_text_inline(&para.inlines()[1], "午后");
+    }
+}
+
+#[test]
 #[cfg(feature = "rendering")]
 fn parser_keeps_ruby_base_source_spans_when_promoting_text_runs() {
     let raw = document_text_with_ruby();
@@ -1338,6 +1375,134 @@ pub(super) fn document_text_fixture() -> Vec<u8> {
 
 #[test]
 #[cfg(feature = "rendering")]
+fn horizontal_ruby_anchors_and_side_follow_the_paired_selector() {
+    for (base, reading, anchor) in [
+        (1, 0x80, "start"),
+        (3, 0x82, "middle"),
+        (9, 0x88, "middle"),
+        (0x11, 0x90, "end"),
+    ] {
+        for side in [0, 0x800] {
+            let raw = ruby_with_selectors(base, reading + side);
+            let doc = parse_document(&cfb_with_document_text(raw)).unwrap();
+            let core = DocumentCore::from_document(doc);
+            let svg = core.render_page_svg(0).unwrap();
+            let run = |class: &str| {
+                svg.split("<text ")
+                    .find(|r| r.starts_with(class))
+                    .unwrap()
+                    .split('>')
+                    .next()
+                    .unwrap()
+            };
+            let ruby = run("class=\"rjtd-ruby\"");
+            assert!(ruby.contains(&format!("text-anchor=\"{anchor}\"")));
+            let y = |tag: &str| {
+                tag.split(" y=\"")
+                    .nth(1)
+                    .unwrap()
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .parse::<f32>()
+                    .unwrap()
+            };
+            let base_y = y(run("class=\"rjtd-text\""));
+            assert!(if side == 0 {
+                y(ruby) < base_y
+            } else {
+                y(ruby) > base_y
+            });
+            assert_eq!(svg.matches(">ごご</text>").count(), 1);
+            let layer = core.get_page_layer_tree(0).unwrap();
+            assert!(layer.contains(&format!(
+                "\"rubySelector\":{},\"rubyGeometryDecoded\":false",
+                reading + side
+            )));
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "rendering")]
+fn a_break_after_ruby_stays_after_its_visible_base() {
+    let mut raw = ruby_with_selectors(9, 0x888);
+    let before_suffix = raw.len() - "の授業".encode_utf16().count() * 2;
+    raw.splice(before_suffix..before_suffix, [0, 12, 0, 31]);
+    let doc = parse_document(&cfb_with_document_text(raw)).unwrap();
+    assert_eq!(projected_page_breaks(&doc).get(&0), Some(&vec![4]));
+    let core = DocumentCore::from_document(doc);
+    assert_eq!(core.page_count(), 2);
+    assert_eq!(core.page_text_lines(0).unwrap()[0].text(), "一、午后");
+    assert_eq!(core.page_text_lines(1).unwrap()[0].text(), "の授業");
+    assert!(core.render_page_svg(0).unwrap().contains(">ごご</text>"));
+    assert!(!core.render_page_svg(1).unwrap().contains(">ごご</text>"));
+}
+
+#[test]
+#[cfg(feature = "rendering")]
+fn trailing_line_and_page_controls_do_not_create_an_extra_page() {
+    let mode = WritingMode::Horizontal;
+    let layout = PageLayout::default();
+    let full = "X".repeat(layout.lines_per_page(mode) * layout.wrap_columns(mode));
+    for body in ["本文", full.as_str()] {
+        for suffix in ["\n\n", "\r\n", "\u{c}", "\u{c}\u{1f}\n", "\u{c}\u{1f}次"] {
+            let raw = document_text_fixture_for(&format!("{body}{suffix}"));
+            let doc = parse_document(&cfb_with_document_text(raw)).unwrap();
+            let pages = paginate_document_text(&doc, layout, mode);
+            let shape = page_construction_shape(&doc, layout, mode).unwrap();
+            assert_eq!(shape.pages, pages.len());
+            assert_eq!(shape.lines, pages.iter().map(Vec::len).sum());
+            assert_eq!(pages.len(), if suffix.ends_with('次') { 2 } else { 1 });
+            assert_eq!(
+                pages[0].iter().map(PageTextLine::text).collect::<String>(),
+                body
+            );
+            if suffix.ends_with('次') {
+                assert_eq!(pages[1][0].text(), "次");
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "rendering")]
+fn exact_page_fill_trims_only_a_generated_spacer() {
+    let mode = WritingMode::Horizontal;
+    let layout = PageLayout::default();
+    let count = layout.lines_per_page(mode);
+    let width = layout.wrap_columns(mode);
+    let body = "X".repeat(count * width);
+    for (suffix, expected_pages) in [("", 1), ("X", 2)] {
+        let document = Document::from_plain_text(&format!("{body}{suffix}"));
+        let shape = page_construction_shape(&document, layout, mode).unwrap();
+        let pages = paginate_document_text(&document, layout, mode);
+        assert_eq!(pages.len(), expected_pages);
+        assert_eq!(pages.len(), shape.pages);
+        assert_eq!(pages.iter().map(Vec::len).sum::<usize>(), shape.lines);
+        assert_eq!(pages[0].len(), count);
+    }
+    let document = Document::new(
+        Metadata::default(),
+        vec![
+            Block::Paragraph(Paragraph::from_text(body)),
+            Block::Paragraph(Paragraph::from_text("")),
+        ],
+    );
+    let pages = paginate_document_text(&document, layout, mode);
+    assert_eq!(pages.len(), 2);
+    assert!(
+        pages[1]
+            .iter()
+            .any(|line| line.paragraph_index() == Some(1))
+    );
+    let shape = page_construction_shape(&document, layout, mode).unwrap();
+    assert_eq!(shape.pages, 2);
+    assert_eq!(shape.lines, pages.iter().map(Vec::len).sum());
+}
+
+#[test]
+#[cfg(feature = "rendering")]
 fn page_output_preflight_matches_standard_pagination_shape() {
     let documents = [
         Document::from_plain_text(""),
@@ -1656,13 +1821,17 @@ pub(super) fn document_text_with_skipped_inline() -> Vec<u8> {
 }
 
 pub(super) fn document_text_with_ruby() -> Vec<u8> {
+    ruby_with_selectors(3, 0x82)
+}
+
+fn ruby_with_selectors(base: u16, reading: u16) -> Vec<u8> {
     let mut bytes = vec![0x00, 0x1f];
     for unit in "一、".encode_utf16() {
         bytes.extend_from_slice(&unit.to_be_bytes());
     }
     extend_units(
         &mut bytes,
-        &[0x001c, 0x0001, 0x0007, 0x0000, 0x0000, 0x0003, 0x001d],
+        &[0x001c, 0x0001, 0x0007, 0x0000, 0x0000, base, 0x001d],
     );
     for unit in "午后".encode_utf16() {
         bytes.extend_from_slice(&unit.to_be_bytes());
@@ -1670,7 +1839,7 @@ pub(super) fn document_text_with_ruby() -> Vec<u8> {
     extend_units(&mut bytes, &[0x001e, 0x0005, 0x0000, 0x0001, 0x001f]);
     extend_units(
         &mut bytes,
-        &[0x001c, 0x0001, 0x0007, 0x0000, 0x0001, 0x0082, 0x001d],
+        &[0x001c, 0x0001, 0x0007, 0x0000, 0x0001, reading, 0x001d],
     );
     for unit in "ごご".encode_utf16() {
         bytes.extend_from_slice(&unit.to_be_bytes());

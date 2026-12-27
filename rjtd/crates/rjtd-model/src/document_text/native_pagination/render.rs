@@ -8,6 +8,7 @@ pub(crate) struct NativePageLinePlan {
     paragraph: Option<usize>,
     start: usize,
     end: usize,
+    fullwidth: bool,
 }
 
 pub(crate) fn native_page_line_plan(
@@ -44,8 +45,18 @@ pub(crate) fn native_page_line_plan(
     if has_rules && !native_rule_grid_admitted(document, layout, writing_mode) {
         return None;
     }
+    let mut groups = Vec::new();
     let mut event_index = 0;
     while let Some(event) = flow.events().get(event_index) {
+        if !has_rules
+            && !writing_mode.is_vertical()
+            && let Some(group) = flow.events().get(event_index..event_index + 9)
+            && grouped_ruby_events(group)
+        {
+            groups.push(group);
+            event_index += group.len();
+            continue;
+        }
         if let Some(end) = native_tatechuyoko_end(&tatechuyoko, event.unit_start()) {
             while flow
                 .events()
@@ -105,14 +116,48 @@ pub(crate) fn native_page_line_plan(
         }
         event_index += 1;
     }
-    let runs = native_page_source_runs(document)?;
+    let runs = source_runs(document, !groups.is_empty())?;
     let resolver = document_text_style_resolver(document)?;
     let default_font = document_default_font_size_px(document)?;
+    let intervals = native_page_source_intervals(document)?;
+    // The matched plain control has a single text event and saved full
+    // rows. Never apply its advances to arbitrary horizontal text.
+    let columns = (layout.body_width_px() / default_font).floor() as usize;
+    let plain_grid = matches!(flow.events(), [e] if e.kind() == DocumentTextFlowKind::Text
+        && !e.text().contains('\n'))
+        && intervals.len() > 1
+        && intervals[..intervals.len() - 1]
+            .iter()
+            .all(|r| r.unit_end - r.unit_start == columns);
+    let mut fullwidth = (!groups.is_empty() || plain_grid)
+        && !writing_mode.is_vertical()
+        && sections.is_none()
+        && fields.is_empty()
+        && tatechuyoko.is_empty()
+        && raw_stream_bytes(document, "/LineMark").is_some_and(|s| s.starts_with(&[9, 0x15]))
+        && document.character_spacing_percent_candidate().is_none()
+        && crate::document_text_text_style::document_view_style_payload(document, 0x1002)
+            .and_then(view_margin_writing_mode)
+            == Some(WritingMode::Horizontal);
     for (_, _, span, text) in &runs {
         let visible_span = native_rule_visible_span(text, span);
-        document_text_font_size(&resolver, &visible_span, Some(default_font))?;
+        let font = document_text_font_size(&resolver, &visible_span, Some(default_font))?;
+        if fullwidth {
+            fullwidth = font.px == default_font
+                && text.chars().all(
+                    |c| matches!(c as u32, 0x3041..=0x3096 | 0x30a1..=0x30fa | 0x3400..=0x9fff),
+                )
+                && document_text_character_style(document, &resolver, &visible_span)
+                    .script
+                    .is_none();
+        }
     }
-    let intervals = native_page_source_intervals(document)?;
+    if !groups.is_empty() {
+        if !fullwidth {
+            return None;
+        }
+        verify_fullwidth_rows(document, &groups, &intervals, &resolver)?;
+    }
     let mut plan = Vec::with_capacity(intervals.len());
     let mut previous_page = 0;
     for (expected_record, interval) in intervals.iter().enumerate() {
@@ -132,9 +177,61 @@ pub(crate) fn native_page_line_plan(
             paragraph: source.paragraph,
             start: source.start,
             end: source.end,
+            fullwidth,
         });
     }
     Some(plan)
+}
+
+/// Require each whole group to match one saved row and its current model base.
+/// This profile has no rule grid, fields, other record types or styled readings.
+fn verify_fullwidth_rows(
+    document: &Document,
+    groups: &[&[DocumentTextFlowEvent]],
+    intervals: &[ShanaiLanLineMarkInterval],
+    resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
+) -> Option<()> {
+    let events = document.document_text_flow()?.events();
+    if events
+        .iter()
+        .filter(|e| e.kind() != DocumentTextFlowKind::Text)
+        .count()
+        != groups.len() * 9
+    {
+        return None;
+    }
+    let mut ruby = document
+        .blocks()
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph(p) => Some(p.inlines()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|i| match i {
+            Inline::Ruby(r) => Some(r),
+            _ => None,
+        });
+    for group in groups {
+        let base = &group[3];
+        let reading = &group[7];
+        let r = ruby.next()?;
+        let row = intervals.partition_point(|i| i.unit_end <= group[0].unit_start());
+        let interval = intervals.get(row)?;
+        if interval.unit_start > group[0].unit_start()
+            || interval.unit_end < group[8].unit_end()
+            || base.text().is_empty()
+            || !native_rule_text_supported(base.text())
+            || r.base_text() != base.text()
+            || r.annotation_text() != reading.text()
+            || Some(r.annotation_selector()) != reading.selector()
+            || r.base_source_span()?.unit_start() != base.unit_start() + 1
+            || !plain_ruby_reading(resolver, reading)
+        {
+            return None;
+        }
+    }
+    ruby.next().is_none().then_some(())
 }
 
 pub(crate) fn native_page_output_shape(plan: &[NativePageLinePlan]) -> PageOutputShape {
@@ -150,7 +247,7 @@ pub(crate) fn native_pages_from_plan(
 ) -> Vec<Vec<PageTextLine>> {
     let mut pages = vec![Vec::new(); native_page_output_shape(plan).pages];
     let paragraphs = document_paragraph_texts(document);
-    for entry in plan {
+    for (index, entry) in plan.iter().enumerate() {
         let text = entry
             .paragraph
             .and_then(|index| paragraphs.get(index))
@@ -158,6 +255,12 @@ pub(crate) fn native_pages_from_plan(
             .unwrap_or_default();
         let mut line = PageTextLine::new(text, entry.paragraph, entry.start, entry.end);
         line.native_line_mark_index = Some(entry.record);
+        if entry.fullwidth && entry.paragraph.is_some() {
+            line.fullwidth_row_continues =
+                Some(plan.get(index + 1).is_some_and(|next| {
+                    next.paragraph == entry.paragraph && next.start == entry.end
+                }));
+        }
         pages[entry.page].push(line);
     }
     pages

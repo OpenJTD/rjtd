@@ -204,12 +204,13 @@ pub(crate) fn render_text_page_svg(
                 if let Some(annotation) = &fragment.ruby_annotation {
                     push_svg_ruby_annotation(
                         &mut svg,
-                        x + (APP_FONT_SIZE_PX * 0.72),
+                        x + (APP_FONT_SIZE_PX * if annotation.below { -0.72 } else { 0.72 }),
                         y,
                         &font_family,
                         annotation,
                         true,
                         None,
+                        0.0,
                     );
                 }
                 y += if let Some(column) = line.recorded_column {
@@ -287,6 +288,8 @@ pub(crate) fn render_text_page_svg(
             let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
                 text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
             });
+            let fullwidth_row = FullwidthRow::fit(line, layout, line_font_size, &fragments);
+            let baseline_raise = fullwidth_row.map_or(0.0, |row| row.baseline_raise);
             for mut fragment in fragments {
                 apply_print_date(&mut fragment, &fields, print_date);
                 let field = fragment
@@ -330,9 +333,10 @@ pub(crate) fn render_text_page_svg(
                 // The PDF pass measures glyphs in the text node's local
                 // coordinates, before its enclosing scale. Fit those glyphs
                 // into the grid rather than moving the following run.
-                let (width, scale) = if let Some(slot) =
-                    line.recorded_slot.filter(|s| s.has_grid_advance())
-                {
+                character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
+                let (width, scale) = if let Some(run) = character_style.fullwidth_row {
+                    (run.width, 1.0)
+                } else if let Some(slot) = line.recorded_slot.filter(|s| s.has_grid_advance()) {
                     let ems = text_display_column_width(&fragment.text) as f32 * 0.5;
                     let width = ems * slot.advance_px(font_size);
                     let scale = width / measured.unwrap_or(ems * font_size);
@@ -385,8 +389,8 @@ pub(crate) fn render_text_page_svg(
                 push_svg_text_run(
                     &mut svg,
                     "rjtd-text",
-                    x,
-                    baseline,
+                    x + character_style.fullwidth_row.map_or(0.0, |r| r.inset),
+                    baseline - baseline_raise,
                     run_font_family,
                     font_size,
                     fill_color,
@@ -402,8 +406,13 @@ pub(crate) fn render_text_page_svg(
                     push_svg_ruby_annotation(
                         &mut svg,
                         x + (width / 2.0),
-                        source_font_size
-                            .map_or(y - APP_FONT_SIZE_PX * 0.75, |size| baseline - size.px),
+                        if annotation.below {
+                            baseline + font_size * 0.58
+                        } else {
+                            source_font_size.map_or(y - APP_FONT_SIZE_PX * 0.75, |size| {
+                                baseline - size.px - baseline_raise * 0.5
+                            })
+                        },
                         &font_family,
                         annotation,
                         false,
@@ -414,14 +423,20 @@ pub(crate) fn render_text_page_svg(
                                     .source_span
                                     .as_ref()
                                     .filter(|span| {
-                                        source_group_ruby_candidate(document, span, annotation)
+                                        fullwidth_row.is_some()
+                                            || source_group_ruby_candidate(
+                                                document,
+                                                span,
+                                                &annotation.text,
+                                            )
                                     })
                                     .map(|_| width),
                             )
                         }),
+                        width,
                     );
                 }
-                x += width;
+                x += character_style.fullwidth_row.map_or(width, |r| r.advance);
             }
             fallback_visual_line_index += 1;
         }
@@ -622,30 +637,49 @@ pub(crate) fn push_svg_text_run(
             ));
         }
     }
+    // Explicit origins prevent a backend's pair kerning from shifting
+    // later cells away from the same positions returned by the layer API.
+    let origins = if let Some(run) = character_style.and_then(|s| s.fullwidth_row) {
+        style_attrs
+            .push_str(" data-fullwidth-row-candidate=\"true\" data-geometry-decoded=\"false\"");
+        text.chars()
+            .enumerate()
+            .map(|(i, _)| format!("{:.3}", x + i as f32 * run.pitch))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        format!("{x:.1}")
+    };
     svg.push_str(&format!(
-        "<text class=\"{class_name}\" x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{font_size:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\"{writing_mode_attr}{style_attrs}>{visual_text}</text>"
+        "<text class=\"{class_name}\" x=\"{origins}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{font_size:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\"{writing_mode_attr}{style_attrs}>{visual_text}</text>"
     ));
     if field.is_some_and(|field| field.kind() == DocumentTextFieldKind::Hyperlink) {
         svg.push_str("</a>");
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_svg_ruby_annotation(
     svg: &mut String,
     x: f32,
     y: f32,
     font_family: &str,
-    annotation: &str,
+    annotation: &PageRuby,
     vertical: bool,
     source_metrics: Option<(f32, Option<f32>)>,
+    base_width: f32,
 ) {
-    let writing_mode_attr = if vertical {
-        " writing-mode=\"vertical-rl\""
+    let (x, writing_mode_attr) = if vertical {
+        (x, " writing-mode=\"vertical-rl\"")
     } else {
-        " text-anchor=\"middle\""
+        match annotation.selector {
+            0x80 | 0x880 => (x - base_width / 2.0, " text-anchor=\"start\""),
+            0x90 | 0x890 => (x + base_width / 2.0, " text-anchor=\"end\""),
+            _ => (x, " text-anchor=\"middle\""),
+        }
     };
     let font = source_metrics.map_or(APP_FONT_SIZE_PX * 0.55, |(font, _)| font * 0.5);
-    let count = annotation.chars().count() as f32;
+    let count = annotation.text.chars().count() as f32;
     let group = source_metrics
         .and_then(|(_, width)| width)
         .filter(|width| *width >= count * font)
@@ -663,7 +697,7 @@ pub(crate) fn push_svg_ruby_annotation(
     svg.push_str(&format!(
         "<text class=\"rjtd-ruby\" x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{:.1}\" fill=\"#111111\" letter-spacing=\"{spacing:.3}\" xml:space=\"preserve\"{writing_mode_attr}>{}</text>",
         font,
-        escape_xml(&svg_visual_text(annotation))
+        escape_xml(&svg_visual_text(&annotation.text))
     ));
 }
 

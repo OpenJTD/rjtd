@@ -295,6 +295,28 @@ fn text_tokens_command_reports_structured_document_text() {
 }
 
 #[test]
+fn text_tokens_reports_a_truncated_inline_before_the_next_run() {
+    let words = [0x1c_u16, 1, 7, 0, 0, 3, 0x1d, 65, 0x1f, 66];
+    let path = document_text_path(
+        &words
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("text-tokens")
+        .arg(&path)
+        .output()
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "truncated-inline\t0x0003\tA\ntext\tB\n"
+    );
+}
+
+#[test]
 fn text_tokens_command_preserves_skipped_inline_text() {
     let path = skipped_inline_document_text_path();
     let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))

@@ -160,6 +160,60 @@ fn page_svg_command_writes_rendered_svg_page() {
 }
 
 #[test]
+fn html_links_only_the_source_bound_note_and_escapes_its_text() {
+    use std::io::{Cursor, Write};
+    let marker = [0x1c, 1, 7, 0, 0, 1, 0x1d, 42, 49, 0x1e, 5, 0, 1, 0x1f];
+    let mut body = vec![42u16, 49];
+    body.extend([0x1c, 0, 13, 0, 14, 0, 123, 0x10, 0, 13, 0, 0, 0x1f]);
+    body.extend(marker);
+    let mut note = vec![0x1c, 0, 13, 0, 15, 0, 123, 0x30, 0, 13, 0, 0, 0x1f];
+    note.extend(marker);
+    note.extend("<注>&\r".encode_utf16());
+    note.extend([0x1c, 0, 13, 0, 15, 0, 123, 0x30, 0xffff, 13, 0, 0, 0x1f]);
+    let stream = |words: Vec<u16>| {
+        let mut bytes = b"SsmgV.01".to_vec();
+        bytes.extend([0; 12]);
+        bytes.extend(b"TextV.01");
+        bytes.extend((words.len() as u32).to_be_bytes());
+        bytes.extend(words.into_iter().flat_map(u16::to_be_bytes));
+        bytes
+    };
+    let body = stream(body);
+    let note = stream(note);
+    for offset in [2u8, 3] {
+        let link = [
+            0, 1, 0, 1, 0, 0, 0, 44, 0, 1, 0, 0, 0, 26, 255, 255, 255, 255, 0, 0, 0, offset, 255,
+            255, 255, 255, 1, 0, 255, 255, 255, 255, 0, 1, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0,
+        ];
+        let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        for (name, bytes) in [
+            ("/DocumentText", body.as_slice()),
+            ("/Footnote", &note),
+            ("/FootnoteLink", &link),
+        ] {
+            cfb.create_stream(name).unwrap().write_all(bytes).unwrap();
+        }
+        let path = write_sample(cfb.into_inner().into_inner());
+        let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+            .arg("export")
+            .arg(&path)
+            .args(["--format", "html"])
+            .output()
+            .unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(output.status.success());
+        let html = String::from_utf8(output.stdout).unwrap();
+        assert!(!html.contains("<注>"));
+        if offset == 2 {
+            assert!(html.contains("<p>*1<a role=\"doc-noteref\" href=\"#rjtd-note\">*1</a></p>"));
+            assert_eq!(html.matches("*1 &lt;注&gt;&amp;</aside>").count(), 1);
+        } else {
+            assert!(!html.contains("doc-noteref") && !html.contains("<aside"));
+        }
+    }
+}
+
+#[test]
 fn export_command_marks_embedded_document_text_source() {
     let path = embedded_document_text_path();
     let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))

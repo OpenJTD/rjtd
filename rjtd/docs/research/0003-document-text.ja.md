@@ -49,11 +49,9 @@ rjtd は、親文字の後ろに区切り `0005 0000 0001 001f` と、表でそ�
 下の 25 件に、均等のルビと、左揃えでルビが下のものはない。この 3 つの形の値は、ほかの生成した試料で見た
 もので、`0x0003` と `0x0082` の組は共有 RFC 0002 にもある。
 
-注記を確かめるのは、この動作をこの組に限るため。確かめずに 2 つの selector を読むほうが単純で、調べた
-すべての文書で同じ本文になる。見つかった `0x0009`・`0x0011` の親文字には、どれも注記があるため。親文字の
-終わりは、既存の inline の上限 256 UTF-16 単位の中で探す。この 2 つの selector で 256 単位以上の親文字は、
-今までどおり通常の control の境界として扱い、親文字は出力から欠けたままになる。前から読んでいる 3 つの
-selector に、この上限はない。
+`0x0009` と `0x0011` では、対応する注記の開始列が親文字の直後にある場合に限り、
+親文字を本文に含める。クラス 1 の値は本文範囲内で次の区切り語まで走査する。
+この親文字に適用していた 256 単位の探索上限を撤廃した。
 
 根拠:
 
@@ -73,15 +71,15 @@ selector に、この上限はない。
   7 種類）に、この 2 つの selector はない。ルビの注記があるのは 2 件で、どちらの親文字も前から読めていた。
 - 参照 PDF はすべて一太郎 2026 の書き出し。
 
-変わる出力: 本文に親文字が加わる。`text-tokens`・text map・document model は、親文字を skipped-inline の区間
-でなく inline の本文として示し、書き出したページは本文と一緒に親文字を描く。注記は今までどおり読み飛ばし、
-描かない。これらのルビは `Inline::Ruby` に上げない。上げるのは今も `0x0003` と `0x0082` の組だけ。
+表の 8 組で親文字・区切り・読み・末尾がそろい、親文字と読みがともに空でなく、
+制御文字や欠落のない UTF-16 なら、モデルは `Inline::Ruby` として保持する。
+有効な異体字セレクタは文字列に残す。読みの selector と元バイトを残す。プレーンテキストに
+親文字を 1 回出力し、直後の改ページの文字位置にも親文字を含める。
+未知の組み合わせは対応づけない。
 
-合成の test は、4 つの組、inline の上限、組の途中で終わるデータと、読み飛ばしたままの区間（注記がない、別の
-揃えの注記、区切りや opener の違い、別の selector）を覆う。
-
-未解決: selector の値の意味。表・枠・脚注・ヘッダーの中、版の文字列が違う文書、1 行より長い場合の、この
-selector の親文字。後ろに表の注記がない親文字（読み飛ばしたままで、見つかっていない）。注記の配置。
+補助平面の親文字 10,000 字、同じ文字列が別の位置に続く場合、不完全なレコード、
+対応しない組を合成データで検査した。形式の上限、表やヘッダー内の配置、
+版をまたぐ意味は未確認である。
 
 ## 過去の根拠
 
@@ -268,7 +266,9 @@ parser と source map は named segment の先頭で text mode に入り、宣�
 ヘッダーか本文が途中で切れていればエラーを返す。通常の文書の復元では、途中までしか
 残っていない本文でも、読み取れる完全な UTF-16 単位を使える。
 
-named header のない stream は marker-based recovery を維持する。物理ファイル内の
+検証できた QLST 索引があれば、本文が 1 区間だけで先頭にマーカーがない場合も
+範囲を確定できる。この場合の検証は合成データに限る。範囲が確定しない場合は
+マーカーに基づく復元を維持する。物理ファイル内の
 embedded fragment は連続した logical stream bytes と仮定できないため、fragment の
 宣言長で後続の復元可能なテキストを破棄せず、既存の上限付き salvage scan を維持する。
 raw bytes は文書モデルに保持する。
@@ -289,13 +289,23 @@ current parser:
 2 units を占める。pair は宣言された text segment の境界を越えず、不正な unit は
 従来の boundary 処理を維持する。
 
-`SkippedInlineText` は plain `cat` output には出力しない。selector、decoded text、raw UTF-16BE bytes とともに保持し、source tag `0x001d` を持つ `UnknownObject` として document model に lift する。
+`cat` は `SkippedInlineText` を出力しない。モデルは selector、復号したテキスト、
+元の UTF-16BE バイト列を保持する。対応が確認できた読みはルビに含め、それ以外は
+source tag `0x001d` の `UnknownObject` として残す。
 
-skipped inline segments は、matching `0x001E` terminator が `0x001D` 後 256 UTF-16 units 以内に現れる場合だけ保存する。bounded terminator が見つからない場合、parser は大きな binary または formatting region を text として消費せず、ordinary control/text boundaries として残す。これは final format interpretation ではなく、preservation-first safety rule である。
+枠を確認できない `0x001D` では、256 UTF-16 単位以内に `0x001E` を要求する。
+表示中の本文ではほかの区切り語で探索を打ち切る。未解明のメタデータ内では
+従来の制限付きの復元規則を保つ。
+それより長い非表示の値を保持するには、クラス 1 の開始列と終端直後の完全な
+`0005 0000 0001 001F` が必要になる。表示するクラス 1 の値に終端がなければ
+次の区切り語または本文の末尾で止める。CLI は `truncated-inline` と表示し、
+モデルは表示文字の原本範囲を割り当てない。
 
 embedded fallback は raw `SsmgV.01` fragments を見つけた後、同じ heuristic を使う。意図的に制限されている。
 
-- named `/DocumentText` と supported `/JSCompDocument` paths がない場合だけ実行する。
+- ルート本文、対応する圧縮コンテナ、入れ子のシート本文がない場合に限り実行する。
+- 整形した断片が完全に一致するときは、出現順を保ち、最初の物理バイト列を残す。
+- 検出だけなら最初の有効な断片で終了する。
 - 各 fragment は next `SsmgV.01` marker または 64 KiB までに bound する。
 - implausible noise lines は conservative character filter で落とす。
 - document model は source を `/EmbeddedDocumentText` として記録する。
@@ -541,7 +551,7 @@ synthetic tests cover:
 - unbounded inline starts は large control または binary region の残りを `SkippedInlineText` として消費しない。
 - `/JSCompDocument` payloads with `JustCompressedDocument` は observed `-lh5-` profile と一致すると decompressed される。
 - invalid synthetic compressed payloads は明確に失敗する。
-- `/DocumentText` がない場合に embedded `SsmgV.01` fragments が復元される。
+- ルート本文がなければ、[シート選択の条件](../CLI-DIAGNOSTICS.ja.md)を満たす単一のシートを読める。物理断片の復元はシート候補がないときに限る。
 
 ## Local Sample Results
 
@@ -760,8 +770,26 @@ source font が無い手動 annotation は従来 fallback を保つ。
 base・annotation と model の一致、annotation font/scale override 無しを要求する。
 測定した base 幅に収まる全角 kana に対し、残り幅を cell 間に分配し、両端には
 半 gap を置く。`data-group-ruby-candidate`とdecoded-false geometryを保持する。
-別 grouping record・font 変更・script・長いまたは非 kana annotation は fallback。
-一般 ruby 単位、正確な printer metrics と編集 semantics は未解明。
+
+親文字の大きさが一定の横書き全角本文では、fixed84 のページ情報と `0x0915` の
+行情報がそろい、各ルビ全体が保存された 1 行に収まることを確かめる。ルビのない
+対照文書では、本文が一つのテキストイベントで 2 行以上あり、最終行以外は計算上の
+文字数で埋まっている場合に限る。本文幅を既定の文字サイズで
+収まる整数の文字数で割り、1 字分の幅を見積もる。親文字数と読みの文字数の半分の
+大きい方をルビ全体の幅とし、次の行に続く場合は残りの幅を各組と通常の文字の間に
+配分する。カーニングで後続の文字がずれないよう、SVG では文字ごとに開始位置を
+指定し、レイヤーと送り幅を共有する。本文のベースラインは行上端から 7/8 em と
+見積もる。行送りとページの所属は保存情報に従い、位置は `geometryDecoded:false`
+の描画候補とする。
+
+[OpenJTD コーパス](https://github.com/OpenJTD/corpus/tree/main/samples/native)
+の JTD と一太郎出力 PDF の 3 組を比較した。行ごとの本文文字数は
+`rb15-fit-plain` が 40/40/1、`rb15-half` が 39/40/2、`rb15-over` が 37/38/6。
+後の 2 件は親文字 2 字に対して読みが 5 字と 7 字である。保存された行範囲から
+この改行を再現できた。ローカルで出力した PDF と参照 PDF から本文とルビの各文字の
+原点を取り出して比較すると、最大差は横 0.27 pt 未満、縦 0.02 pt 未満だった。
+この結果は 3 組に限る。別のグループ化、文字種の混在、組の途中で切れる場合は
+従来の表示に戻す。
 
 ## 限定した選択 page の字間
 

@@ -83,6 +83,11 @@ pub(crate) fn push_page_layer_text_run_json(
             f64::from(font_size),
             column.advance(&fragment.text, font_size),
         )
+    } else if let Some(run) = character_style.fullwidth_row {
+        (
+            f64::from(run.advance),
+            f64::from(APP_LINE_HEIGHT_PX.max(font_size)),
+        )
     } else if recorded_slot.is_some() {
         (
             text_display_column_width(&fragment.text) as f64 * f64::from(advance) * 0.5,
@@ -138,9 +143,13 @@ pub(crate) fn push_page_layer_text_run_json(
     }
     if let Some(annotation) = &fragment.ruby_annotation {
         output.push_str(",\"rubyText\":");
-        output.push_str(&json_string(annotation));
+        output.push_str(&json_string(&annotation.text));
+        output.push_str(&format!(
+            ",\"rubySelector\":{},\"rubyGeometryDecoded\":false",
+            annotation.selector
+        ));
         if source_font_size.is_some() {
-            output.push_str(",\"rubySizeRatioCandidate\":0.5,\"rubyGeometryDecoded\":false");
+            output.push_str(",\"rubySizeRatioCandidate\":0.5");
         }
     }
     if fragment.paragraph_index.is_some() {
@@ -157,7 +166,12 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if recorded_slot.is_some() || line.recorded_column.is_some() {
+    let positions = if let Some(run) = character_style.fullwidth_row {
+        (0..fragment.char_end - fragment.char_start)
+            .map(|i| f64::from(run.inset + i as f32 * run.pitch))
+            .chain(std::iter::once(width))
+            .collect()
+    } else if recorded_slot.is_some() || line.recorded_column.is_some() {
         recorded_text_positions(&fragment.text, advance)
     } else {
         text_positions_px_for_mode(layout, writing_mode, &fragment.text)
@@ -217,7 +231,7 @@ pub(crate) fn push_page_layer_text_source_json(
     source.push_str(",\"annotations\":[");
     if let Some(annotation) = &fragment.ruby_annotation {
         source.push_str("{\"type\":\"ruby\",\"text\":");
-        source.push_str(&json_string(annotation));
+        source.push_str(&json_string(&annotation.text));
         source.push('}');
     }
     source.push_str("]}");

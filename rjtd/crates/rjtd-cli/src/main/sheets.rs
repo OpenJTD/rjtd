@@ -1,4 +1,5 @@
-use rjtd_model::parse_document;
+use rjtd_core::ParseLimits;
+use rjtd_model::Document;
 
 use crate::input::read_file;
 
@@ -20,7 +21,8 @@ pub(crate) fn run_sheets(mut args: impl Iterator<Item = String>) -> Result<(), S
     }
 
     let bytes = read_file(path)?;
-    let document = parse_document(&bytes).map_err(|error| error.to_string())?;
+    let document = Document::open_sheet_archive_with_limits(&bytes, ParseLimits::DEFAULT)
+        .map_err(|error| error.to_string())?;
     let inventory = document
         .document_sheets()
         .map_err(|error| error.to_string())?;

@@ -25,6 +25,18 @@ source container and path. Root-name fields in SheetInfo and original-path
 associations in DocItemInfo2 remain raw evidence. The nested DocItemInfo framing
 is checked before assigning any names.
 
+With no root body, `cat` accepts a single complete `TextV.01` sheet at
+`/ObjectSheets/DocSheet/DOCS_0002/DocumentText` or another canonical decimal
+storage ID. `info` reports the selected path. This also applies inside a
+supported compressed container. Root styles, layout and notes stay separate.
+Several or noncanonical candidates require explicit selection with `sheets`
+and `sheets --text`. The model exposes this inventory through
+`Document::open_sheet_archive_with_limits` followed by `document_sheets`.
+An invalid declared extent fails when read. The reader never joins sheets
+through physical fragment recovery.
+
+In `text-tokens`, `truncated-inline` indicates a visible value with a missing
+terminator. Its raw map interval ends before the next framing word.
 
 ```sh
 cargo run -p rjtd-cli -- streams path/to/document.jtd
