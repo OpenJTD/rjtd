@@ -696,13 +696,56 @@ pub(crate) fn png_payload_end(stream: &[u8], offset: usize) -> Option<usize> {
     None
 }
 
+// GIF uses length-prefixed data sub-blocks. A 0x3b inside a palette,
+// extension or compressed image is ordinary data, not a trailer.
+pub(crate) fn gif_payload_extent(data: &[u8]) -> Option<(usize, usize)> {
+    let size = gif_payload_dimensions(data)?;
+    fn table_size(packed: u8) -> usize {
+        if packed & 0x80 == 0 {
+            0
+        } else {
+            6usize << (packed & 7)
+        }
+    }
+    let mut rest = data.get(13 + table_size(*data.get(10)?)..)?;
+    let mut images = 0;
+    loop {
+        match rest.first()? {
+            0x3b if images > 0 => return Some((data.len() - rest.len() + 1, images)),
+            0x21 => rest = rest.get(2..)?,
+            0x2c => {
+                let (descriptor, following) = rest.split_at_checked(10)?;
+                let width = u32::from(read_le16_at(descriptor, 5)?);
+                let height = u32::from(read_le16_at(descriptor, 7)?);
+                if width == 0
+                    || height == 0
+                    || u32::from(read_le16_at(descriptor, 1)?) + width > size.width()
+                    || u32::from(read_le16_at(descriptor, 3)?) + height > size.height()
+                {
+                    return None;
+                }
+                let (&code, blocks) = following.get(table_size(descriptor[9])..)?.split_first()?;
+                if !(2..=8).contains(&code) || *blocks.first()? == 0 {
+                    return None;
+                }
+                images += 1;
+                rest = blocks;
+            }
+            _ => return None,
+        }
+        loop {
+            let (&len, bytes) = rest.split_first()?;
+            rest = bytes.get(usize::from(len)..)?;
+            if len == 0 {
+                break;
+            }
+        }
+    }
+}
+
 pub(crate) fn gif_payload_end(stream: &[u8], offset: usize) -> Option<usize> {
-    let search_start = offset.checked_add(6)?;
-    stream
-        .get(search_start..)?
-        .iter()
-        .position(|byte| *byte == 0x3b)
-        .map(|relative| search_start + relative + 1)
+    let (len, _) = gif_payload_extent(stream.get(offset..)?)?;
+    offset.checked_add(len)
 }
 
 pub(crate) fn bmp_payload_end(stream: &[u8], offset: usize) -> Option<usize> {

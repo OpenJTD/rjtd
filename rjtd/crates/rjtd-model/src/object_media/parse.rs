@@ -48,6 +48,12 @@ pub(crate) fn object_embedding_frames_from_stream(
         };
         let trailing = &stream[class_end..row_end];
         budget.reserve_record(row.len())?;
+        // A length-zero type 3 row still owns a complete trailing record.
+        // Preserve its index without fabricating a class or losing later rows.
+        if class_len == 0 && row.starts_with(&[0, 1, 0, 0, 3, 0, 0, 0]) {
+            cursor = row_end;
+            continue;
+        }
         let Some(class_name) = decode_utf16le_c_string(class_bytes) else {
             break;
         };
@@ -73,6 +79,11 @@ pub(crate) fn embedding_frame_candidate_is_plausible(
 ) -> bool {
     frame.embedding_index() > 0
         && (frame.frame_ref() > 0
+            || (frame.class_name() == "JS.PictureCtrl.1"
+                && frame.row_index() == 0
+                && frame.row_prefix().starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
+                && frame.frame_width() == u32::from(frame.primary_width())
+                && frame.frame_height() == u32::from(frame.primary_height()))
             || (frame.class_name() == "JSEQ.Document.3"
                 && frame.embedding_index() == 1
                 && frame.frame_width() == u32::from(frame.primary_width())
