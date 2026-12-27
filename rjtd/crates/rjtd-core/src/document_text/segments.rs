@@ -92,19 +92,22 @@ pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSp
 pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, usize)>> {
     // Entry zero is the index. A single body still has explicit bounds,
     // even if its first line starts before every text marker.
-    if word(bytes, 8)? < 2 {
+    let chunks = word(bytes, 8)?;
+    if chunks < 2 {
         return None;
     }
-    let entries = directory(bytes, 1 + (BLOCK - 16) / 8)?;
+    // The index needs a second block from 31 body blocks on. The size of the
+    // stream bounds the count, so there is no other limit.
+    let entries = directory(bytes, chunks)?;
     let (head, parts) = entries.split_first()?;
     let count = parts.len();
     let index = bytes.get(head.start..head.start + head.len)?;
     if head.id != 0
         || index.get(..8)? != b"QLSTV.01"
         || word(index, 8)? != count
-        // Both final words occur with complete, ordered payloads. The
-        // trailing field is outside the (length, id) pairs and is opaque.
-        || !matches!(word(index, 12 + count * 8)?, 0 | 1)
+        // The final word is outside the (length, id) pairs and is opaque.
+        // With complete, ordered payloads it was always below the count.
+        || word(index, 12 + count * 8)? >= count
         || head.len != 16 + count * 8
         || parts.last()?.start >= head.start
         || parts.windows(2).any(|w| w[0].start >= w[1].start)
@@ -260,48 +263,109 @@ mod tests {
     };
 
     fn segmented(a: &[u16], b: &[u16]) -> Vec<u8> {
-        let mut data = vec![0; START + 3 * BLOCK];
-        data[..8].copy_from_slice(b"SsmgV.01");
-        data[8..20].copy_from_slice(&[0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 0, 3]);
-        let index = START + 2 * BLOCK;
-        data[index..index + 8].copy_from_slice(b"QLSTV.01");
-        for (i, v) in [2, a.len() as u32, 1, b.len() as u32, 2, 0]
-            .iter()
-            .enumerate()
-        {
-            data[index + 8 + i * 4..index + 12 + i * 4].copy_from_slice(&v.to_be_bytes());
-        }
-        for (i, w) in [a, b].iter().enumerate() {
-            let mut offset = START + i * BLOCK;
-            for unit in w.iter().chain(&[0, 31, 88]) {
-                data[offset..offset + 2].copy_from_slice(&unit.to_be_bytes());
-                offset += 2;
-            }
-        }
-        for v in [
-            0u32,
-            0,
-            32,
-            1,
-            1,
-            2,
-            1,
-            0,
-            2 * a.len() as u32 + 6,
-            1,
-            1,
-            0,
-            2,
-            0,
-            2 * b.len() as u32 + 6,
-            1,
-            1,
-            1,
-            0,
-        ] {
+        indexed(&[a, b], 0)
+    }
+
+    /// One storage block for each part, then the index in as many as it needs.
+    fn indexed(parts: &[&[u16]], last: u32) -> Vec<u8> {
+        let count = parts.len() as u32;
+        let mut index = vec![count];
+        index.extend((1..).zip(parts).flat_map(|(id, w)| [w.len() as u32, id]));
+        index.push(last);
+        let index_len = 8 + 4 * index.len();
+        let index_blocks = index_len.div_ceil(BLOCK) as u32;
+
+        let mut data = b"SsmgV.01".to_vec();
+        for v in [count + 1, BLOCK as u32, count + index_blocks] {
             data.extend(v.to_be_bytes());
         }
+        for w in parts {
+            let next = data.len() + BLOCK;
+            data.extend(w.iter().chain(&[0, 31, 88]).flat_map(|u| u.to_be_bytes()));
+            assert!(data.len() <= next);
+            data.resize(next, 0);
+        }
+        data.extend(b"QLSTV.01");
+        data.extend(index.iter().flat_map(|v| v.to_be_bytes()));
+        data.resize(START + (count + index_blocks) as usize * BLOCK, 0);
+
+        let mut directory = vec![0, 0, index_len as u32, index_blocks, index_blocks];
+        directory.extend(count..count + index_blocks);
+        for (id, w) in (1..).zip(parts) {
+            directory.extend([id, 0, 2 * w.len() as u32 + 6, 1, 1, id - 1]);
+        }
+        directory.push(0);
+        data.extend(directory.iter().flat_map(|v| v.to_be_bytes()));
         data
+    }
+
+    #[test]
+    fn index_of_one_or_more_blocks_gives_every_part_in_order() {
+        for (count, index_blocks) in [
+            (2, 1),
+            (3, 1),
+            (30, 1),
+            (31, 2),
+            (62, 2),
+            (63, 3),
+            (1000, 32),
+        ] {
+            let texts: Vec<Vec<u16>> = (1..=count)
+                .map(|id| format!("part {id}.").encode_utf16().collect())
+                .collect();
+            let parts: Vec<&[u16]> = texts.iter().map(Vec::as_slice).collect();
+            let data = indexed(&parts, count as u32 - 1);
+            assert_eq!(word(&data, 16), Some(count + index_blocks));
+            let spans = document_text_qlst_spans(&data).unwrap();
+            assert_eq!(spans.len(), count);
+            for (i, (span, text)) in spans.iter().zip(&texts).enumerate() {
+                let start = (START + i * BLOCK) / 2;
+                assert_eq!(
+                    (span.unit_start(), span.unit_end()),
+                    (start, start + text.len())
+                );
+            }
+            assert_eq!(
+                extract_document_text(&data),
+                String::from_utf16(&texts.concat()).unwrap()
+            );
+            assert_eq!(map_document_text(&data).entries().len(), count);
+
+            // The last ID, which is in the last block of the index.
+            let mut bad = data.clone();
+            let at = START + count * BLOCK + 12 + 8 * count - 1;
+            bad[at] ^= 1;
+            assert!(document_text_qlst_spans(&bad).is_none(), "{count}");
+
+            // The storage blocks of the index must be contiguous.
+            let directory = START + (count + index_blocks) * BLOCK;
+            for i in 1..index_blocks {
+                let mut bad = data.clone();
+                let at = directory + 20 + 4 * i;
+                bad[at..at + 4].copy_from_slice(&(count as u32).to_be_bytes());
+                assert!(document_text_qlst_spans(&bad).is_none(), "{count} {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn final_index_word_must_be_below_the_part_count() {
+        let parts: [&[u16]; 4] = [&[65], &[66], &[67], &[68]];
+        for last in 0..4 {
+            assert_eq!(extract_document_text(&indexed(&parts, last)), "ABCD");
+        }
+        for last in [4, 5, 0x0100_0000, u32::MAX] {
+            assert!(document_text_qlst_spans(&indexed(&parts, last)).is_none());
+        }
+    }
+
+    #[test]
+    fn wrong_chunk_count_is_rejected() {
+        let mut data = indexed(&[&[65], &[66], &[67]], 2);
+        for count in [3u32, 5, u32::MAX] {
+            data[8..12].copy_from_slice(&count.to_be_bytes());
+            assert!(document_text_qlst_spans(&data).is_none(), "{count}");
+        }
     }
 
     #[test]
