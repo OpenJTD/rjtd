@@ -37,6 +37,20 @@ fn modern_page_size_records_keep_stock_dimensions_and_explicit_orientation_disti
     assert_eq!(portrait.0, landscape.1);
     assert_eq!(portrait.1, landscape.0);
     assert!(landscape.0 > landscape.1);
+    let shifted = |mismatch| {
+        let mut bytes = make(false, mismatch);
+        bytes[34..36].copy_from_slice(&259u16.to_be_bytes());
+        bytes.splice(36..38, [0x40, 8, 4]);
+        bytes
+    };
+    assert_eq!(
+        modern_document_view_size_mm100(&shifted(false)),
+        Some(portrait)
+    );
+    assert!(modern_document_view_size_mm100(&shifted(true)).is_none());
+    let mut unknown = shifted(false);
+    unknown[36] = 0x41;
+    assert!(modern_document_view_size_mm100(&unknown).is_none());
     assert!(page_size_mm100_from_document_view_styles(&make(false, true)).is_none());
 }
 

@@ -66,36 +66,29 @@ pub(crate) fn modern_document_view_size_mm100(bytes: &[u8]) -> Option<(u32, u32)
         let start = record.offset().checked_add(4)?;
         let payload = bytes.get(start..start.checked_add(record.payload_len())?)?;
         let extra = match payload.len() {
-            258 => 0,
-            267 if payload.first() == Some(&14) => 9,
-            _ => usize::MAX,
+            258 if payload.starts_with(&[0, 4, 1, 0, 0, 0]) => 0,
+            259 if payload.starts_with(&[0x40, 8, 4, 1, 0]) => 1,
+            267 if payload[0] == 14 && payload[9..].starts_with(&[1, 4, 1, 0, 0, 0]) => 9,
+            _ => return None,
         };
-        let prefix = if extra == 9 {
-            [1, 4, 1, 0, 0, 0]
-        } else {
-            [0, 4, 1, 0, 0, 0]
+        let le = |offset: usize| {
+            payload
+                .get(offset..offset + 4)
+                .map(|value| u32::from_le_bytes(value.try_into().unwrap()))
         };
-        if extra != usize::MAX && payload.get(extra..extra + 6) == Some(prefix.as_slice()) {
-            let le = |offset: usize| {
-                payload
-                    .get(offset..offset + 4)
-                    .map(|value| u32::from_le_bytes(value.try_into().unwrap()))
-            };
-            let stock = (le(126 + extra)?, le(130 + extra)?);
-            if stock == (le(154 + extra)?, le(158 + extra)?) {
-                let (width, height) = if extra == 9 {
-                    (read_be32_at(payload, 1)?, read_be32_at(payload, 5)?)
-                } else {
-                    stock
-                };
-                if let Some(layout) = page_size_mm100_from_encoded_shift8(
-                    width.checked_mul(256)?,
-                    height.checked_mul(256)?,
-                ) {
-                    return Some(layout);
-                }
-            }
+        let stock = (le(126 + extra)?, le(130 + extra)?);
+        if stock != (le(154 + extra)?, le(158 + extra)?) {
+            return None;
         }
+        let (width, height) = if extra == 9 {
+            (read_be32_at(payload, 1)?, read_be32_at(payload, 5)?)
+        } else {
+            stock
+        };
+        return page_size_mm100_from_encoded_shift8(
+            width.checked_mul(256)?,
+            height.checked_mul(256)?,
+        );
     }
     None
 }
@@ -205,6 +198,13 @@ pub(crate) fn document_source_margins_mm100(document: &Document) -> Option<[u16;
                     2
                 }
                 (33, Some([0, 0xd9])) if payload.get(2) == Some(&1) => 3,
+                (35 | 39, Some([0, 0xf9]))
+                    if payload[2] == 1
+                        && matches!((payload.len(), payload[13]), (35, 0x40) | (39, 0x41))
+                        && modern_document_view_size_mm100(bytes).is_some() =>
+                {
+                    3
+                }
                 _ => return None,
             };
             page_margins_mm100_at(payload, offset)
