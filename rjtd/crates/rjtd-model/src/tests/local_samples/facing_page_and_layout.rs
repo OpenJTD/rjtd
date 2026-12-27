@@ -469,3 +469,53 @@ fn local_fax02_preserves_visual_list_when_reference_pdf_is_available() {
     assert!(svg.contains(">FAX送付のご案内</text>"));
     assert!(svg.contains(">TEL：</text>"));
 }
+
+#[test]
+fn indexed_vertical_page_breaks_agree_with_all_stored_chapter_labels_when_available() {
+    for (name, count, columns) in [("a5", 72, 1165), ("46", 94, 1292), ("b6", 96, 1327)] {
+        let path = local_samples_dir().join(format!("{name}.jtd"));
+        if !path.exists() {
+            continue;
+        }
+        let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        core.set_file_name("renamed.jtd");
+        let doc = core.document();
+        let plan =
+            legacy_pages(doc, WritingMode::VerticalRl).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(plan.line_count(), columns);
+        assert_eq!(core.page_count(), count, "{name}");
+        for i in [1, 3] {
+            assert!(
+                core.page_text_lines(i)
+                    .unwrap()
+                    .iter()
+                    .all(|l| l.text().is_empty())
+            );
+        }
+        let toc = core.page_text_lines(2).unwrap();
+        assert_eq!(doc.toc_entries().len(), 9);
+        for entry in doc.toc_entries() {
+            let target = entry.page_label().parse::<u32>().unwrap() - 1;
+            assert_eq!(
+                core.page_text_lines(target).unwrap()[2].text(),
+                entry.title()
+            );
+            let displayed = toc
+                .iter()
+                .find(|l| l.text().starts_with(entry.title()))
+                .unwrap();
+            assert!(displayed.text().ends_with(entry.page_label()));
+            assert_eq!(displayed.text().matches(entry.page_label()).count(), 1);
+            assert_eq!(
+                displayed.char_end() - displayed.char_start(),
+                entry.title().chars().count()
+            );
+        }
+        assert!(
+            core.page_text_lines(count - 1)
+                .unwrap()
+                .iter()
+                .any(|l| l.text() == "銀河鉄道の夜")
+        );
+    }
+}

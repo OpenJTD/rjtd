@@ -238,20 +238,8 @@ fn indexed_rows(doc: &Document, sheet: &Sheet, rows: &mut Vec<Row>, line: &[u8])
     {
         return None;
     }
-    let physical = |mut n: usize, is_end: bool| {
-        n = n.checked_sub(BASE_UNIT)?;
-        for span in &spans {
-            let count = span.unit_end() - span.unit_start();
-            if n < count || (is_end && n == count) {
-                return Some(span.unit_start() + n);
-            }
-            n -= count;
-        }
-        None
-    };
+    physical_rows(rows, &spans)?;
     for row in rows {
-        row.unit_start = physical(row.unit_start, false)?;
-        row.unit_end = physical(row.unit_end, true)?;
         let mut headers = flow
             .events_overlapping(row.unit_start..row.unit_end)
             .filter_map(|e| e.table_row_header_fields(0));

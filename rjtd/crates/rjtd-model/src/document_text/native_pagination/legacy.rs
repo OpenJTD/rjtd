@@ -1,6 +1,7 @@
 //! Project physical source lines only when their text and page ranges agree.
 //! These older layout profiles do not establish decoded geometry.
 mod borders;
+mod columns;
 mod figures;
 mod flow;
 mod headers;
@@ -345,10 +346,42 @@ impl Sheet {
     }
 }
 
-pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<RecordedPages> {
-    if mode.is_vertical() {
-        return None;
+pub(crate) enum SavedPlan {
+    Sheets(Box<RecordedPages>),
+    Columns(columns::ColumnPages),
+}
+
+impl SavedPlan {
+    pub(crate) fn page_count(&self) -> usize {
+        match self {
+            Self::Sheets(sheet) => sheet.page_count(),
+            Self::Columns(plan) => plan.pages.len(),
+        }
     }
+
+    pub(crate) fn line_count(&self) -> usize {
+        match self {
+            Self::Sheets(sheet) => sheet.line_count(),
+            Self::Columns(plan) => plan.pages.iter().map(Vec::len).sum(),
+        }
+    }
+
+    pub(crate) fn apply(self, core: &mut DocumentCore) {
+        match self {
+            Self::Sheets(sheet) => sheet.apply(core),
+            Self::Columns(plan) => plan.apply(core),
+        }
+    }
+}
+
+pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<SavedPlan> {
+    if mode.is_vertical() {
+        return columns::project(doc).map(SavedPlan::Columns);
+    }
+    horizontal_pages(doc).map(|p| SavedPlan::Sheets(Box::new(p)))
+}
+
+fn horizontal_pages(doc: &Document) -> Option<RecordedPages> {
     let sheet = Sheet::read(doc)?;
     let flow = doc.document_text_flow()?;
     let bytes = raw_stream_bytes(doc, "/DocumentText")?;
@@ -368,4 +401,29 @@ pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<Recorded
         return ruled::project(doc, &sheet);
     }
     flow::project(doc, &sheet)
+}
+
+// The end of a slice at a seam lies before the preceding style tail.
+// The next slice starts at the first unit of the following payload.
+fn physical_rows(
+    rows: &mut [ShanaiLanLineMarkInterval],
+    spans: &[rjtd_core::document_text::DocumentTextSourceSpan],
+) -> Option<()> {
+    use rjtd_core::layout_mark::line_mark::BASE_UNIT;
+    let physical = |mut n: usize, is_end: bool| {
+        n = n.checked_sub(BASE_UNIT)?;
+        for span in spans {
+            let count = span.unit_end() - span.unit_start();
+            if n < count || (is_end && n == count) {
+                return Some(span.unit_start() + n);
+            }
+            n -= count;
+        }
+        None
+    };
+    for row in rows {
+        row.unit_start = physical(row.unit_start, false)?;
+        row.unit_end = physical(row.unit_end, true)?;
+    }
+    Some(())
 }
