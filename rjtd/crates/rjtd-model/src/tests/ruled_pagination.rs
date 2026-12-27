@@ -109,7 +109,7 @@ fn recorded_doc_with_streams(
 fn renders_native_cells_between_the_surrounding_paragraphs_once() {
     let mut words = "BEFORE\n".encode_utf16().collect::<Vec<_>>();
     let mut lines = vec![0x908, 0, 1, 0, 9, 0, 7, 0, 8, words.len() as u16, 3];
-    for row in [b'A', b'B'] {
+    for row in *b"AB" {
         words.push(14);
         lines.extend([1, 2]);
         let start = words.len();
