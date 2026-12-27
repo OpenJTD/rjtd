@@ -18,6 +18,13 @@ TXT 出力はモデルの各段落の末尾に改行を 1 つ付ける。改ペ�
 未知のオブジェクトは表示文字を補わずモデルに保持する。CLI の `cat` は原文ストリームを
 直接読み、元の改行を保持する。
 
+HTML は[観測した組](0003-document-text.ja.md)を `ruby` と `rt` で出力し、
+親文字の下に置く形式には下側の配置を指定する。リンク付き脚注が 1 件の場合、
+印と原本範囲がともに一致する表示文字列が現在の本文内に 1 つだけあれば、
+その印から本文の後に置いたエスケープ済みの脚注へリンクする。
+この読み順から印刷ページ、下部領域、区切り線は確定できない。
+対応が確定しなかった脚注は原本の情報として保持する。
+
 ## 再現の入口
 
 repository root で `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli` を実行する。
@@ -282,7 +289,7 @@ PDF regression coverage のため、`rjtd-export` には conditional local-sampl
 
 - Paragraphs は decoded JTD paragraph records ではなく extracted newlines から derive される。
 - Style streams は raw named `UnknownStyle` data として保存されるが、style IDs は paragraphs や text runs にはまだ attach されていない。
-- observed ruby base/phonetic annotation pair だけは structured `Inline::Ruby` model data として表現する。より広い ruby/style semantics はまだ decoded されていない。
+- 観測した完全な組を `Inline::Ruby` として扱う。その他のルビや書式の意味は未解明。
 - JTTC `JustCompressedDocument` support は observed single-member `-lh5-` profile に限定される。
 - Embedded document text source boundaries は heuristic である。
 
@@ -290,7 +297,7 @@ PDF regression coverage のため、`rjtd-export` には conditional local-sampl
 
 - `/DocumentText` の paragraph and inline record boundaries を decode する。
 - preserved style streams を decode し、paragraphs と text runs に style references を attach する。
-- 現在 observed している base/phonetic pair 以外の ruby/style controls を decode する。
+- 観測した組以外のルビや書式の制御を解明する。
 - `.jttc` template/control-heavy `DocumentText` を blank paragraphs としてではなく model content として解釈する。
 - embedded `/EmbeddedDocumentText` synthesis を proper object/stream ownership に置き換える。
 - redistributable samples が利用可能になったら stable expected JSON fixtures を追加する。

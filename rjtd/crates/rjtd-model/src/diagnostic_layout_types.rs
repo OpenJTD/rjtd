@@ -9,7 +9,15 @@ pub(crate) struct PageLayerTextFragment {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) source_span: Option<TextSourceSpan>,
-    pub(crate) ruby_annotation: Option<String>,
+    pub(crate) ruby_annotation: Option<PageRuby>,
+}
+
+#[derive(Debug)]
+#[cfg(feature = "rendering")]
+pub(crate) struct PageRuby {
+    pub(crate) text: String,
+    pub(crate) selector: u16,
+    pub(crate) below: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -283,6 +283,8 @@ pub struct PageTextLine {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) native_line_mark_index: Option<usize>,
+    /// For verified horizontal fullwidth source rows, does this paragraph wrap?
+    pub(crate) fullwidth_row_continues: Option<bool>,
     pub(crate) recorded_slot: Option<RecordedSlot>,
     pub(crate) recorded_column: Option<RecordedColumn>,
 }
@@ -371,6 +373,7 @@ impl PageTextLine {
             char_start,
             char_end,
             native_line_mark_index: None,
+            fullwidth_row_continues: None,
             recorded_slot: None,
             recorded_column: None,
         }

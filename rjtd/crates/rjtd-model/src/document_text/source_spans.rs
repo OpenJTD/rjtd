@@ -387,25 +387,22 @@ pub(crate) fn paragraph_source_text_spans(document: &Document) -> Vec<ParagraphS
 
         let mut char_offset = 0usize;
         for inline in paragraph.inlines() {
-            match inline {
-                Inline::Text(run) => {
-                    let char_count = run.text().chars().count();
-                    if let Some(source_span) = run.source_span() {
-                        spans.push(ParagraphSourceTextSpan {
-                            paragraph_index,
-                            char_start: char_offset,
-                            char_end: char_offset + char_count,
-                            unit_start: source_span.unit_start(),
-                            unit_end: source_span.unit_end(),
-                        });
-                    }
-                    char_offset += char_count;
-                }
-                Inline::Ruby(ruby) => {
-                    char_offset += ruby.base_text().chars().count();
-                }
-                Inline::Unknown(_) => {}
+            let (text, span) = match inline {
+                Inline::Text(run) => (run.text(), run.source_span()),
+                Inline::Ruby(ruby) => (ruby.base_text(), ruby.base_source_span()),
+                Inline::Unknown(_) => continue,
+            };
+            let char_end = char_offset + text.chars().count();
+            if let Some(span) = span {
+                spans.push(ParagraphSourceTextSpan {
+                    paragraph_index,
+                    char_start: char_offset,
+                    char_end,
+                    unit_start: span.unit_start(),
+                    unit_end: span.unit_end(),
+                });
             }
+            char_offset = char_end;
         }
         paragraph_index += 1;
     }
@@ -488,21 +485,33 @@ pub(crate) fn source_group_ruby_candidate(
     let Some(flow) = document.document_text_flow() else {
         return false;
     };
-    flow.events().windows(9).any(|g| {
+    let events = flow.events();
+    let start = events.partition_point(|e| e.unit_end() <= span.unit_start());
+    let Some(base) = start.checked_sub(3) else {
+        return false;
+    };
+    events.get(base..base + 9).is_some_and(|g| {
         grouped_ruby_events(g)
             && native_visible_text_span(document, g[3].text(), g[3].source_span()).as_ref()
                 == Some(span)
             && g[7].text() == annotation
-            && document_text_style_resolver(document).is_some_and(|r| {
-                [2, 3, 4, 5].into_iter().all(|id| {
-                    r.uniform_optional_value_in_range(
-                        g[7].unit_start() + 1,
-                        g[7].unit_end() - 1,
-                        id,
-                    ) == Some(None)
-                })
-            })
+            && document_text_style_resolver(document).is_some_and(|r| plain_ruby_reading(&r, &g[7]))
     })
+}
+
+#[cfg(feature = "rendering")]
+pub(crate) fn plain_ruby_reading(
+    resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
+    reading: &DocumentTextFlowEvent,
+) -> bool {
+    reading.unit_end() - reading.unit_start() == reading.text().encode_utf16().count() + 2
+        && [2, 3, 4, 5].into_iter().all(|id| {
+            resolver.uniform_optional_value_in_range(
+                reading.unit_start() + 1,
+                reading.unit_end() - 1,
+                id,
+            ) == Some(None)
+        })
 }
 
 pub(crate) fn paragraph_by_index(

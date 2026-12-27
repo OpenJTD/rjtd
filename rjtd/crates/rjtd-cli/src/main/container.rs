@@ -69,10 +69,13 @@ pub(crate) fn run_info(mut args: impl Iterator<Item = String>) -> Result<(), Str
     if !entries
         .iter()
         .any(|entry| entry.path() == DOCUMENT_TEXT_PATH)
-        && read_document_text_payload(&bytes)
-            .is_ok_and(|payload| payload.source_name() == EMBEDDED_DOCUMENT_TEXT_PATH)
+        && let Ok(payload) = read_document_text_payload(&bytes)
     {
-        write_stdout_line("embedded_document_text\tpresent")?;
+        if payload.source_name() == EMBEDDED_DOCUMENT_TEXT_PATH {
+            write_stdout_line("embedded_document_text\tpresent")?;
+        } else if rjtd_core::document_text::document_sheet_suffix(payload.source_name()).is_some() {
+            write_stdout_line(&format!("sheet_document_text\t{}", payload.source_name()))?;
+        }
     }
     Ok(())
 }

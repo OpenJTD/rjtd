@@ -1767,6 +1767,18 @@ fn visible_model_text_preserves_empty_paragraphs_and_skips_unknown_objects() {
 }
 
 #[test]
+fn html_keeps_below_ruby_and_escapes_both_strings() {
+    let source = UnknownObject::new(UnknownRecordKind::new(Some(0x001d)), vec![1]);
+    let ruby = RubyAnnotation::new("<字>", "よ&み", 0x888, source);
+    let para = Paragraph::new(vec![Inline::Ruby(ruby)], None);
+    let document = Document::new(Metadata::default(), vec![Block::Paragraph(para)]);
+    let html = to_html(&document);
+    assert!(html.contains("ruby-position:under"));
+    assert!(html.contains("&lt;字&gt;<rt>よ&amp;み</rt></ruby>"));
+    assert!(!html.contains("doc-footnote"));
+}
+
+#[test]
 fn exports_ruby_inline_as_visible_base_with_preserved_annotation() {
     let annotation_source = UnknownObject::new(UnknownRecordKind::new(Some(0x001d)), vec![1]);
     let ruby = RubyAnnotation::new("午后", "ごご", 0x0082, annotation_source);

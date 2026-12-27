@@ -55,13 +55,10 @@ and no left-aligned ruby below the base: the values of these three forms come
 from other generated samples, and the pair `0x0003` and `0x0082` is also in
 RFC 0002.
 
-The check for the annotation restricts this behavior to these pairs. Reading the
-two selectors without it is simpler and gives the same text in every document
-checked, because every `0x0009` and `0x0011` base found has its annotation. The
-end of the base is searched for within the existing inline limit of 256 UTF-16
-units. A base of 256 or more units under these two selectors is treated as an
-ordinary control boundary, as before, so its text is still missing from the
-output. The three selectors that were already read have no such limit.
+The visible base still requires the expected adjacent annotation opener for
+`0x0009` and `0x0011`. The scanner follows a class-1 value to the next framing
+word within the content extent. This removes the previous 256-unit search
+limit for those bases.
 
 Evidence:
 
@@ -90,20 +87,18 @@ Evidence:
   have a ruby annotation, and the base text of both was read before.
 - All reference PDFs were exported by Ichitaro 2026.
 
-Output that changes: the text gains the base; `text-tokens`, the text map and the
-document model report it as inline text instead of a skipped-inline segment, and
-the exported pages draw it with the body text. The annotation is still skipped
-and not drawn. These rubies are not promoted to `Inline::Ruby`; `0x0003` with
-`0x0082` remains the only promoted pair.
+The model promotes the eight pairs above to `Inline::Ruby` when the base,
+separator, reading and footer are complete. Both values must be nonempty
+UTF-16 text without controls or dropped units. A valid variation selector
+stays with its text.
+The annotation retains its selector and original bytes. Plain text contains
+the base once. A page break after a group includes the base in its character
+offset. Unknown combinations stay unpaired.
 
-Synthetic tests cover the four pairs, the inline limit, data that ends inside the
-pair, and segments that stay skipped: no annotation, the annotation of the other
-alignment, a changed separator or opener, and another selector.
-
-Unresolved: the meaning of the selector values; a base with these selectors
-inside tables, frames, footnotes or headers, in documents with another version
-string, or longer than one line; a base without the annotation of the table after
-it, which stays skipped (none was found); and the placement of the annotation.
+Synthetic cases include a 10,000-character supplementary base, adjacent
+identical values with distinct spans, incomplete records and mismatched pairs.
+These tests exercise recovery. They do not establish format limits, placement
+in tables or headers, or semantics across versions.
 
 ## Historical Evidence
 
@@ -344,7 +339,9 @@ enter text mode at the named segment's start and stop at its declared end,
 bounded by the available complete units. This also prevents style-tail marker
 bytes from becoming body text. Lengths use both words of the `u32` field.
 
-Streams without this named header retain marker-based recovery. Physical-file
+A verified QLST index can also bound a single body without a leading text
+marker. This case has synthetic coverage only. Other unbounded streams retain
+marker-based recovery. Physical-file
 embedded-fragment recovery cannot assume contiguous logical stream bytes, so
 it retains the existing bounded salvage scan rather than trusting a fragment's
 declared logical length to discard later recoverable text. Raw bytes remain
@@ -366,16 +363,26 @@ preserved skipped-inline text. Source ranges remain measured in UTF-16 units,
 so a supplementary character occupies two units. A pair cannot cross the
 declared text-segment boundary; malformed units retain boundary behavior.
 
-`SkippedInlineText` is not emitted in plain `cat` output. It is retained with its selector, decoded text, and raw UTF-16BE bytes, then lifted into the document model as an `UnknownObject` with source tag `0x001d`.
+Plain `cat` output omits `SkippedInlineText`. The model keeps its selector,
+decoded text and raw UTF-16BE bytes. Paired readings belong to the ruby.
+Other values remain `UnknownObject` entries with source tag `0x001d`.
 
-Skipped inline segments are preserved only when the matching `0x001E` terminator appears within 256 UTF-16 units after `0x001D`. If no bounded terminator is found, the parser leaves the region as ordinary control/text boundaries instead of consuming a large binary or formatting region as text. This is a preservation-first safety rule, not a final format interpretation.
+For an unframed `0x001D`, recovery still needs `0x001E` within 256 UTF-16
+units. In visible text, another framing word ends that search. Inside opaque
+metadata the original bounded salvage rule remains in effect. A longer
+skipped value needs the class-1 opener and the complete
+`0005 0000 0001 001F` footer after its terminator. A damaged visible class-1
+value stops at the next framing word or content boundary. The CLI labels it
+`truncated-inline` and the model does not assign a visible source span.
 
 Embedded fallback uses the same heuristic after locating raw `SsmgV.01` fragments. It is intentionally limited:
 
-- it runs only when named `/DocumentText` and supported `/JSCompDocument` paths are absent;
-- each fragment is bounded to the next `SsmgV.01` marker or 64 KiB;
-- implausible noise lines are dropped with a conservative character filter;
-- the document model records the source as `/EmbeddedDocumentText`.
+- Recovery requires the absence of a root body, a supported compressed container and nested sheet bodies.
+- Exact duplicates of cleaned fragments retain the first physical occurrence in source order.
+- Detection can stop at the first usable fragment.
+- Each fragment ends at the next `SsmgV.01` marker or 64 KiB, whichever comes first.
+- A character filter drops implausible noise lines.
+- The document model records the source as `/EmbeddedDocumentText`.
 
 ## Observed Font Size Sources
 
@@ -653,7 +660,7 @@ Synthetic tests cover:
 - unbounded inline starts do not consume the rest of a large control or binary region as `SkippedInlineText`;
 - `/JSCompDocument` payloads with `JustCompressedDocument` are decompressed when they match the observed `-lh5-` profile;
 - invalid synthetic compressed payloads fail clearly;
-- embedded `SsmgV.01` fragments are recovered when `/DocumentText` is absent.
+- a unique, complete sheet can supply a missing root body under the [sheet selection rules](../CLI-DIAGNOSTICS.md). Physical recovery runs only when no sheet candidate exists.
 
 ## Local Sample Results
 
@@ -887,9 +894,30 @@ and selector-`0x0082` annotation caches. The source base and annotation must
 agree with the model, and annotation font/scale overrides must be absent.
 For fullwidth kana fitting the measured base width, the renderer distributes
 the remaining width between cells, with half a gap at either edge. It retains
-`data-group-ruby-candidate` and decoded-false geometry. Other grouping records,
-font changes, scripts, long or non-kana annotations retain fallback; general
-ruby units, exact printer metrics and editing remain unresolved.
+`data-group-ruby-candidate` and decoded-false geometry.
+
+For horizontal fullwidth text with a uniform base size, a complete fixed84
+page plan and `0x0915` line marks, every group must fit in one saved line
+interval. The plain control requires one text event and at least two lines.
+Every nonfinal row must fill the calculated number of cells. The renderer
+estimates a cell from the body width and the number of whole default ems
+that fit. A group reserves the larger of the base cell count and half the
+reading count. On a continued line, spare width is shared between groups
+and ordinary characters. SVG specifies each glyph origin to keep pair
+kerning from shifting later cells. Layer positions use the same advances.
+The estimated body baseline is 7/8 em below the row top. Line pitch and
+page ownership still come from the source marks. These positions remain
+rendering candidates with `geometryDecoded:false`.
+
+The [OpenJTD corpus](https://github.com/OpenJTD/corpus/tree/main/samples/native)
+provides three JTD and Ichitaro PDF pairs. Counting body characters per
+line gives 40/40/1 for `rb15-fit-plain`, 39/40/2 for `rb15-half` and
+37/38/6 for `rb15-over`. The readings have five and seven kana over two
+base characters. The saved intervals reproduce these breaks. In a local
+PDF comparison, the largest differences in the extracted body and reading
+origins were below 0.27 pt horizontally and 0.02 pt vertically. This
+comparison covers these three pairs only. Other grouping records, mixed
+scripts and split pairs retain the fallback path.
 
 ## Bounded selected-page character spacing
 

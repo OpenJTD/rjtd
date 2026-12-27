@@ -175,12 +175,12 @@ pub(crate) struct DocumentTextModelBuilder {
     pub(crate) unknown_objects: Vec<UnknownObject>,
     pub(crate) text_control_boundaries: Vec<TextControlBoundary>,
     pub(crate) can_merge_current_text_run: bool,
-    pub(crate) pending_ruby_base_inline_index: Option<usize>,
+    pub(crate) pending_ruby: Option<(usize, u16)>,
 }
 
 impl DocumentTextModelBuilder {
     pub(crate) fn push_text_run(&mut self, text: &str, source_span: Option<TextSourceSpan>) {
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
         self.push_text(text, ModelTextSource::TextRun, source_span);
     }
 
@@ -189,17 +189,17 @@ impl DocumentTextModelBuilder {
         segment: &InlineTextSegment,
         source_span: Option<TextSourceSpan>,
     ) {
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
         let previous_block_count = self.blocks.len();
         let previous_inline_count = self.current_inlines.len();
 
         self.push_text(segment.text(), ModelTextSource::Inline, source_span);
 
-        if segment.selector() == DOCUMENT_TEXT_RUBY_BASE_SELECTOR
+        if let Some(reading) = segment.ruby_annotation_selector()
             && previous_block_count == self.blocks.len()
             && self.current_inlines.len() == previous_inline_count + 1
         {
-            self.pending_ruby_base_inline_index = Some(previous_inline_count);
+            self.pending_ruby = Some((previous_inline_count, reading));
         }
     }
 
@@ -208,7 +208,7 @@ impl DocumentTextModelBuilder {
             return;
         }
 
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
         self.unknown_objects
             .push(unknown_object_from_skipped_inline(segment));
         self.can_merge_current_text_run = false;
@@ -256,7 +256,7 @@ impl DocumentTextModelBuilder {
     pub(crate) fn flush_paragraph(&mut self) {
         if self.current_inlines.is_empty() {
             self.can_merge_current_text_run = false;
-            self.pending_ruby_base_inline_index = None;
+            self.pending_ruby = None;
             return;
         }
 
@@ -264,7 +264,7 @@ impl DocumentTextModelBuilder {
         self.blocks
             .push(Block::Paragraph(Paragraph::new(inlines, None)));
         self.can_merge_current_text_run = false;
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
     }
 
     pub(crate) fn push_text_part(
@@ -292,13 +292,12 @@ impl DocumentTextModelBuilder {
     }
 
     pub(crate) fn promote_ruby_annotation(&mut self, segment: &SkippedInlineTextSegment) -> bool {
-        if segment.selector() != Some(DOCUMENT_TEXT_RUBY_TEXT_SELECTOR) {
-            return false;
-        }
-
-        let Some(index) = self.pending_ruby_base_inline_index.take() else {
+        let Some((index, reading)) = self.pending_ruby.take() else {
             return false;
         };
+        if segment.selector() != Some(reading) || segment.text().is_empty() {
+            return false;
+        }
 
         let Some(inline) = self.current_inlines.get_mut(index) else {
             return false;
@@ -312,7 +311,7 @@ impl DocumentTextModelBuilder {
         let mut annotation = RubyAnnotation::new(
             base_text,
             segment.text(),
-            DOCUMENT_TEXT_RUBY_TEXT_SELECTOR,
+            reading,
             unknown_object_from_skipped_inline(segment),
         );
         annotation.base_source_span = base_run.source_span.take();

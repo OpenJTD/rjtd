@@ -260,6 +260,12 @@ impl ParseLimits {
 }
 
 impl DecompressionBudget {
+    /// Check one selected stream before reading it. The retaining model
+    /// accounts for the entire archive separately.
+    pub(crate) fn check_stream_size(&self, size: usize) -> Result<()> {
+        self.limits.resource_budget().reserve_streams(1, size)
+    }
+
     pub(crate) fn check_input_size(&self, actual: usize) -> Result<()> {
         self.limits.check_input_size(actual)
     }

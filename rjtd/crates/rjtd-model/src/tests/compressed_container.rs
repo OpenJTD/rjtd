@@ -219,6 +219,35 @@ fn rejects_source_text_replacement_in_compressed_originals() {
 }
 
 #[test]
+fn compressed_rootless_sheets_preserve_the_inner_path_and_selection_boundary() {
+    let (_, inner, _, _) = fixture();
+    let text = rjtd_core::container::read_cfb_stream(&inner, "/DocumentText").unwrap();
+    let a = "/ObjectSheets/DocSheet/DOCS_0001/DocumentText";
+    let b = "/ObjectSheets/DocSheet/DOCS_0002/DocumentText";
+    let single = cfb_with_streams(&[(a, &text)]);
+    let outer = cfb_with_streams(&[("/JSCompDocument", &compressed_stream(&single))]);
+    let document = parse_document(&outer).unwrap();
+    assert_eq!(document.document_text_flow().unwrap().source(), a);
+    assert_eq!(document.source_containers()[1].bytes(), single);
+    assert_eq!(document.plain_text(), "BODY\n");
+    let both = cfb_with_streams(&[(a, &text), (b, &text)]);
+    let outer = cfb_with_streams(&[("/JSCompDocument", &compressed_stream(&both))]);
+    assert!(matches!(parse_document(&outer), Err(Error::Unsupported(_))));
+    let archive = Document::open_sheet_archive_with_limits(&outer, ParseLimits::DEFAULT).unwrap();
+    let inventory = archive.document_sheets().unwrap();
+    assert_eq!(inventory.sheets.len(), 2);
+    assert_eq!(inventory.sheets[0].container_index(), 1);
+    assert_eq!(inventory.sheets[1].plain_text().unwrap(), "BODY");
+    assert!(matches!(
+        Document::open_sheet_archive_with_limits(
+            &outer,
+            ParseLimits::DEFAULT.with_max_total_decompressed_bytes(both.len() - 1)
+        ),
+        Err(Error::ResourceLimit { .. })
+    ));
+}
+
+#[test]
 fn sheet_bodies_in_a_compressed_document_keep_the_inner_container_identity() {
     let (_, inner, _, _) = fixture();
     let text = rjtd_core::container::read_cfb_stream(&inner, "/DocumentText").unwrap();

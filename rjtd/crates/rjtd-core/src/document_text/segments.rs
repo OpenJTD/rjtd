@@ -90,8 +90,10 @@ pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSp
 // The directory size includes the style tail, but excludes the padding in
 // the final block. Keep both limits for the run parser.
 pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, usize)>> {
+    // Entry zero is the index. A single body still has explicit bounds,
+    // even if its first line starts before every text marker.
     let chunks = word(bytes, 8)?;
-    if chunks < 3 {
+    if chunks < 2 {
         return None;
     }
     // The index needs a second block from 31 body blocks on. The size of the
@@ -363,6 +365,54 @@ mod tests {
         for count in [3u32, 5, u32::MAX] {
             data[8..12].copy_from_slice(&count.to_be_bytes());
             assert!(document_text_qlst_spans(&data).is_none(), "{count}");
+        }
+    }
+
+    #[test]
+    fn one_indexed_body_keeps_a_markerless_title_and_excludes_tail_markers() {
+        let title = "表題𠮷\n";
+        let mut words = title.encode_utf16().collect::<Vec<_>>();
+        let row_start = START + 2 * words.len();
+        // A framed row separates a markerless heading from its first cell.
+        words.extend([
+            0x1c, 0x10, 19, 0, 0x8f, 7, 1, 0, 0, 0, 0, 0, 0, 0xffff, 0, 19, 0, 0x10, 0x1f,
+        ]);
+        words.extend("本文".encode_utf16());
+        let mut data = vec![0; START + BLOCK * 2];
+        data[..8].copy_from_slice(DOCUMENT_TEXT_MAGIC);
+        data[8..20].copy_from_slice(&[0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0, 2]);
+        for (i, w) in words.iter().chain(&[0, 31, 88]).enumerate() {
+            data[START + i * 2..START + i * 2 + 2].copy_from_slice(&w.to_be_bytes());
+        }
+        let index = START + BLOCK;
+        data[index..index + 8].copy_from_slice(b"QLSTV.01");
+        let n = words.len() as u32;
+        for (i, v) in [1, n, 1, 0].into_iter().enumerate() {
+            data[index + 8 + i * 4..index + 12 + i * 4].copy_from_slice(&v.to_be_bytes());
+        }
+        for v in [0, 0, 24, 1, 1, 1, 1, 0, n * 2 + 6, 1, 1, 0, 0] {
+            data.extend(v.to_be_bytes());
+        }
+        assert_eq!(extract_document_text(&data), format!("{title}本文"));
+        let map = map_document_text(&data);
+        assert_eq!(map.records().len(), 1);
+        assert_eq!(map.records()[0].source_span().byte_start(), row_start);
+        assert_eq!(map.entries().len(), 3);
+        assert_eq!(map.entries()[0].byte_start(), START);
+        assert_eq!(map.entries()[0].byte_end(), row_start);
+        assert_eq!(map.entries()[2].text(), "本文");
+        assert_eq!(map.entries()[2].byte_end(), START + 2 * words.len());
+        for bad in [
+            index,
+            index + 11,
+            index + 15,
+            index + 19,
+            START + 2 * BLOCK + 23,
+        ] {
+            let mut wrong = data.clone();
+            wrong[bad] = 0xff;
+            assert!(document_text_qlst_spans(&wrong).is_none());
+            assert!(!extract_document_text(&wrong).contains("表題"));
         }
     }
 

@@ -1,8 +1,8 @@
 use crate::Error;
 use crate::compressed_document::is_just_compressed_document;
 use crate::container::read_cfb_stream;
-use crate::document_text::has_embedded_document_text;
 use crate::document_text::{COMPRESSED_DOCUMENT_PATH, DOCUMENT_TEXT_PATH};
+use crate::document_text::{has_embedded_document_text, sheet_entries};
 
 const CFB_MAGIC: &[u8; 8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
@@ -43,6 +43,9 @@ fn detect_compound_without_document_text(data: &[u8]) -> FileFormat {
     match read_cfb_stream(data, COMPRESSED_DOCUMENT_PATH) {
         Ok(stream) if is_just_compressed_document(&stream) => {
             FileFormat::CompoundJustCompressedDocument
+        }
+        _ if sheet_entries(data).is_ok_and(|mut sheets| sheets.next().is_some()) => {
+            FileFormat::CompoundDocumentText
         }
         _ if has_embedded_document_text(data) => FileFormat::CompoundEmbeddedDocumentText,
         _ => FileFormat::CompoundUnknown,

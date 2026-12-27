@@ -275,7 +275,9 @@ impl Document {
                 DocumentTextElement::InlineText(segment) => {
                     builder.push_inline_text(
                         segment,
-                        entry.and_then(TextSourceSpan::inline_value_span),
+                        entry
+                            .filter(|_| segment.is_terminated())
+                            .and_then(TextSourceSpan::inline_value_span),
                     );
                 }
                 DocumentTextElement::SkippedInlineText(segment) => {
@@ -491,10 +493,14 @@ impl IchitaroParser {
         }
         let map = payload.text_map();
         let mut document = Document::from_document_text_payload(&payload);
-        if let Ok(summary) = read_cfb_stream(
-            source_container,
-            rjtd_core::summary_information::SUMMARY_INFORMATION_PATH,
-        ) {
+        let nested_sheet =
+            rjtd_core::document_text::document_sheet_suffix(payload.source_name()).is_some();
+        if !nested_sheet
+            && let Ok(summary) = read_cfb_stream(
+                source_container,
+                rjtd_core::summary_information::SUMMARY_INFORMATION_PATH,
+            )
+        {
             document.metadata.saved_logical_pages =
                 rjtd_core::summary_information::logical_page_count_candidate(&summary);
         }
@@ -513,6 +519,12 @@ impl IchitaroParser {
                 rjtd_core::document_text::COMPRESSED_DOCUMENT_PATH,
                 stream,
             ));
+        }
+        // Root layout, positions, styles and objects have no established
+        // scope in a nested sheet. Keep the archives for explicit inspection.
+        if nested_sheet {
+            document.retain_original_containers(data, payload.into_decompressed_container());
+            return Ok(document);
         }
         if document.toc_entries().is_empty() {
             for entry in native_toc_cached_entries(&document) {
@@ -651,12 +663,19 @@ impl IchitaroParser {
                 document.push_table_candidate(candidate);
             }
         }
-        document.source_containers.push(SourceContainer::new(
+        document.retain_original_containers(data, payload.into_decompressed_container());
+        Ok(document)
+    }
+}
+
+impl Document {
+    fn retain_original_containers(&mut self, data: &[u8], inner: Option<Vec<u8>>) {
+        self.source_containers.push(SourceContainer::new(
             SourceContainerOrigin::Input,
             data.to_vec(),
         ));
-        if let Some(inner) = payload.into_decompressed_container() {
-            document.source_containers.push(SourceContainer::new(
+        if let Some(inner) = inner {
+            self.source_containers.push(SourceContainer::new(
                 SourceContainerOrigin::Decompressed {
                     parent_container_index: 0,
                     stream_path: rjtd_core::document_text::COMPRESSED_DOCUMENT_PATH.into(),
@@ -664,7 +683,6 @@ impl IchitaroParser {
                 inner,
             ));
         }
-        Ok(document)
     }
 }
 
