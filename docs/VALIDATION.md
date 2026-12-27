@@ -4,6 +4,56 @@ This record describes the scope and limits of local checks.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
 
+## PDF page text and layout extraction (2026-12-27)
+
+The native exporter places each page's drawing commands in its content stream
+and attaches the corresponding resources to the page. It applies the original
+transform and clipping rectangle explicitly. The text is drawn once. Nested
+Form XObjects retain `/FormType 1`. Larger content streams use LZW when it
+reduces their size.
+
+The initial comparison used 65 controlled documents and 21 synthetic inputs,
+including a table followed by body text and a page with a footnote. All 115
+pages retained the previous default text extraction, including whitespace,
+in pypdf 6.14.2 and PyMuPDF 1.28.0. Word coordinates in PyMuPDF and rendered
+pixels in PyMuPDF at 1× and 2× and macOS PDFKit at 1× matched. Total size
+increased from 1,330,353 to 1,596,338 bytes.
+
+With `page.extract_text(extraction_mode="layout")`, pypdf previously returned
+empty text on all 112 pages containing text. It now reads all 112. After NFKC
+normalization and whitespace removal, 99 pages matched default extraction
+in both characters and order. On 11 pages the same characters appeared in a
+different order. On two vertical pages the reader excluded 92 rotated
+characters in total. With `layout_mode_strip_rotated=False`, all character
+counts matched on both pages, but the order still differed. Three drawing-only
+pages remained empty. This comparison does not establish semantic reading order.
+
+### Vertical text, superscripts and long notes
+
+The follow-up used the same 115 pages with the page-stream change as its
+baseline. Five pages changed. The other 110 retained identical pixels in
+PyMuPDF at 1× and 2× and macOS PDFKit at 1×.
+
+- Both vertical samples kept all 166 characters in source order in ordinary
+  pypdf and PyMuPDF extraction after normalization. Small kana and the stops
+  `、。` now use upright cells. The default layout mode retained 133 and
+  137 characters, up from 118 and 122. It still skips rotated text, including
+  brackets and prolonged sound marks. PDFKit kept the characters but changed
+  their extraction order. `cat` recovered the two verified horizontal numbers
+  in the second sample without changing source breaks.
+- The explicit superscript rise uses an estimated 0.46 em, based on a
+  4.80 pt rise at 10.44 pt in the control print. The mixed-style sample
+  matched the reference layout extraction in all 42 characters and their
+  order. Linked note markers retain the separate half-em rise.
+- The 50- and 60-letter wide notes now fit on two lines. The separator and
+  both lines must clear the body. The CLI still warns when a linked note
+  cannot be placed.
+
+On the 112 text pages, 100 layout results matched ordinary extraction after
+NFKC normalization and whitespace removal. Ten differed in order alone.
+The two vertical pages excluded 62 rotated characters in total. Including
+rotations retained every character there, with different ordering.
+
 ## Indexed pagination and wrapped ruby (2026-12-27)
 
 The originals reported in [#34](https://github.com/OpenJTD/rjtd/issues/34)
@@ -86,7 +136,7 @@ or proof that ignored private-input assertions ran.
 
 | Scope | Verified or retained | Remaining limitation |
 | --- | --- | --- |
-| P09 notes/ruby | Source note text/link, marker spans and bounded body/ruby typography | Bottom note body/separator not rendered; print/end-mode/gap/baseline fields unresolved |
+| P09 notes/ruby | Source note text/link, marker spans, bounded body/ruby typography and a wrapped fallback with a separator for one linked note on a single plain horizontal page | Printed placement, end mode, gap and baseline fields remain unresolved. Multi-page or overlapping notes are not placed. |
 | Japanese plain flow | Source rows, margins, indentation, font sizes and fixed pitch | General tracking and wrapped-line distribution unresolved |
 | Bookmarks | Names and original directory/position bytes | Address units/normalization and navigation undecoded; universal +29 bias contradicted |
 | O01/O02 images | Source image/frame size, mode and clearance | Inline baseline and exact fallback-font wrap split differ |
