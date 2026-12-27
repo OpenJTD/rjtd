@@ -233,9 +233,19 @@ impl DocumentTextModelBuilder {
         source: ModelTextSource,
         source_span: Option<TextSourceSpan>,
     ) {
+        // Only literal breaks bounded by text in the same run prove a
+        // blank paragraph. Do not infer one across controls or inline data.
+        let mut seen_text = false;
+        let mut blanks = 0usize;
         for part in source_text_parts(text, source_span.as_ref()) {
             if !part.text.is_empty() {
+                self.blocks
+                    .extend((0..blanks).map(|_| Block::Paragraph(Paragraph::default())));
+                blanks = 0;
+                seen_text = true;
                 self.push_text_part(&part.text, source, part.source_span);
+            } else if seen_text && part.break_after && source == ModelTextSource::TextRun {
+                blanks += 1;
             }
 
             if part.break_after {

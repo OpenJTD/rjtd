@@ -222,6 +222,12 @@ pub(crate) fn paragraph_line_fragments(
     fragments
 }
 
+/// Combining accents, voiced kana and variation selectors stay with their base.
+pub(crate) fn is_text_continuation(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036f | 0x3099..=0x309a | 0xfe00..=0xfe0f
+        | 0xff9e..=0xff9f | 0xe0100..=0xe01ef)
+}
+
 /// A group reading has no proven per-character correspondence. If a line
 /// cuts the base, use the same proportional boundary on both sides of the
 /// cut, including across pages. This is a paint estimate, not a text edit.
@@ -229,12 +235,9 @@ fn ruby_reading_slice(reading: &str, base_len: usize, start: usize, end: usize) 
     if start == 0 && end == base_len {
         return reading;
     }
-    // Keep voiced kana, combining accents and variation selectors together.
-    let starts = reading.char_indices().filter(|&(i, c)| {
-        i == 0
-            || !matches!(c as u32, 0x0300..=0x036f | 0x3099..=0x309a | 0xfe00..=0xfe0f
-            | 0xff9e..=0xff9f | 0xe0100..=0xe01ef)
-    });
+    let starts = reading
+        .char_indices()
+        .filter(|&(i, c)| i == 0 || !is_text_continuation(c));
     let count = starts.clone().count();
     let boundary = |offset: usize| {
         let n = (offset as u128 * count as u128 / base_len as u128) as usize;

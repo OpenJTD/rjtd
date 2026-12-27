@@ -402,7 +402,7 @@ pub(crate) fn page_output_shape(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> Result<PageOutputShape> {
-    let wrap_columns = layout.wrap_columns(writing_mode);
+    let wrap = LineWrap::for_document(document, layout, writing_mode);
     let forced_breaks = projected_page_breaks(document);
     let mut preflight = PagePreflight::new(layout.lines_per_page(writing_mode));
     let mut paragraph_index = 0usize;
@@ -414,13 +414,12 @@ pub(crate) fn page_output_shape(
                     .get(&paragraph_index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                let forced_at_paragraph_end = page_shape_for_paragraph(
-                    paragraph,
-                    paragraph_breaks,
-                    wrap_columns,
-                    &mut preflight,
-                )?;
-                if !forced_at_paragraph_end && !writing_mode.is_vertical() {
+                let forced_at_paragraph_end =
+                    page_shape_for_paragraph(paragraph, paragraph_breaks, wrap, &mut preflight)?;
+                if !forced_at_paragraph_end
+                    && !writing_mode.is_vertical()
+                    && paragraph.visible_text_fragments().any(|s| !s.is_empty())
+                {
                     preflight.push_line(false, true)?;
                 }
                 paragraph_index = checked_page_shape_add(paragraph_index, 1)?;
@@ -476,21 +475,17 @@ pub(crate) fn page_construction_shape(
 pub(crate) fn page_shape_for_paragraph(
     paragraph: &Paragraph,
     paragraph_breaks: &[usize],
-    wrap_columns: usize,
+    mut wrap: LineWrap,
     preflight: &mut PagePreflight,
 ) -> Result<bool> {
     let mut line_start = 0usize;
     let mut char_offset = 0usize;
-    let mut line_width = 0usize;
     for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
-            let character_width = display_column_width(character);
-            if line_width > 0 && line_width + character_width > wrap_columns {
+            if wrap.break_before(character) {
                 page_shape_for_wrapped_line(line_start, char_offset, paragraph_breaks, preflight)?;
-                line_width = 0;
                 line_start = char_offset;
             }
-            line_width += character_width;
             char_offset = checked_page_shape_add(char_offset, 1)?;
         }
     }
@@ -791,7 +786,7 @@ pub(crate) fn projected_ginga_toc_page(
     lines.extend(wrap_text_line(
         &paragraphs[front_matter.toc_start_index].1,
         paragraphs[front_matter.toc_start_index].0,
-        wrap_columns,
+        LineWrap::grid(wrap_columns),
     ));
     let toc_columns = wrap_columns.saturating_add(GINGA_TOC_EXTRA_COLUMNS);
 

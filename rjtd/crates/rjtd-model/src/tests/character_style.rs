@@ -110,12 +110,12 @@ fn renders_character_style_boundaries_without_splitting_utf16_pairs_or_losing_re
     let measured = core
         .render_page_svg_with_text_widths(0, &BTreeMap::from([(16, 20.0), (17, 30.0)]))
         .unwrap();
-    let run_x = |svg: &str, text: &str| {
-        let node = svg[..svg.find(&format!(">{text}</text>")).unwrap()]
+    let coordinate = |text: &str, axis: &str| {
+        let node = measured[..measured.find(&format!(">{text}</text>")).unwrap()]
             .rsplit("<text")
             .next()
             .unwrap();
-        node.split("x=\"")
+        node.split(&format!(" {axis}=\""))
             .nth(1)
             .unwrap()
             .split('"')
@@ -124,8 +124,11 @@ fn renders_character_style_boundaries_without_splitting_utf16_pairs_or_losing_re
             .parse::<f32>()
             .unwrap()
     };
-    assert!((run_x(&measured, "B") - run_x(&measured, "A") - 20.0).abs() < 0.01);
-    assert!((run_x(&measured, "C") - run_x(&measured, "B") - 30.0).abs() < 0.01);
+    assert!((coordinate("B", "x") - coordinate("A", "x") - 20.0).abs() < 0.01);
+    assert!((coordinate("C", "x") - coordinate("B", "x") - 30.0).abs() < 0.01);
+    let rise = coordinate("A", "y") - coordinate("😀", "y");
+    assert!((rise / coordinate("A", "font-size") - 0.46).abs() < 0.01);
+    assert_eq!(coordinate("E", "y"), coordinate("A", "y"));
     let layer = core.get_page_layer_tree(0).unwrap();
     assert!(layer.contains("\"scriptCandidate\":\"super\""));
     assert!(layer.contains("\"jtdUnitRange\":{\"start\":20,\"end\":22}"));

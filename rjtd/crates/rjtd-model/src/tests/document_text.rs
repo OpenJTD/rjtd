@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+#[cfg(feature = "rendering")]
+fn blank_paragraphs_require_bounding_literal_text() {
+    let parse = |source: &str| {
+        let mut builder = DocumentTextModelBuilder::default();
+        builder.push_text_run(source, None);
+        Document::new(Metadata::default(), builder.finish().0)
+    };
+    for source in ["\nA\n\nB\n", "A\r\n\r\nB\r\n\r\n", "A\r\rB"] {
+        let doc = parse(source);
+        assert_eq!(doc.plain_text(), "A\n\nB\n");
+        let core = DocumentCore::from_document(doc);
+        let lines = core.page_text_lines(0).unwrap();
+        assert_eq!(
+            lines.iter().map(PageTextLine::text).collect::<Vec<_>>(),
+            ["A", "", "", "B"]
+        );
+    }
+    assert_eq!(parse("A\n\n\nB").plain_text(), "A\n\n\nB\n");
+    assert!(parse("\n\n").blocks().is_empty());
+    let mut builder = DocumentTextModelBuilder::default();
+    builder.push_text_run("A\n", None);
+    builder.push_text_run("\nB", None);
+    assert_eq!(builder.finish().0.len(), 2);
+}
+
+#[test]
 fn modern_page_size_records_keep_stock_dimensions_and_explicit_orientation_distinct() {
     let make = |landscape: bool, mismatch: bool| {
         let extra = if landscape { 9 } else { 0 };
@@ -1441,10 +1467,37 @@ fn a_break_after_ruby_stays_after_its_visible_base() {
 
 #[test]
 #[cfg(feature = "rendering")]
+fn fallback_latin_wrap_preserves_text_and_preflight_offsets() {
+    let layout = PageLayout::default();
+    let mode = WritingMode::Horizontal;
+    for (c, columns) in [('W', 44), ('&', 44), ('i', 82), ('字', 41)] {
+        let body = c.to_string().repeat(2000);
+        let doc =
+            parse_document(&cfb_with_document_text(document_text_fixture_for(&body))).unwrap();
+        let pages = paginate_document_text(&doc, layout, mode);
+        let shape = page_construction_shape(&doc, layout, mode).unwrap();
+        assert_eq!(pages[0][0].char_end(), columns);
+        assert_eq!(pages[0][1].char_start(), columns);
+        assert_eq!(shape.pages, pages.len());
+        assert_eq!(shape.lines, pages.iter().map(Vec::len).sum());
+        assert_eq!(
+            pages
+                .iter()
+                .flatten()
+                .map(PageTextLine::text)
+                .collect::<String>(),
+            body
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "rendering")]
 fn trailing_line_and_page_controls_do_not_create_an_extra_page() {
     let mode = WritingMode::Horizontal;
     let layout = PageLayout::default();
-    let full = "X".repeat(layout.lines_per_page(mode) * layout.wrap_columns(mode));
+    // Use a narrow letter so the grid, not the width guard, fills a page.
+    let full = "i".repeat(layout.lines_per_page(mode) * layout.wrap_columns(mode));
     for body in ["本文", full.as_str()] {
         for suffix in ["\n\n", "\r\n", "\u{c}", "\u{c}\u{1f}\n", "\u{c}\u{1f}次"] {
             let raw = document_text_fixture_for(&format!("{body}{suffix}"));

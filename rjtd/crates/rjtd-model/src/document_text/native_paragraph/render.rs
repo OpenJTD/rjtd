@@ -24,12 +24,17 @@ pub(crate) fn native_paragraph_after_space(
 ) -> Option<f32> {
     let font = document_default_font_size_px(document)?;
     let mut extra = 0.0;
-    for (index, _) in document
+    for (index, block) in document
         .blocks()
         .iter()
         .filter(|block| matches!(block, Block::Paragraph(_)))
         .enumerate()
     {
+        // A literal blank row already consumes its saved pitch. It has
+        // no attributed text span from which to add paragraph spacing.
+        if matches!(block, Block::Paragraph(p) if p.inlines().is_empty()) {
+            continue;
+        }
         let (_, end) = native_paragraph_source_bounds(document, index)?;
         if from < end && end <= to {
             extra += font

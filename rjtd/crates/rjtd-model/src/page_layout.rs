@@ -1237,6 +1237,9 @@ pub(super) fn page_layer_projection_json(
     if let Some(projection) = &native_vertical {
         push_native_vertical_layer_json(&mut output, &mut text_sources, projection, &font_family);
     }
+    if let Some(note) = FootnoteBlock::for_page(core, layout, page_num as usize + 1, lines) {
+        note.push_layer_json(&mut output, &font_family);
+    }
     if let Some(decoration) = core.page_decoration(page_num as usize) {
         output.push(',');
         push_page_layer_decoration_json(&mut output, layout, &decoration);

@@ -158,11 +158,12 @@ pub(crate) fn native_image_projection(
             ));
         }
     }
-    let baseline = if binding.mode == NativeImageMode::Inline {
-        bbox[1] + bbox[3]
-    } else {
-        bbox[1] + font_size
-    };
+    // Use the same 7/8 baseline estimate as other horizontal rows. The
+    // checked PageMark extent includes the image only for inline placement.
+    // A short image must still leave room for the text. Keep its layer
+    // box on the page even when there is no top margin.
+    let row_height = hundredth_millimeters_to_css_px(u32::from(extent)).max(font_size);
+    let baseline = (bbox[1] + row_height * 0.875).max(font_size);
     let margin = hundredth_millimeters_to_css_px(u32::from(binding.wrap_margin));
     let mut x = layout.margin_left_px();
     let before_width = glyphs

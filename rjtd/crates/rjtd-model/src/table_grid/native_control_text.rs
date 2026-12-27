@@ -1,4 +1,5 @@
 use super::*;
+use crate::document_text_text_style::{table_font_stack, table_run_font};
 use crate::*;
 
 /// Source-backed text placement for a narrow, verified family of horizontal
@@ -20,6 +21,7 @@ pub(crate) struct NativeControlTableBorderProjection {
 #[derive(Debug, Clone)]
 pub(crate) struct NativeControlTableTextSlot {
     pub(crate) candidate_index: usize,
+    pub(crate) preferred_font: Option<String>,
     pub(crate) text: String,
     pub(crate) x: f32,
     pub(crate) baseline_y: f32,
@@ -44,6 +46,7 @@ pub(crate) struct NativeControlFlowTextProjection {
 
 #[derive(Debug, Clone)]
 pub(crate) struct NativeControlFlowTextSlot {
+    pub(crate) preferred_font: Option<String>,
     pub(crate) text: String,
     pub(crate) x: f32,
     pub(crate) text_anchor: &'static str,
@@ -213,6 +216,7 @@ pub(crate) fn native_control_flow_text_projection(
             let baseline_y =
                 layout.margin_top_px() + line.line_mark_record_index as f32 * pitch + font_size.px;
             (baseline_y <= layout.height_px()).then_some(NativeControlFlowTextSlot {
+                preferred_font: table_run_font(document, &resolver, &line.source_span),
                 text: line.text,
                 x: layout.margin_left_px(),
                 text_anchor: "start",
@@ -428,6 +432,7 @@ pub(crate) fn native_rule_flow_text_projection(
                 }
                 let source_trim = if whitespace_only { 0 } else { leading };
                 slots.push(NativeControlFlowTextSlot {
+                    preferred_font: table_run_font(document, &resolver, &visible_span),
                     text: text.to_string(),
                     x,
                     text_anchor,
@@ -544,7 +549,7 @@ pub(crate) fn push_native_control_table_text_svg(
                 "rjtd-text rjtd-native-control-table-cell",
                 slot.x,
                 slot.baseline_y,
-                font_family,
+                &table_font_stack(slot.preferred_font.as_deref(), font_family),
                 slot.font_size.px,
                 fallback_text_fill_color(),
                 &slot.text,
@@ -558,22 +563,77 @@ pub(crate) fn push_native_control_table_text_svg(
     }
 }
 
-pub(crate) fn push_native_control_flow_text_svg(
+/// The body renderer skips spans owned by a native table or ruled line.
+/// Emit them at the next body run in source order, keeping their original
+/// page coordinates and keeping each table's border and cells together.
+pub(crate) fn native_table_svg_writer<'a>(
+    page: &'a PageTableProjection<'_>,
+    font_family: &'a str,
+    measured_widths: &'a BTreeMap<usize, f32>,
+) -> impl FnMut(&mut String, usize) + 'a {
+    enum Run<'a> {
+        Table(&'a NativeControlTableTextProjection),
+        Line(&'a NativeControlFlowTextProjection, usize),
+    }
+    let mut runs = Vec::new();
+    for table in &page.tables {
+        if let Some(first) = table.slots.first() {
+            runs.push((first.source_span.unit_start(), Run::Table(table)));
+        }
+    }
+    for flow in page.control_flow.iter().chain(&page.rule_flow) {
+        for (index, slot) in flow.slots.iter().enumerate() {
+            runs.push((slot.source_span.unit_start(), Run::Line(flow, index)));
+        }
+    }
+    runs.sort_by_key(|&(unit, _)| unit);
+    let mut pending = runs.into_iter().peekable();
+    move |svg, before| {
+        while let Some((_, run)) = pending.next_if(|(unit, _)| *unit < before) {
+            match run {
+                Run::Table(table) => {
+                    push_native_control_table_text_svg(
+                        svg,
+                        std::slice::from_ref(table),
+                        font_family,
+                    );
+                }
+                Run::Line(flow, first) => {
+                    let mut end = first + 1;
+                    while pending.next_if(|(unit, next)| {
+                        *unit < before && matches!(next, Run::Line(other, i) if std::ptr::eq(flow, *other) && *i == end)
+                    }).is_some() {
+                        end += 1;
+                    }
+                    push_native_control_flow_text_svg(
+                        svg,
+                        flow.projection_kind,
+                        &flow.slots[first..end],
+                        font_family,
+                        measured_widths,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn push_native_control_flow_text_svg(
     svg: &mut String,
-    projection: Option<&NativeControlFlowTextProjection>,
+    projection_kind: &str,
+    slots: &[NativeControlFlowTextSlot],
     font_family: &str,
     measured_widths: &BTreeMap<usize, f32>,
 ) {
-    let Some(projection) = projection else {
-        return;
-    };
-    let class = if projection.projection_kind == "nativeRuleFlowTextProjection" {
+    let class = if projection_kind == "nativeRuleFlowTextProjection" {
         "rjtd-native-rule-flow-text"
     } else {
         "rjtd-native-control-flow-text"
     };
-    svg.push_str(&format!("<g class=\"{class}\" data-projection-kind=\"{}\" data-source-backed=\"true\" data-reference-backed=\"false\" data-decoded=\"false\" data-geometry-decoded=\"false\">", projection.projection_kind));
-    for slot in &projection.slots {
+    svg.push_str(&format!("<g class=\"{class}\" data-projection-kind=\"{projection_kind}\" data-source-backed=\"true\" data-reference-backed=\"false\" data-decoded=\"false\" data-geometry-decoded=\"false\">"));
+    for slot in slots {
+        let stack = table_font_stack(slot.preferred_font.as_deref(), font_family);
+        let font_family = stack.as_ref();
         let text_anchor = slot.text_anchor;
         svg.push_str(&format!(
             "<g text-anchor=\"{text_anchor}\" data-alignment-basis=\"{}\" data-explicit-line-break=\"{}\" data-line-mark-record-index=\"{}\" data-page-mark-pitch-mm100=\"{}\" data-leading-ascii-space-count=\"{}\" data-preceding-header-offset-units=\"{}\" data-preceding-header-extent-units=\"{}\" data-font-size-basis=\"{}\" data-span-raw-word6=\"{}\" data-span-raw-word7=\"{}\">",
@@ -823,6 +883,7 @@ fn native_control_table_text_projection(
                 return None;
             }
             slots.push(NativeControlTableTextSlot {
+                preferred_font: table_run_font(document, &resolver, &visible_span),
                 candidate_index: candidate.index(),
                 text: segment.text().to_string(),
                 x,
@@ -1042,6 +1103,7 @@ mod tests {
     #[test]
     fn control_cell_padding_keeps_raw_source_range_and_separate_prefix_provenance() {
         let slot = NativeControlTableTextSlot {
+            preferred_font: None,
             candidate_index: 0,
             text: "ABCDEF".into(),
             x: 50.0,
@@ -1369,6 +1431,7 @@ mod tests {
         let projection = NativeControlFlowTextProjection {
             projection_kind: "nativeRuleFlowTextProjection",
             slots: vec![NativeControlFlowTextSlot {
+                preferred_font: None,
                 text: "A B".into(),
                 x: 20.0,
                 text_anchor: "start",
@@ -1391,7 +1454,13 @@ mod tests {
             }],
         };
         let mut svg = String::new();
-        push_native_control_flow_text_svg(&mut svg, Some(&projection), "A&B", &BTreeMap::new());
+        push_native_control_flow_text_svg(
+            &mut svg,
+            projection.projection_kind,
+            &projection.slots,
+            "A&B",
+            &BTreeMap::new(),
+        );
         assert!(svg.contains("font-family=\"A&amp;B\""));
         assert!(svg.contains("textLength=\"120.000\" lengthAdjust=\"spacing\""));
         assert!(svg.contains("data-span-raw-word6=\"3\" data-span-raw-word7=\"2\""));
@@ -1416,7 +1485,13 @@ mod tests {
             aligned.slots[0].text_anchor = anchor;
             aligned.slots[0].text_length_px = None;
             let mut svg = String::new();
-            push_native_control_flow_text_svg(&mut svg, Some(&aligned), "A&B", &BTreeMap::new());
+            push_native_control_flow_text_svg(
+                &mut svg,
+                aligned.projection_kind,
+                &aligned.slots,
+                "A&B",
+                &BTreeMap::new(),
+            );
             assert!(svg.contains(&format!("text-anchor=\"{anchor}\"")));
             let mut json = String::new();
             push_page_layer_native_control_flow_text_slot_json(

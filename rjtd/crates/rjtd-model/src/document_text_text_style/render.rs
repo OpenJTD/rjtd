@@ -53,14 +53,35 @@ impl DocumentTextCharacterStyle {
     }
 
     pub(crate) fn baseline_shift(&self, unscaled_font_size: f32) -> f32 {
-        // Quarter-area scripts use half width/height. Align the upper half to
-        // the fallback em top and the lower half to the ordinary baseline.
-        // Exact glyph ascent and device quantization remain font dependent.
-        if self.script == Some("super") {
-            -unscaled_font_size * 0.5
-        } else {
-            0.0
+        // The controlled character-style print raises an explicit half-size
+        // superscript by 4.80 pt at 10.44 pt. This is an em-relative fallback,
+        // independent of the half-em rise observed for linked note markers.
+        match (self.script, self.script_basis) {
+            (Some("super"), None) => -unscaled_font_size * 0.46,
+            (Some("super"), Some(_)) => -unscaled_font_size * 0.5,
+            _ => 0.0,
         }
+    }
+}
+
+/// A table has a fixed width. Request the stored face first, retaining the
+/// document's original substitutes if that exact face is unavailable.
+pub(crate) fn table_run_font(
+    document: &Document,
+    resolver: &DocumentTextStyleResolver,
+    span: &TextSourceSpan,
+) -> Option<String> {
+    let (_, name) = document_text_source_character_style(document, resolver, span).font?;
+    Some(crate::css_font_family_name(name))
+}
+
+pub(crate) fn table_font_stack<'a>(
+    preferred: Option<&str>,
+    fallback: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    match preferred {
+        Some(name) if !fallback.starts_with(name) => format!("{name}, {fallback}").into(),
+        _ => fallback.into(),
     }
 }
 

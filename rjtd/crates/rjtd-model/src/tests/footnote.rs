@@ -43,6 +43,10 @@ fn footnote_streams() -> [Vec<u8>; 3] {
 }
 
 fn footnote_streams_with_body(value: &str) -> [Vec<u8>; 3] {
+    footnote_streams_with_text(value, "A😀B")
+}
+
+fn footnote_streams_with_text(value: &str, content: &str) -> [Vec<u8>; 3] {
     let mut body = value.encode_utf16().collect::<Vec<_>>();
     let body_offset = body.len() as u32;
     body.extend(framed_note(0x10, 0));
@@ -50,7 +54,8 @@ fn footnote_streams_with_body(value: &str) -> [Vec<u8>; 3] {
     let mut note = framed_note(0x30, 0);
     note.extend(marker("*1"));
     let note_anchor = note.len() as u32 - 1;
-    note.extend("A😀B\r".encode_utf16());
+    note.extend(content.encode_utf16());
+    note.push(13);
     note.extend(framed_note(0x30, 0xffff));
     note.extend(marker("EDITOR-TEMPLATE"));
     let mut link = vec![
@@ -70,6 +75,141 @@ fn parse_streams(streams: &[Vec<u8>; 3]) -> Document {
         ("/MarkTag", &[0xff]),
     ]))
     .unwrap()
+}
+
+#[test]
+fn renders_one_bound_note_as_an_explicit_fallback_without_editor_text() {
+    let streams = footnote_streams_with_text("BODY", "A<&B");
+    let core = DocumentCore::from_document(parse_streams(&streams));
+    let svg = core.render_page_svg(0).unwrap();
+    let (body, note) = svg.split_once("class=\"rjtd-footnote\"").unwrap();
+    assert!(body.contains(">*1</text>"));
+    assert_eq!(note.matches("*1 A&lt;&amp;B").count(), 1);
+    assert!(note.contains("data-geometry-decoded=\"false\""));
+    assert!(note.contains("<line "));
+    let tree = core.get_page_layer_tree(0).unwrap();
+    assert_eq!(
+        tree.matches("\"type\":\"footnoteTextCandidate\"").count(),
+        1
+    );
+    assert!(tree.contains("\"placementDecoded\":false"));
+    assert!(!svg.contains("EDITOR-TEMPLATE") && !tree.contains("EDITOR-TEMPLATE"));
+    super::assert_json_brackets_balanced(&tree);
+}
+
+#[test]
+fn fallback_notes_wrap_inside_the_available_area_without_repeating_the_marker() {
+    for (text, count) in [
+        ("W".repeat(40), 1),
+        ("W".repeat(50), 2),
+        ("W".repeat(60), 2),
+        ("&".repeat(40), 1),
+        ("&".repeat(50), 2),
+        ("i".repeat(60), 1),
+        ("工業 W 商品 X-12".repeat(4), 1),
+        ("長".repeat(100), 3),
+        ("か\u{3099}".repeat(40), 2),
+        ("WORD ".repeat(13), 2),
+        ("😀".repeat(60), 2),
+    ] {
+        let doc = parse_streams(&footnote_streams_with_text("BODY", &text));
+        assert_eq!(doc.footnote_text_candidates()[0].text(), text);
+        let core = DocumentCore::from_document(doc);
+        let svg = core.render_page_svg(0).unwrap();
+        let (_, group) = svg.split_once("class=\"rjtd-footnote\"").unwrap();
+        let rows = group
+            .split("<text ")
+            .skip(1)
+            .map(|row| {
+                let (_, t) = row.split_once('>').unwrap();
+                t.split_once("</text>").unwrap().0
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), count);
+        assert!(rows.iter().all(|s| !s.starts_with('\u{3099}')));
+        if text.contains("WORD") {
+            assert!(rows[0].ends_with(' '));
+        }
+        assert_eq!(rows.concat(), format!("*1 {}", escape_xml(&text)));
+        let tree = core.get_page_layer_tree(0).unwrap();
+        assert_eq!(tree.matches("footnoteTextCandidate").count(), 1);
+        assert!(tree.contains(&format!(r#""text":{}"#, json_string(&text))));
+        assert_eq!(tree.contains("\"lineEndChars\""), count > 1);
+        if text.starts_with('😀') {
+            let first = rows[0].strip_prefix("*1 ").unwrap().chars().count();
+            assert!(tree.contains(&format!(r#""lineEndChars":[{first}, 60]"#)));
+        }
+        super::assert_json_brackets_balanced(&tree);
+    }
+}
+
+#[test]
+fn wrapped_note_must_clear_enlarged_body_text() {
+    let body = format!("{}Y", "X\n".repeat(13));
+    let mut streams = footnote_streams_with_text(&body, &"W".repeat(480));
+    let plain = DocumentCore::from_document(parse_streams(&streams));
+    assert!(plain.render_page_svg(0).unwrap().contains("rjtd-footnote"));
+    let bytes = &mut streams[0];
+    let units = u32::from_be_bytes(bytes[28..32].try_into().unwrap());
+    bytes.truncate(32 + units as usize * 2);
+    // The last body letter alone is 40 mm high. Keep the marker at normal size.
+    let first = body.len() as u32 - 1;
+    bytes.push(0);
+    bytes.extend(first.to_be_bytes());
+    for size in [4000_u16, 0] {
+        bytes.extend([0xfe, 2, 2]);
+        bytes.extend(size.to_be_bytes());
+        bytes.extend([0xff, 0]);
+    }
+    bytes.push(0);
+    bytes.extend((units - first - 2).to_be_bytes());
+    bytes.push(0xff);
+    let tall = DocumentCore::from_document(parse_streams(&streams));
+    let svg = tall.render_page_svg(0).unwrap();
+    assert!(svg.contains("font-size=\"151.2\""));
+    assert!(!svg.contains("rjtd-footnote"));
+    assert!(
+        !tall
+            .get_page_layer_tree(0)
+            .unwrap()
+            .contains("footnoteTextCandidate")
+    );
+    assert_eq!(
+        tall.document().footnote_text_candidates()[0].text().len(),
+        480
+    );
+}
+
+#[test]
+fn suppresses_unsafe_note_placement_without_losing_the_source() {
+    let mut edited = parse_streams(&footnote_streams());
+    let Block::Paragraph(paragraph) = &mut edited.blocks[0] else {
+        unreachable!()
+    };
+    paragraph.set_text("*1");
+    let mut duplicate = parse_streams(&footnote_streams());
+    duplicate.blocks.push(duplicate.blocks[0].clone());
+    for doc in [
+        edited,
+        duplicate,
+        parse_streams(&footnote_streams_with_text("BODY", "A\nB")),
+        parse_streams(&footnote_streams_with_text("BODY", &"長".repeat(4000))),
+        parse_streams(&footnote_streams_with_text(
+            &"X\n".repeat(13),
+            &"W".repeat(800),
+        )),
+        parse_streams(&footnote_streams_with_body(&"X\n".repeat(44))),
+    ] {
+        assert_eq!(doc.footnote_text_candidates().len(), 1);
+        let core = DocumentCore::from_document(doc);
+        assert!(!core.render_page_svg(0).unwrap().contains("rjtd-footnote"));
+        assert!(
+            !core
+                .get_page_layer_tree(0)
+                .unwrap()
+                .contains("footnoteTextCandidate")
+        );
+    }
 }
 
 #[test]
@@ -223,6 +363,7 @@ fn linked_footnote_parent_style_scales_only_the_body_marker_and_preserves_source
     let style = document_text_character_style(&doc, &resolver, &span);
     assert_eq!(style.script, Some("super"));
     assert_eq!(style.font_scale(), 0.5);
+    assert_eq!(style.baseline_shift(14.0), -7.0);
     assert_eq!(
         style.script_basis,
         Some("linked-footnote-text-layout-slots-1-2")
@@ -303,6 +444,8 @@ fn rejects_misaligned_unknown_truncated_and_duplicate_footnote_links_but_keeps_r
         streams[2][offset] ^= 1;
         let document = parse_streams(&streams);
         assert!(document.footnote_text_candidates().is_empty());
+        let core = DocumentCore::from_document(document.clone());
+        assert!(!core.render_page_svg(0).unwrap().contains("rjtd-footnote"));
         assert_eq!(
             document
                 .raw_streams()

@@ -106,6 +106,75 @@ fn recorded_doc_with_streams(
 }
 
 #[test]
+fn renders_native_cells_between_the_surrounding_paragraphs_once() {
+    let mut words = "BEFORE\n".encode_utf16().collect::<Vec<_>>();
+    let mut lines = vec![0x908, 0, 1, 0, 9, 0, 7, 0, 8, words.len() as u16, 3];
+    for row in [b'A', b'B'] {
+        words.push(14);
+        lines.extend([1, 2]);
+        let start = words.len();
+        words.extend([
+            28, 16, 19, 0, 143, 7, 100, 0, 0, 8, 97, 0, 0, 65535, 0, 19, 0, 16, 31,
+        ]);
+        for (x, column) in [(4, b'1'), (54, b'2')] {
+            words.extend([28, 48, 12, 0, x, x + 44, 255, 0, 12, 0, 48, 31]);
+            words.extend([u16::from(row), u16::from(column)]);
+        }
+        words.push(14);
+        lines.extend([(words.len() - start) as u16, 3]);
+    }
+    words.push(14);
+    words.extend("AFTER\n".encode_utf16());
+    lines.extend([1, 2, 6, 3, 1, 3, 0xff00, 2]);
+    let mut page = [0_u16; 48];
+    page[3] = 16;
+    page[8] = 1;
+    page[13] = 6;
+    page[20] = 222;
+    page[25] = 370;
+    page[27] = 592;
+    let mut text = vec![0; 32];
+    text[..8].copy_from_slice(b"SsmgV.01");
+    text[20..28].copy_from_slice(b"TextV.01");
+    text[28..32].copy_from_slice(&(words.len() as u32).to_be_bytes());
+    extend_units(&mut text, &words);
+    text.push(0);
+    text.extend((words.len() as u32).to_be_bytes());
+    text.push(0xff);
+    let mut line_mark = Vec::new();
+    let mut page_mark = Vec::new();
+    extend_units(&mut line_mark, &lines);
+    extend_units(&mut page_mark, &page);
+    let mut document = parse_document(&cfb_with_streams(&[
+        ("/DocumentText", &text),
+        ("/LineMark", &line_mark),
+        ("/PageMark", &page_mark),
+        (
+            DOCUMENT_VIEW_STYLES_PATH,
+            &super::native_vertical::view(false, false),
+        ),
+    ]))
+    .unwrap();
+    document.push_font(DocumentFont::new("/Font", 1, 0, "MS Gothic", Vec::new()));
+    document.push_font(DocumentFont::new("/Font", 2, 0, "Latin Face", Vec::new()));
+    let core = DocumentCore::from_document(document);
+    let svg = core.render_page_svg(0).unwrap();
+    assert_eq!(svg.matches("rjtd-native-control-table-cell").count(), 4);
+    for cell in svg.split("rjtd-native-control-table-cell").skip(1) {
+        let (attributes, _) = cell.split_once('>').unwrap();
+        assert!(attributes.contains("font-family=\"&apos;Latin Face&apos;, &apos;MS Gothic&apos;"));
+    }
+    let layer = core.get_page_layer_tree(0).unwrap();
+    assert!(layer.contains("'Latin Face', 'MS Gothic'"));
+    let mut tail = svg.as_str();
+    for label in ["BEFORE", "A1", "A2", "B1", "B2", "AFTER"] {
+        let token = format!(">{label}</text>");
+        assert_eq!(svg.matches(&token).count(), 1);
+        tail = tail.split_once(&token).expect("text in source order").1;
+    }
+}
+
+#[test]
 fn ruled_cells_share_rows_and_keep_source_positions() {
     for columns in [1, 4] {
         let doc = sheet(columns, |_, _, _| {});

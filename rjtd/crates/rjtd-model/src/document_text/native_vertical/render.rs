@@ -1,5 +1,53 @@
 use crate::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerticalPlacement {
+    Flow,
+    Tatechuyoko,
+    SmallKana,
+    Stop,
+}
+
+impl VerticalPlacement {
+    // A vertical SVG run can turn these sideways. Keep the source characters
+    // selectable in a single upright cell. Brackets and the prolonged sound
+    // mark still need the ordinary vertical rotation.
+    fn for_char(c: char) -> Self {
+        match c {
+            '、' | '。' => Self::Stop,
+            'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' | 'ゕ' | 'ゖ'
+            | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ヮ' | 'ヵ' | 'ヶ' => {
+                Self::SmallKana
+            }
+            _ => Self::Flow,
+        }
+    }
+
+    fn mode(self) -> &'static str {
+        if self == Self::Flow {
+            "vertical-rl"
+        } else {
+            "horizontal-tb"
+        }
+    }
+
+    fn extends_run(self, first: char, next: char) -> bool {
+        self == Self::Tatechuyoko
+            || is_text_continuation(next)
+            || (self == Self::Flow
+                && first.is_ascii() == next.is_ascii()
+                && Self::for_char(next) == Self::Flow)
+    }
+
+    fn anchor(self) -> &'static str {
+        if self == Self::Flow {
+            "start"
+        } else {
+            "middle"
+        }
+    }
+}
+
 pub(crate) struct NativeVerticalRun {
     fragment: PageLayerTextFragment,
     column: f32,
@@ -7,8 +55,26 @@ pub(crate) struct NativeVerticalRun {
     font_size: f32,
     advance: f32,
     spacing: f32,
-    tate: bool,
+    placement: VerticalPlacement,
     record: usize,
+}
+
+impl NativeVerticalRun {
+    // Relative to the cell's top centre. Upright punctuation uses the
+    // lower-left ink of a horizontal glyph in the upper right of the cell.
+    // These paint offsets do not move subsequent cells or the selection box.
+    fn origin(&self) -> (f32, f32) {
+        let (dx, dy) = match self.placement {
+            VerticalPlacement::Flow => (0.0, 0.0),
+            VerticalPlacement::Tatechuyoko => (0.0, 1.0),
+            VerticalPlacement::SmallKana => (0.05, 0.8),
+            VerticalPlacement::Stop => (0.6, 0.24),
+        };
+        (
+            self.column + dx * self.font_size,
+            self.top + dy * self.font_size,
+        )
+    }
 }
 
 /// Physical source columns and the controlled 60% character-spacing profile.
@@ -94,42 +160,42 @@ pub(crate) fn native_vertical_projection(
             {
                 return None;
             }
-            let mut parts = Vec::new();
-            if tate.is_some() {
-                parts.push((0, fragment.text.chars().count(), true));
-            } else {
-                let chars = fragment.text.chars().collect::<Vec<_>>();
-                let mut start = 0;
-                while start < chars.len() {
-                    let ascii = chars[start].is_ascii();
-                    let end = start
-                        + chars[start..]
-                            .iter()
-                            .take_while(|c| c.is_ascii() == ascii)
-                            .count();
-                    parts.push((start, end, false));
-                    start = end;
-                }
-            }
-            for (start, end, tate) in parts {
-                let text = text_by_char_range(&fragment.text, start, end);
-                let units_start = fragment.text.chars().take(start).map(char::len_utf16).sum();
-                let units_end = fragment.text.chars().take(end).map(char::len_utf16).sum();
-                let ascii = text.is_ascii();
-                let spacing = if ascii || tate { 0.0 } else { font_size * 0.6 };
-                let advance = if tate {
-                    font_size * 1.6
-                } else if ascii {
-                    text_width_px_for_font_size(font_size, &text) as f32
+            let mut chars = fragment.text.char_indices().peekable();
+            let mut char_start = fragment.char_start;
+            let mut units_start = 0;
+            while let Some((start, first)) = chars.next() {
+                let placement = if tate.is_some() {
+                    VerticalPlacement::Tatechuyoko
                 } else {
-                    text.chars().count() as f32 * (font_size + spacing)
+                    VerticalPlacement::for_char(first)
+                };
+                while chars
+                    .next_if(|&(_, c)| placement.extends_run(first, c))
+                    .is_some()
+                {}
+                let end = chars.peek().map_or(fragment.text.len(), |&(i, _)| i);
+                let text = &fragment.text[start..end];
+                let char_end = char_start + text.chars().count();
+                let units_end = units_start + text.encode_utf16().count();
+                let (advance, spacing) = if placement != VerticalPlacement::Flow {
+                    (font_size * 1.6, 0.0)
+                } else if first.is_ascii() {
+                    (text_width_px_for_font_size(font_size, text) as f32, 0.0)
+                } else {
+                    let cells = 1 + text
+                        .chars()
+                        .skip(1)
+                        .filter(|&c| !is_text_continuation(c))
+                        .count();
+                    let spacing = font_size * 0.6;
+                    (cells as f32 * (font_size + spacing), spacing)
                 };
                 output.push(NativeVerticalRun {
                     fragment: PageLayerTextFragment {
-                        text,
+                        text: text.to_owned(),
                         paragraph_index: fragment.paragraph_index,
-                        char_start: fragment.char_start + start,
-                        char_end: fragment.char_start + end,
+                        char_start,
+                        char_end,
                         source_span: Some(span.subspan_by_units(units_start, units_end)),
                         ruby_annotation: None,
                     },
@@ -138,9 +204,11 @@ pub(crate) fn native_vertical_projection(
                     font_size,
                     advance,
                     spacing,
-                    tate,
+                    placement,
                     record,
                 });
+                char_start = char_end;
+                units_start = units_end;
                 y += advance;
             }
         }
@@ -157,14 +225,10 @@ pub(crate) fn push_native_vertical_svg(
     font_family: &str,
 ) {
     for run in runs {
-        let mode = if run.tate {
-            "horizontal-tb"
-        } else {
-            "vertical-rl"
-        };
-        let anchor = if run.tate { "middle" } else { "start" };
-        let y = run.top + if run.tate { run.font_size } else { 0.0 };
-        svg.push_str(&format!("<text class=\"rjtd-native-vertical-text\" data-source=\"DocumentViewStyles+LineMark+PageMark\" data-line-mark-record-index=\"{}\" data-source-unit-start=\"{}\" data-tatechuyoko-candidate=\"{}\" data-character-spacing-percent-candidate=\"60\" data-decoded=\"false\" data-geometry-decoded=\"false\" x=\"{:.3}\" y=\"{y:.3}\" writing-mode=\"{mode}\" text-anchor=\"{anchor}\" font-family=\"{}\" font-size=\"{:.3}\" letter-spacing=\"{:.3}\" fill=\"#111111\" xml:space=\"preserve\">{}</text>", run.record, run.fragment.source_span.as_ref().map_or(0, TextSourceSpan::unit_start), run.tate, run.column, escape_xml(font_family), run.font_size, run.spacing, escape_xml(&run.fragment.text)));
+        let mode = run.placement.mode();
+        let anchor = run.placement.anchor();
+        let (x, y) = run.origin();
+        svg.push_str(&format!("<text class=\"rjtd-native-vertical-text\" data-source=\"DocumentViewStyles+LineMark+PageMark\" data-line-mark-record-index=\"{}\" data-source-unit-start=\"{}\" data-tatechuyoko-candidate=\"{}\" data-character-spacing-percent-candidate=\"60\" data-decoded=\"false\" data-geometry-decoded=\"false\" x=\"{:.3}\" y=\"{y:.3}\" writing-mode=\"{mode}\" text-anchor=\"{anchor}\" font-family=\"{}\" font-size=\"{:.3}\" letter-spacing=\"{:.3}\" fill=\"#111111\" xml:space=\"preserve\">{}</text>", run.record, run.fragment.source_span.as_ref().map_or(0, TextSourceSpan::unit_start), run.placement == VerticalPlacement::Tatechuyoko, x, escape_xml(font_family), run.font_size, run.spacing, escape_xml(&run.fragment.text)));
     }
 }
 
@@ -176,7 +240,10 @@ pub(crate) fn push_native_vertical_layer_json(
 ) {
     for run in runs {
         let source_id = sources.len();
-        output.push_str(&format!(",{{\"type\":\"textRun\",\"bbox\":{{\"x\":{:.3},\"y\":{:.3},\"width\":{:.3},\"height\":{:.3}}},\"text\":{},\"baseline\":{:.3},\"fontSize\":{:.3},\"fontFamily\":{},\"isVertical\":{},\"orientation\":{},\"rotation\":0.0,\"textAnchor\":{},\"tatechuyokoCandidate\":{},\"characterSpacingPercentCandidate\":60,\"lineMarkRecordIndex\":{},\"projectionKind\":\"nativeVerticalCandidate\",\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false,\"source\":",run.column - run.font_size / 2.0, run.top, run.font_size, if run.tate { run.font_size } else { run.advance }, json_string(&run.fragment.text), if run.tate { run.top + run.font_size } else { run.column }, run.font_size, json_string(font_family), !run.tate, json_string(if run.tate { "horizontal-tb" } else { "vertical-rl" }), json_string(if run.tate { "middle" } else { "start" }), run.tate, run.record));
+        let (x, y) = run.origin();
+        let vertical = run.placement == VerticalPlacement::Flow;
+        let tate = run.placement == VerticalPlacement::Tatechuyoko;
+        output.push_str(&format!(",{{\"type\":\"textRun\",\"bbox\":{{\"x\":{:.3},\"y\":{:.3},\"width\":{:.3},\"height\":{:.3}}},\"text\":{},\"baseline\":{:.3},\"fontSize\":{:.3},\"fontFamily\":{},\"isVertical\":{},\"orientation\":{},\"rotation\":0.0,\"textAnchor\":{},\"anchorX\":{x:.3},\"tatechuyokoCandidate\":{},\"characterSpacingPercentCandidate\":60,\"lineMarkRecordIndex\":{},\"projectionKind\":\"nativeVerticalCandidate\",\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false,\"source\":",run.column - run.font_size / 2.0, run.top, run.font_size, if vertical { run.advance } else { run.font_size }, json_string(&run.fragment.text), if vertical { run.column } else { y }, run.font_size, json_string(font_family), vertical, json_string(run.placement.mode()), json_string(run.placement.anchor()), tate, run.record));
         push_page_layer_source_span_json(output, source_id, &run.fragment);
         output.push('}');
         push_page_layer_text_source_json(sources, source_id, &run.fragment);

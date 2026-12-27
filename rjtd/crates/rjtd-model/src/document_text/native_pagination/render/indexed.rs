@@ -91,6 +91,16 @@ pub(super) fn plan(
             let (paragraph, chars) =
                 source_char_range_by(row.unit_start..row.unit_end, &runs, |_, n| Some(n))?;
             let starts_paragraph = row.flag_word & 2 != 0;
+            // A saved single LF can now have a matching empty model block.
+            let paragraph = paragraph.or_else(|| {
+                (starts_paragraph
+                    && row.delta() == 1
+                    && matches!(
+                        document.blocks().get(paragraph_count),
+                        Some(Block::Paragraph(p)) if p.inlines().is_empty()
+                    ))
+                .then_some(paragraph_count)
+            });
             paragraph_count += usize::from(starts_paragraph && paragraph.is_some());
             if starts_paragraph != (chars.start == 0)
                 || (paragraph.is_none() && row.delta() != 1)
@@ -142,8 +152,8 @@ fn verify_row_boundaries(
     rows: &[ShanaiLanLineMarkInterval],
     mut groups: &[&[DocumentTextFlowEvent]],
 ) -> Option<()> {
-    // Blank source lines occupy saved rows, but the text model only
-    // materializes paragraphs with content. Match every LF in the payload
+    // Blank source lines occupy saved rows, even at run boundaries
+    // without a matching model block. Match every LF in the payload
     // to a saved paragraph boundary, including those at a part seam.
     let breaks = flow
         .events()

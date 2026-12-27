@@ -1,4 +1,5 @@
 use super::*;
+use crate::document_text_text_style::table_font_stack;
 use crate::*;
 
 pub(crate) fn text_style_candidates(styles: &[UnknownStyle]) -> Vec<StyleCandidate> {
@@ -244,6 +245,8 @@ pub(crate) fn push_page_layer_native_control_table_text_slot_json(
     slot: &NativeControlTableTextSlot,
     font_family: &str,
 ) {
+    let family = table_font_stack(slot.preferred_font.as_deref(), font_family);
+    let font_family = family.as_ref();
     let fragment = PageLayerTextFragment {
         text: slot.text.clone(),
         paragraph_index: None,
@@ -297,6 +300,8 @@ pub(crate) fn push_page_layer_native_control_flow_text_slot_json(
     font_family: &str,
     projection_kind: &str,
 ) {
+    let family = table_font_stack(slot.preferred_font.as_deref(), font_family);
+    let font_family = family.as_ref();
     let fragment = PageLayerTextFragment {
         text: slot.text.clone(),
         paragraph_index: None,

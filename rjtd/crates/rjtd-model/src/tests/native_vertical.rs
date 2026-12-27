@@ -44,6 +44,16 @@ pub(super) fn view(vertical: bool, unknown_flag: bool) -> Vec<u8> {
 }
 
 fn tate_document(value: &str, tag: u16, visible_cache: &str, mode: u16) -> Document {
+    tate_document_with_tail(value, tag, visible_cache, mode, "、123日")
+}
+
+fn tate_document_with_tail(
+    value: &str,
+    tag: u16,
+    visible_cache: &str,
+    mode: u16,
+    tail: &str,
+) -> Document {
     let mut words = vec![
         0x65e5, 0x672c, 0x1c, 0, 12, 0, tag, 0, 5, mode, 12, 0, 0, 0x1f,
     ];
@@ -60,7 +70,7 @@ fn tate_document(value: &str, tag: u16, visible_cache: &str, mode: u16) -> Docum
         words.extend(text.encode_utf16());
         words.extend([0x1e, 5, 0, 1, 0x1f]);
     }
-    words.extend("、123日".encode_utf16());
+    words.extend(tail.encode_utf16());
     let mut text = vec![0; 32];
     text[..8].copy_from_slice(b"SsmgV.01");
     text[20..28].copy_from_slice(b"TextV.01");
@@ -234,4 +244,59 @@ fn vertical_source_columns_and_tate_orientation_agree_in_svg_and_layer_tree() {
     assert!(layer.contains("\"orientation\":\"vertical-rl\""));
     assert!(layer.contains("\"geometryDecoded\":false"));
     assert_eq!(core.document(), &original);
+}
+
+#[test]
+fn vertical_kana_and_stops_are_upright_without_becoming_tatechuyoko() {
+    let tail = "きゃっ、シュ。「ー」ABCカ\u{3099}ゅ日";
+    let doc = tate_document_with_tail("34", 0x47, "", 0x210, tail);
+    let core = DocumentCore::from_document(doc);
+    let svg = core.render_page_svg(0).unwrap();
+    let layer = core.get_page_layer_tree(0).unwrap();
+    assert_eq!(
+        svg.matches("data-tatechuyoko-candidate=\"true\"").count(),
+        1
+    );
+    assert_eq!(layer.matches("\"tatechuyokoCandidate\":true").count(), 1);
+    let node = |text: &str| {
+        svg[..svg.find(&format!(">{text}</text>")).unwrap()]
+            .rsplit("<text ")
+            .next()
+            .unwrap()
+    };
+    let coordinate = |text: &str, attr: &str| -> f32 {
+        node(text)
+            .split(&format!(" {attr}=\""))
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    for text in ["ゃ", "っ", "、", "ュ", "。", "ゅ"] {
+        assert!(node(text).contains("writing-mode=\"horizontal-tb\""));
+        assert!(node(text).contains("data-tatechuyoko-candidate=\"false\""));
+        let pos = layer.find(&format!("\"text\":\"{text}\"")).unwrap();
+        let run = layer[pos..].split("\"source\":").next().unwrap();
+        assert!(run.contains("\"isVertical\":false"));
+        assert!(run.contains("\"tatechuyokoCandidate\":false"));
+        assert!(run.contains(&format!("\"baseline\":{:.3}", coordinate(text, "y"))));
+        assert!(run.contains(&format!("\"anchorX\":{:.3}", coordinate(text, "x"))));
+    }
+    let start = |text| coordinate(text, "data-source-unit-start") as usize;
+    assert_eq!(start("ゅ"), start("カ\u{3099}") + 2);
+    assert_eq!(start("日"), start("ゅ") + 1);
+    for text in ["き", "シ", "「ー」", "ABC"] {
+        assert!(node(text).contains("writing-mode=\"vertical-rl\""));
+    }
+    let em = coordinate("き", "font-size");
+    let first = coordinate("き", "y");
+    let stop = coordinate("、", "y") - first - 3.0 * 1.6 * em;
+    assert!(stop > 0.0 && stop < em * 0.5);
+    assert!(coordinate("、", "x") > coordinate("き", "x"));
+    assert!((coordinate("「ー」", "y") - first - 7.0 * 1.6 * em).abs() < 0.01);
+    assert_eq!(core.document().plain_text(), format!("日本34{tail}\n"));
+    assert_json_brackets_balanced(&layer);
 }

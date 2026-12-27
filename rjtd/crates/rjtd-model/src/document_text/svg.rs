@@ -101,6 +101,8 @@ pub(crate) fn render_text_page_svg(
         push_fdm_vector_primitive_svg(&mut svg, layout, document, page_number)
     };
 
+    let mut push_tables_before =
+        native_table_svg_writer(&table_projection, &font_family, measured_widths);
     if let Some(projection) = &shanai_lan_text_projection {
         push_shanai_lan_text_projection_svg(&mut svg, projection, &font_family);
     } else if let Some(projection) = &form_projection {
@@ -299,6 +301,9 @@ pub(crate) fn render_text_page_svg(
                 {
                     continue;
                 }
+                if let Some(span) = &fragment.source_span {
+                    push_tables_before(&mut svg, span.unit_start());
+                }
                 let source_font_size = fit.or_else(|| {
                     style_resolver
                         .as_ref()
@@ -439,19 +444,10 @@ pub(crate) fn render_text_page_svg(
             fallback_visual_line_index += 1;
         }
     }
-    push_native_control_flow_text_svg(
-        &mut svg,
-        table_projection.control_flow.as_ref(),
-        &font_family,
-        measured_widths,
-    );
-    push_native_control_flow_text_svg(
-        &mut svg,
-        table_projection.rule_flow.as_ref(),
-        &font_family,
-        measured_widths,
-    );
-    push_native_control_table_text_svg(&mut svg, &table_projection.tables, &font_family);
+    push_tables_before(&mut svg, usize::MAX);
+    if let Some(note) = FootnoteBlock::for_page(core, layout, page_number, lines) {
+        note.push_svg(&mut svg, &font_family);
+    }
     if let Some(projection) = box_text {
         push_layout_box_text_projection_svg(&mut svg, &projection, &font_family);
     }

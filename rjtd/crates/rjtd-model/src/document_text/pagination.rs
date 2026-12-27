@@ -1,6 +1,69 @@
 use super::*;
 use crate::*;
 
+// Conservative fallback advances in em. Latin glyphs in proportional
+// substitutes can occupy a full cell even though ASCII counts as one column.
+fn fallback_advance_em(c: char) -> f64 {
+    match c {
+        '\t' => APP_TAB_COLUMNS as f64,
+        'W' | 'M' | 'w' | 'm' | '@' | '%' | '&' => 1.1,
+        ' ' | 'i' | 'l' | 'I' | '.' | ',' | ':' => 0.5,
+        'A'..='Z' => 0.85,
+        _ if c.is_ascii() => 0.75,
+        _ => 1.0,
+    }
+}
+
+/// Keep the existing column limit and add a width guard for plain JTD
+/// body text. Preflight and pagination must break at identical offsets.
+#[derive(Clone, Copy)]
+pub(crate) struct LineWrap {
+    max_columns: usize,
+    max_em: Option<f64>,
+    columns: usize,
+    em: f64,
+}
+
+impl LineWrap {
+    pub(crate) fn grid(max_columns: usize) -> Self {
+        Self {
+            max_columns,
+            max_em: None,
+            columns: 0,
+            em: 0.0,
+        }
+    }
+
+    pub(crate) fn for_document(doc: &Document, layout: PageLayout, mode: WritingMode) -> Self {
+        let mut wrap = Self::grid(layout.wrap_columns(mode));
+        if !mode.is_vertical()
+            && doc.document_text_flow().is_some()
+            && doc.table_candidates().is_empty()
+            && doc.page_marks().is_empty()
+            && !doc.raw_streams().iter().any(|s| s.name() == "/LineMark")
+        {
+            let font = document_default_font_size_px(doc).unwrap_or(APP_FONT_SIZE_PX);
+            wrap.max_em = Some(f64::from(layout.body_width_px() / font));
+        }
+        wrap
+    }
+
+    pub(crate) fn break_before(&mut self, c: char) -> bool {
+        let columns = display_column_width(c);
+        let em = self.max_em.map_or(0.0, |_| fallback_advance_em(c));
+        let wrap = self.columns > 0
+            && (self.columns + columns > self.max_columns
+                || self.max_em.is_some_and(|limit| self.em + em > limit));
+        if wrap {
+            self.columns = 0;
+            self.em = 0.0;
+        }
+        self.columns += columns;
+        self.em += em;
+        wrap
+    }
+}
+
 pub(crate) fn paginate_document_text(
     document: &Document,
     layout: PageLayout,
@@ -9,7 +72,7 @@ pub(crate) fn paginate_document_text(
     if let Some(plan) = native_page_line_plan(document, layout, writing_mode) {
         return native_pages_from_plan(document, &plan);
     }
-    let wrap_columns = layout.wrap_columns(writing_mode);
+    let wrap = LineWrap::for_document(document, layout, writing_mode);
     let lines_per_page = layout.lines_per_page(writing_mode);
     let forced_breaks = projected_page_breaks(document);
     let mut pages = Vec::new();
@@ -24,7 +87,7 @@ pub(crate) fn paginate_document_text(
                     .get(&paragraph_index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                let wrapped = wrap_text_line(&text, paragraph_index, wrap_columns);
+                let wrapped = wrap_text_line(&text, paragraph_index, wrap);
                 let mut forced_at_paragraph_end = false;
                 if wrapped.is_empty() {
                     push_paginated_line(
@@ -56,7 +119,7 @@ pub(crate) fn paginate_document_text(
                         }
                     }
                 }
-                if !forced_at_paragraph_end && !writing_mode.is_vertical() {
+                if !text.is_empty() && !forced_at_paragraph_end && !writing_mode.is_vertical() {
                     push_paginated_line(
                         &mut pages,
                         &mut current_page,
@@ -207,7 +270,11 @@ pub(crate) fn wrap_paragraphs_as_single_page(
 ) -> Vec<PageTextLine> {
     let mut lines = Vec::new();
     for (paragraph_index, text) in paragraphs {
-        lines.extend(wrap_text_line(text, *paragraph_index, wrap_columns));
+        lines.extend(wrap_text_line(
+            text,
+            *paragraph_index,
+            LineWrap::grid(wrap_columns),
+        ));
         if !writing_mode.is_vertical() {
             lines.push(PageTextLine::new(String::new(), None, 0, 0));
         }
@@ -232,7 +299,7 @@ pub(crate) fn paginate_selected_paragraphs(
             .get(paragraph_index)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let wrapped = wrap_text_line(text, *paragraph_index, wrap_columns);
+        let wrapped = wrap_text_line(text, *paragraph_index, LineWrap::grid(wrap_columns));
         let mut forced_at_paragraph_end = false;
         if wrapped.is_empty() {
             push_paginated_line(
@@ -264,7 +331,7 @@ pub(crate) fn paginate_selected_paragraphs(
                 }
             }
         }
-        if !forced_at_paragraph_end && !writing_mode.is_vertical() {
+        if !text.is_empty() && !forced_at_paragraph_end && !writing_mode.is_vertical() {
             push_paginated_line(
                 &mut pages,
                 &mut current_page,
@@ -285,28 +352,24 @@ pub(crate) fn paginate_selected_paragraphs(
 pub(crate) fn wrap_text_line(
     text: &str,
     paragraph_index: usize,
-    max_columns: usize,
+    mut wrap: LineWrap,
 ) -> Vec<PageTextLine> {
     let mut lines = Vec::new();
     let mut line = String::new();
-    let mut width = 0usize;
     let mut line_start = 0usize;
     let mut char_offset = 0usize;
 
     for character in text.chars() {
-        let char_width = display_column_width(character);
-        if width > 0 && width + char_width > max_columns {
+        if wrap.break_before(character) {
             lines.push(PageTextLine::new(
                 std::mem::take(&mut line),
                 Some(paragraph_index),
                 line_start,
                 char_offset,
             ));
-            width = 0;
             line_start = char_offset;
         }
         line.push(character);
-        width += char_width;
         char_offset += 1;
     }
 

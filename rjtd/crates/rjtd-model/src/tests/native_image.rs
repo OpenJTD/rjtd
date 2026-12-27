@@ -2,6 +2,18 @@ use super::*;
 use crate::*;
 
 fn image_document(mode: NativeImageMode, conflicting_control: bool, truncate: bool) -> Document {
+    image_document_with_metrics(mode, conflicting_control, truncate, 1500, 370, 592, 3000)
+}
+
+fn image_document_with_metrics(
+    mode: NativeImageMode,
+    conflicting_control: bool,
+    truncate: bool,
+    height: u16,
+    font_size: u16,
+    pitch: u16,
+    top: u16,
+) -> Document {
     let mut png = std::io::Cursor::new(Vec::new());
     let image = image::RgbImage::from_fn(2, 1, |x, _| {
         image::Rgb(if x == 0 { [255, 0, 0] } else { [0, 0, 255] })
@@ -81,9 +93,9 @@ fn image_document(mode: NativeImageMode, conflicting_control: bool, truncate: bo
         0,
         0,
         0,
-        3000,
+        height * 2,
         0,
-        1500,
+        height,
         0,
         200,
         if mode == NativeImageMode::Front { 4 } else { 1 },
@@ -118,7 +130,7 @@ fn image_document(mode: NativeImageMode, conflicting_control: bool, truncate: bo
     for word in [0_u32, 0x10, 0] {
         page.extend(word.to_be_bytes());
     }
-    let extent = if inline { 1500 } else { 370 };
+    let extent = if inline { height } else { font_size };
     let mut fields = [0_u16; 42];
     fields[2] = 1;
     fields[7] = 39;
@@ -126,21 +138,22 @@ fn image_document(mode: NativeImageMode, conflicting_control: bool, truncate: bo
         fields[i] = extent;
     }
     fields[14] = 222;
-    fields[19] = 370;
+    fields[19] = font_size;
     fields[20] = 255;
-    fields[21] = 592;
+    fields[21] = pitch;
     for field in fields {
         page.extend(field.to_be_bytes());
     }
     let mut view = vec![0; 10];
     let mut margins = vec![0, 0xd8];
-    for _ in 0..4 {
+    margins.extend(top.to_be_bytes());
+    for _ in 0..3 {
         margins.extend(3000_u16.to_be_bytes());
     }
     margins.extend([0; 22]);
     let mut font = vec![0; 20];
     font[0] = 0x1f;
-    font[3..5].copy_from_slice(&370_u16.to_be_bytes());
+    font[3..5].copy_from_slice(&font_size.to_be_bytes());
     for (code, value) in [
         (0x1002_u16, margins.as_slice()),
         (0x1006, font.as_slice()),
@@ -252,4 +265,60 @@ fn image_projection_rejects_edited_text_and_keeps_vertical_fallback() {
             .unwrap()
             .contains("rjtd-native-image\"")
     );
+}
+
+#[test]
+fn image_text_baseline_follows_saved_row_extent_in_svg_and_layers() {
+    use NativeImageMode::{Front, Inline, Wrap};
+    for (mode, height, font, pitch, row) in [
+        (Inline, 200, 370, 592, 370),
+        (Inline, 1500, 370, 592, 1500),
+        (Inline, 1000, 370, 592, 1000),
+        (Inline, 1500, 494, 592, 1500),
+        (Inline, 1500, 370, 1000, 1500),
+        (Wrap, 1500, 370, 592, 370),
+        (Front, 1500, 494, 592, 494),
+    ] {
+        let doc = image_document_with_metrics(mode, false, false, height, font, pitch, 3000);
+        let core = DocumentCore::from_document(doc);
+        let y = core.page_layout().margin_top_px() + hundredth_millimeters_to_css_px(row) * 0.875;
+        let svg = core.render_page_svg(0).unwrap();
+        let layer = core.get_page_layer_tree(0).unwrap();
+        assert_eq!(svg.matches(&format!(" y=\"{y:.1}\"")).count(), 10);
+        assert_eq!(layer.matches(&format!("\"baseline\":{y:.3}")).count(), 10);
+    }
+}
+
+#[test]
+fn image_text_box_stays_on_page_with_zero_top_margin() {
+    let doc = image_document_with_metrics(NativeImageMode::Inline, false, false, 200, 370, 592, 0);
+    let core = DocumentCore::from_document(doc);
+    assert_eq!(core.page_layout().margin_top_px(), 0.0);
+    let layer = core.get_page_layer_tree(0).unwrap();
+    let runs: Vec<_> = layer.split("\"type\":\"textRun\"").skip(1).collect();
+    assert_eq!(runs.len(), 10);
+    assert!(
+        runs.iter()
+            .all(|run| run.split_once('}').unwrap().0.contains("\"y\":0.000,"))
+    );
+}
+
+#[test]
+fn wrapped_image_moves_only_glyphs_that_no_longer_fit_left_of_clearance() {
+    let core = DocumentCore::from_document(image_document(NativeImageMode::Wrap, false, false));
+    let targets = core.page_text_advance_targets(0).unwrap();
+    let left = core.page_layout().margin_left_px();
+    let right = left + hundredth_millimeters_to_css_px(1200 + 3000 + 200);
+    // With 10 mm available, four advances of 2.49 mm fit, but four of 2.51 do not.
+    for (advance, first_right) in [(249, 4), (251, 3)] {
+        let width = hundredth_millimeters_to_css_px(advance);
+        let measured = targets.iter().map(|u| (*u, width)).collect();
+        let svg = core.render_page_svg_with_text_widths(0, &measured).unwrap();
+        let runs: Vec<_> = svg
+            .split("class=\"rjtd-native-image-text\"")
+            .skip(1)
+            .collect();
+        assert_eq!(runs.len(), targets.len());
+        assert!(runs[first_right].starts_with(&format!(" x=\"{right:.1}\"")));
+    }
 }
