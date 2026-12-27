@@ -125,7 +125,7 @@ impl Band {
         let at = |x: u32| {
             hundredth_millimeters_to_css_px(sheet.left + sheet.body_width * x / u32::from(grid))
         };
-        let cells = row.cells.iter().map(|&(_, a, b)| (a, b));
+        let cells = row.cells.iter().map(|c| (c.left, c.right));
         let mut joints = Vec::new();
         borders::walk(grid, inset, pairs, cells, Report, |k, state, from, to| {
             if state != 0 {

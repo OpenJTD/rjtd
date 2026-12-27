@@ -80,6 +80,14 @@ impl<'a> Body<'a> {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct Cell {
+    pub(super) start: usize,
+    pub(super) left: u16,
+    pub(super) right: u16,
+    pub(super) align: u16,
+}
+
 #[derive(Default)]
 pub(super) struct Row {
     pub(super) start: usize,
@@ -89,7 +97,8 @@ pub(super) struct Row {
     pub(super) grid: Option<u16>,
     pub(super) grid_fields: Option<std::ops::Range<usize>>,
     pub(super) anchors: Vec<(usize, u16)>,
-    pub(super) cells: Vec<(usize, u16, u16)>,
+    pub(super) cells: Vec<Cell>,
+    pub(super) indent: NativeParagraphAttributes,
     pub(super) pitch: Option<(u16, u16)>,
     pub(super) align: u16,
     header: bool,
@@ -123,6 +132,11 @@ impl Row {
                         return None;
                     }
                 }
+                (0x26, fields) => {
+                    if let Some(indent) = native_indent_fields(fields) {
+                        self.indent = indent;
+                    }
+                }
                 (0x24, [v @ (0..=2)]) => self.align = *v,
                 _ => {}
             }
@@ -132,13 +146,28 @@ impl Row {
     }
 
     fn cell(&mut self, e: &DocumentTextFlowEvent) -> Option<()> {
-        let [28, 48, 12, 0, left, right, 0..=3 | 255, _, 12, 0, 48, 31] = e.raw_words() else {
+        let [
+            28,
+            48,
+            12,
+            0,
+            left,
+            right,
+            align @ (0..=3 | 255),
+            flags,
+            12,
+            0,
+            48,
+            31,
+        ] = e.raw_words()
+        else {
             return None;
         };
         if left >= right || *right > self.grid? {
             return None;
         }
-        if let Some(&(_, a, b)) = self.cells.last() {
+        if let Some(prev) = self.cells.last() {
+            let (a, b) = (prev.left, prev.right);
             // A repeated full-width slot can carry a continuation in the
             // same paragraph. Never stack two distinct slots on top of it.
             if a == *left && b == *right && a == 0 && b == self.grid? {
@@ -148,7 +177,12 @@ impl Row {
                 return None;
             }
         }
-        self.cells.push((e.unit_end(), *left, *right));
+        self.cells.push(Cell {
+            start: e.unit_end(),
+            left: *left,
+            right: *right,
+            align: if matches!(flags, 0 | 2) { *align } else { 255 },
+        });
         Some(())
     }
 
@@ -239,7 +273,14 @@ mod tests {
         };
         let all = parse(20, 40).unwrap();
         assert_eq!(all.len(), 3);
-        assert_eq!(all[0].cells, [(32, 0, 20), (46, 20, 40)]);
+        assert_eq!(
+            all[0]
+                .cells
+                .iter()
+                .map(|c| (c.start, c.left, c.right, c.align))
+                .collect::<Vec<_>>(),
+            [(32, 0, 20, 255), (46, 20, 40, 2)]
+        );
         assert_eq!((all[0].start, all[0].end), (0, 49));
         assert!(all[1].hard);
         assert!(!all[2].hard);

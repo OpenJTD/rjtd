@@ -20,18 +20,29 @@ pub(crate) fn native_paragraph_attributes(
         }
         _ => return None,
     };
-    if words[8 + offset] != 0
-        || words[10 + offset] != 0
-        || words[7 + offset] > 10_000
-        || words[9 + offset] > 10_000
-        || after > 2_000
-    {
+    let mut attributes = native_indent_fields(&words[6 + offset..11 + offset])?;
+    if after > 2000 {
         return None;
     }
+    attributes.after_permille = after;
+    Some(attributes)
+}
+
+pub(crate) fn native_indent_fields(fields: &[u16]) -> Option<NativeParagraphAttributes> {
+    let &[
+        1,
+        continuing_mm100 @ 0..=10_000,
+        0,
+        first_mm100 @ 0..=10_000,
+        0,
+    ] = fields
+    else {
+        return None;
+    };
     Some(NativeParagraphAttributes {
-        first_mm100: words[9 + offset],
-        continuing_mm100: words[7 + offset],
-        after_permille: after,
+        first_mm100,
+        continuing_mm100,
+        after_permille: 0,
     })
 }
 
