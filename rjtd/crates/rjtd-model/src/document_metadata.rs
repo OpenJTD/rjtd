@@ -3,11 +3,20 @@ use super::*;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub(crate) title: Option<String>,
+    pub(crate) saved_logical_pages: Option<u32>,
 }
 
 impl Metadata {
     pub fn new(title: Option<String>) -> Self {
-        Self { title }
+        Self {
+            title,
+            saved_logical_pages: None,
+        }
+    }
+
+    /// Cached at save time. A single sheet can hold several logical pages.
+    pub fn saved_logical_page_count_candidate(&self) -> Option<u32> {
+        self.saved_logical_pages
     }
 
     pub fn title(&self) -> Option<&str> {
@@ -97,6 +106,14 @@ impl DocumentTocEntry {
 
     pub fn page_label(&self) -> &str {
         &self.page_label
+    }
+
+    /// A two-digit page cache can also be exposed as tate-chu-yoko in
+    /// the paragraph. Accept exactly that field after the complete title.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn matches_title_text(&self, text: &str) -> bool {
+        text.strip_prefix(self.title())
+            .is_some_and(|suffix| suffix.is_empty() || suffix == self.page_label())
     }
 
     pub fn source_span(&self) -> &TextSourceSpan {

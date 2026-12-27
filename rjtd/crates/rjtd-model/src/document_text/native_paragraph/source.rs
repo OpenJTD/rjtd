@@ -1,5 +1,3 @@
-#[cfg(feature = "rendering")]
-use crate::DocumentTextFlow;
 use crate::{Document, DocumentTextFlowEvent, Inline, paragraph_by_index};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -12,10 +10,7 @@ pub struct NativeParagraphAttributes {
 pub(crate) fn native_paragraph_attributes(
     event: &DocumentTextFlowEvent,
 ) -> Option<NativeParagraphAttributes> {
-    if event.record_class() != Some(0x0010) {
-        return None;
-    }
-    let words = event.raw_words();
+    let words = event.verified_row_words()?;
     let (offset, after) = match words.len() {
         17 if words.get(3..7) == Some(&[0, 0x26, 5, 1]) => (0, 0),
         25 if words.get(3..11) == Some(&[0, 0x22, 2, 0, 0, 0x23, 2, 0])
@@ -25,19 +20,29 @@ pub(crate) fn native_paragraph_attributes(
         }
         _ => return None,
     };
-    if words[8 + offset] != 0
-        || words[10 + offset] != 0
-        || words[11 + offset..13 + offset] != [0xffff, 0]
-        || words[7 + offset] > 10_000
-        || words[9 + offset] > 10_000
-        || after > 2_000
-    {
+    let mut attributes = native_indent_fields(&words[6 + offset..11 + offset])?;
+    if after > 2000 {
         return None;
     }
+    attributes.after_permille = after;
+    Some(attributes)
+}
+
+pub(crate) fn native_indent_fields(fields: &[u16]) -> Option<NativeParagraphAttributes> {
+    let &[
+        1,
+        continuing_mm100 @ 0..=10_000,
+        0,
+        first_mm100 @ 0..=10_000,
+        0,
+    ] = fields
+    else {
+        return None;
+    };
     Some(NativeParagraphAttributes {
-        first_mm100: words[9 + offset],
-        continuing_mm100: words[7 + offset],
-        after_permille: after,
+        first_mm100,
+        continuing_mm100,
+        after_permille: 0,
     })
 }
 
@@ -63,15 +68,8 @@ pub(crate) fn native_paragraph_attrs_for_index(
     document: &Document,
     index: usize,
 ) -> NativeParagraphAttributes {
-    let Some((start, _)) = native_paragraph_source_bounds(document, index) else {
-        return NativeParagraphAttributes::default();
-    };
     document
-        .document_text_flow()
-        .into_iter()
-        .flat_map(DocumentTextFlow::events)
-        .find(|event| event.unit_end() == start)
-        .and_then(native_paragraph_attributes)
+        .paragraph_attribute_candidate(index)
         .unwrap_or_default()
 }
 
@@ -80,9 +78,7 @@ impl Document {
     pub fn paragraph_attribute_candidate(&self, index: usize) -> Option<NativeParagraphAttributes> {
         let (start, _) = native_paragraph_source_bounds(self, index)?;
         self.document_text_flow()?
-            .events()
-            .iter()
-            .find(|event| event.unit_end() == start)
+            .event_ending_at(start)
             .and_then(native_paragraph_attributes)
     }
 }

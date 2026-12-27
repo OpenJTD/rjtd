@@ -182,6 +182,9 @@ pub(crate) fn source_document_layout_hint(
             vertical_wrap_columns_override: None,
         });
     }
+    if let Some(hint) = document.manuscript_layout_hint() {
+        return Some(hint);
+    }
     if document_has_shanai_lan_fdm_command_evidence(document)
         || document_has_shanai_lan_fdm_frame_evidence(document)
     {
@@ -280,6 +283,10 @@ pub struct PageTextLine {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) native_line_mark_index: Option<usize>,
+    /// For verified horizontal fullwidth source rows, does this paragraph wrap?
+    pub(crate) fullwidth_row_continues: Option<bool>,
+    pub(crate) recorded_slot: Option<RecordedSlot>,
+    pub(crate) recorded_column: Option<RecordedColumn>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,11 +373,20 @@ impl PageTextLine {
             char_start,
             char_end,
             native_line_mark_index: None,
+            fullwidth_row_continues: None,
+            recorded_slot: None,
+            recorded_column: None,
         }
     }
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    // At a wrap, the first character of the following source column
+    // belongs to that column. Both callers keep the final end as a fallback.
+    pub(crate) fn contains_caret(&self, offset: usize) -> bool {
+        offset < self.char_end || (offset == self.char_end && self.recorded_column.is_none())
     }
 
     pub fn paragraph_index(&self) -> Option<usize> {
@@ -384,4 +400,29 @@ impl PageTextLine {
     pub fn char_end(&self) -> usize {
         self.char_end
     }
+}
+
+pub(crate) fn svg_visual_text(text: &str) -> String {
+    text.replace('\t', "\u{3000}\u{3000}")
+}
+
+pub(crate) fn escape_xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            // CFB stream names can contain controls (for example U+0003).
+            // XML 1.0 forbids these even as numeric references. Preserve the
+            // code point visibly without changing the model or JSON value.
+            '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                escaped.extend(character.escape_unicode());
+            }
+            _ => escaped.push(character),
+        }
+    }
+    escaped
 }

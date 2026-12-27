@@ -1,5 +1,8 @@
 use super::*;
 
+mod layer_output;
+pub(crate) use layer_output::PageLayerOutput;
+
 pub(super) const APP_PAGE_WIDTH_PX: f32 = 794.0;
 
 pub(super) const APP_PAGE_HEIGHT_PX: f32 = 1123.0;
@@ -391,6 +394,39 @@ pub(super) fn page_layer_tree_json(
     page_num: u32,
 ) -> String {
     let layout = core.page_layout_for(page_num as usize);
+    let mut output = format!(
+        "{{\"schemaVersion\":1,\"schemaMinorVersion\":0,\"schema\":{{\"major\":1,\"minor\":0}},\"resourceTableVersion\":1,\"resourceTableMinorVersion\":0,\"resourceTable\":{{\"major\":1,\"minor\":0}},\"unit\":\"px\",\"coordinateSystem\":\"page\",\"profile\":{},\"writingMode\":\"{}\",\"writingModeDecoded\":false,\"outputOptions\":{{\"showParagraphMarks\":{},\"showControlCodes\":{},\"showTransparentBorders\":{},\"clipEnabled\":{},\"debugOverlay\":false}},\"pageWidth\":{:.1},\"pageHeight\":{:.1},\"root\":{{\"kind\":\"leaf\",\"bounds\":{{\"x\":0.0,\"y\":0.0,\"width\":{:.1},\"height\":{:.1}}},\"ops\":[",
+        json_string(profile),
+        core.writing_mode.as_str(),
+        core.show_paragraph_marks,
+        core.show_control_codes,
+        core.show_transparent_borders,
+        core.clip_enabled,
+        layout.width_px(),
+        layout.height_px(),
+        layout.width_px(),
+        layout.height_px()
+    );
+    push_page_layer_page_background_json(&mut output, layout);
+    page_layer_projection_json(
+        core,
+        lines,
+        page_num,
+        layout,
+        PageLayerOutput::Tree {
+            json: output,
+            sources: Vec::new(),
+        },
+    )
+}
+
+pub(super) fn page_layer_projection_json(
+    core: &DocumentCore,
+    lines: &[PageTextLine],
+    page_num: u32,
+    layout: PageLayout,
+    mut layers: PageLayerOutput,
+) -> String {
     let font_family = document_font_family_css(&core.document);
     let fields = core.document.text_field_candidates();
     let native_figures = native_figure_projection(
@@ -414,36 +450,28 @@ pub(super) fn page_layer_tree_json(
         lines,
         &BTreeMap::new(),
     );
-    let mut output = format!(
-        "{{\"schemaVersion\":1,\"schemaMinorVersion\":0,\"schema\":{{\"major\":1,\"minor\":0}},\"resourceTableVersion\":1,\"resourceTableMinorVersion\":0,\"resourceTable\":{{\"major\":1,\"minor\":0}},\"unit\":\"px\",\"coordinateSystem\":\"page\",\"profile\":{},\"writingMode\":\"{}\",\"writingModeDecoded\":false,\"outputOptions\":{{\"showParagraphMarks\":{},\"showControlCodes\":{},\"showTransparentBorders\":{},\"clipEnabled\":{},\"debugOverlay\":false}},\"pageWidth\":{:.1},\"pageHeight\":{:.1},\"root\":{{\"kind\":\"leaf\",\"bounds\":{{\"x\":0.0,\"y\":0.0,\"width\":{:.1},\"height\":{:.1}}},\"ops\":[",
-        json_string(profile),
-        core.writing_mode.as_str(),
-        core.show_paragraph_marks,
-        core.show_control_codes,
-        core.show_transparent_borders,
-        core.clip_enabled,
-        layout.width_px(),
-        layout.height_px(),
-        layout.width_px(),
-        layout.height_px()
-    );
-    let mut text_sources = Vec::new();
-    push_page_layer_page_background_json(&mut output, layout);
+    let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
+    if let Some(projection) = &layout_box_text_projection {
+        for decoration in &projection.decorations {
+            layers.push(|out| decoration.push_layer(out, "/LayoutBox"));
+        }
+    }
+    core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
+    core.push_recorded_figures_layer(&mut layers, page_num as usize + 1);
     let page_frame_projection =
-        page_frame_projection(&core.document, layout, page_num as usize + 1).filter(|_| {
+        rendered_page_frames(core, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()
         });
     if let Some(projection) = &page_frame_projection {
         for shape in &projection.shapes {
-            output.push(',');
-            push_page_layer_page_frame_shape_json(&mut output, projection, shape);
+            layers.push(|output| push_page_layer_page_frame_shape_json(output, projection, shape));
         }
     }
-    if let Some(separator) =
-        page_mark_section_separator_projection(&core.document, layout, page_num as usize + 1)
+    if !core.has_recorded_boxes()
+        && let Some(separator) =
+            page_mark_section_separator_projection(&core.document, layout, page_num as usize + 1)
     {
-        output.push(',');
-        push_page_layer_page_mark_separator_json(&mut output, &separator);
+        layers.push(|output| push_page_layer_page_mark_separator_json(output, &separator));
     }
     let shanai_lan_text_projection =
         shanai_lan_document_text_projection(&core.document, layout, page_num as usize + 1);
@@ -459,75 +487,85 @@ pub(super) fn page_layer_tree_json(
             .as_ref()
             .and_then(|diagnostic| diagnostic.as_ref())
         {
-            output.push(',');
-            push_page_layer_shanai_lan_sparse_table_border_topology_diagnostic_json(
-                &mut output,
-                layout,
-                diagnostic,
-            );
+            layers.push(|output| {
+                push_page_layer_shanai_lan_sparse_table_border_topology_diagnostic_json(
+                    output, layout, diagnostic,
+                )
+            });
         }
         if let Some(projection) = &shanai_lan_line_rule_projection {
-            output.push(',');
-            push_page_layer_shanai_lan_line_rule_projection_summary_json(
-                &mut output,
-                layout,
-                projection,
-                shanai_lan_text_projection.as_ref(),
-            );
-            for (rule_index, rule) in projection.rules.iter().enumerate() {
-                output.push(',');
-                push_page_layer_shanai_lan_line_rule_json(
-                    &mut output,
+            layers.push(|output| {
+                push_page_layer_shanai_lan_line_rule_projection_summary_json(
+                    output,
+                    layout,
                     projection,
-                    rule_index,
-                    rule,
                     shanai_lan_text_projection.as_ref(),
-                );
+                )
+            });
+            for (rule_index, rule) in projection.rules.iter().enumerate() {
+                layers.push(|output| {
+                    push_page_layer_shanai_lan_line_rule_json(
+                        output,
+                        projection,
+                        rule_index,
+                        rule,
+                        shanai_lan_text_projection.as_ref(),
+                    )
+                });
             }
         }
         if document_has_shanai_lan_fdm_command_evidence(&core.document)
             && let Some(bytes) = document_text_raw_stream(&core.document)
         {
-            output.push(',');
-            push_page_layer_shanai_lan_line_header_projection_candidate_summary_json(
-                &mut output,
-                layout,
-                &core.document,
-                bytes,
-                &shanai_lan_line_mark_intervals(&core.document),
-                shanai_lan_line_rule_projection.as_ref(),
-            );
+            layers.push(|output| {
+                push_page_layer_shanai_lan_line_header_projection_candidate_summary_json(
+                    output,
+                    layout,
+                    &core.document,
+                    bytes,
+                    &shanai_lan_line_mark_intervals(&core.document),
+                    shanai_lan_line_rule_projection.as_ref(),
+                )
+            });
         }
         for diagnostic in visual_list_diagnostics(&core.document) {
-            output.push(',');
-            push_page_layer_visual_list_diagnostic_json(&mut output, layout, diagnostic);
+            layers.push(|output| {
+                push_page_layer_visual_list_diagnostic_json(
+                    output,
+                    layout,
+                    diagnostic,
+                    !core.has_paired_grid(),
+                )
+            });
         }
         for diagnostic in embedding_frame_diagnostics(&core.document)
             .into_iter()
             .filter(|_| native_equation.is_none())
         {
             if embedding_frame_render_bbox(layout, lines, &core.document, diagnostic).is_some() {
-                output.push(',');
-                push_page_layer_embedding_frame_diagnostic_json(
-                    &mut output,
-                    &core.document,
-                    layout,
-                    lines,
-                    diagnostic,
-                );
+                layers.push(|output| {
+                    push_page_layer_embedding_frame_diagnostic_json(
+                        output,
+                        &core.document,
+                        layout,
+                        lines,
+                        diagnostic,
+                    )
+                });
                 if success_data_test_title_art_diagnostic_for_page(
                     &core.document,
                     diagnostic,
                     page_num as usize + 1,
                 ) {
-                    output.push(',');
-                    push_page_layer_success_data_test_title_art_projection_json(
-                        &mut output,
-                        &core.document,
-                        layout,
-                        lines,
-                        diagnostic,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_success_data_test_title_art_projection_json(
+                            output,
+                            &core.document,
+                            layout,
+                            lines,
+                            diagnostic,
+                        )
+                    });
                 }
             }
         }
@@ -538,74 +576,78 @@ pub(super) fn page_layer_tree_json(
             })
         {
             if fdm_frame_diagnostic_bbox(layout, diagnostic).is_some() {
-                output.push(',');
-                push_page_layer_fdm_frame_diagnostic_json(&mut output, layout, diagnostic);
+                layers.push(|output| {
+                    push_page_layer_fdm_frame_diagnostic_json(output, layout, diagnostic)
+                });
             }
         }
         let command_diagnostics = fdm_command_diagnostics(&core.document);
         if let Some(extent) = fdm_command_projection_extent(&command_diagnostics) {
             let primitive_diagnostics = fdm_vector_primitive_diagnostics(&core.document);
-            output.push(',');
-            push_page_layer_fdm_projection_extent_summary_json(
-                &mut output,
-                layout,
-                &command_diagnostics,
-                &primitive_diagnostics,
-                extent,
-            );
+            layers.push(|output| {
+                push_page_layer_fdm_projection_extent_summary_json(
+                    output,
+                    layout,
+                    &command_diagnostics,
+                    &primitive_diagnostics,
+                    extent,
+                )
+            });
             for diagnostic in command_diagnostics.iter().copied() {
                 if fdm_command_diagnostic_bbox(layout, diagnostic, extent).is_some() {
-                    output.push(',');
-                    push_page_layer_fdm_command_diagnostic_json(
-                        &mut output,
-                        layout,
-                        diagnostic,
-                        extent,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_fdm_command_diagnostic_json(
+                            output, layout, diagnostic, extent,
+                        )
+                    });
                 }
             }
             for diagnostic in primitive_diagnostics.iter().copied() {
                 if fdm_path_diagnostic_bbox(layout, diagnostic, extent).is_some() {
-                    output.push(',');
-                    push_page_layer_fdm_vector_primitive_json(
-                        &mut output,
-                        layout,
-                        diagnostic,
-                        extent,
-                        &primitive_diagnostics,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_fdm_vector_primitive_json(
+                            output,
+                            layout,
+                            diagnostic,
+                            extent,
+                            &primitive_diagnostics,
+                        )
+                    });
                 }
             }
             for diagnostic in primitive_diagnostics.iter().copied() {
                 if fdm_path_span_filter_blocked(layout, diagnostic, extent).is_some() {
-                    output.push(',');
-                    push_page_layer_fdm_vector_primitive_large_span_blocked_json(
-                        &mut output,
-                        layout,
-                        diagnostic,
-                        extent,
-                        &primitive_diagnostics,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_fdm_vector_primitive_large_span_blocked_json(
+                            output,
+                            layout,
+                            diagnostic,
+                            extent,
+                            &primitive_diagnostics,
+                        )
+                    });
                 }
             }
             if let Some(text_projection) = shanai_lan_text_projection.as_ref() {
                 let text_mask_cohorts =
                     fdm_text_mask_cohort_summaries(layout, &primitive_diagnostics, extent);
                 if !text_mask_cohorts.is_empty() {
-                    output.push(',');
-                    push_page_layer_fdm_text_mask_cohort_summary_json(
-                        &mut output,
-                        layout,
-                        &text_mask_cohorts,
-                        text_projection,
-                    );
-                    output.push(',');
-                    push_page_layer_fdm_text_mask_source_transform_candidate_summary_json(
-                        &mut output,
-                        layout,
-                        &text_mask_cohorts,
-                        text_projection,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_fdm_text_mask_cohort_summary_json(
+                            output,
+                            layout,
+                            &text_mask_cohorts,
+                            text_projection,
+                        )
+                    });
+                    layers.push(|output| {
+                        push_page_layer_fdm_text_mask_source_transform_candidate_summary_json(
+                            output,
+                            layout,
+                            &text_mask_cohorts,
+                            text_projection,
+                        )
+                    });
                 }
             }
             let fdm_open_stroke_axis_rules = shanai_lan_line_rule_projection
@@ -616,18 +658,19 @@ pub(super) fn page_layer_tree_json(
                 .unwrap_or_default();
             for diagnostic in primitive_diagnostics.iter().copied() {
                 if let Some(metric) = fdm_connector_candidate_metric(layout, diagnostic, extent) {
-                    output.push(',');
-                    push_page_layer_fdm_connector_candidate_json(
-                        &mut output,
-                        layout,
-                        diagnostic,
-                        extent,
-                        metric,
-                        &primitive_diagnostics,
-                        shanai_lan_text_projection.as_ref(),
-                        shanai_lan_line_rule_projection.as_ref(),
-                        &fdm_open_stroke_axis_rules,
-                    );
+                    layers.push(|output| {
+                        push_page_layer_fdm_connector_candidate_json(
+                            output,
+                            layout,
+                            diagnostic,
+                            extent,
+                            metric,
+                            &primitive_diagnostics,
+                            shanai_lan_text_projection.as_ref(),
+                            shanai_lan_line_rule_projection.as_ref(),
+                            &fdm_open_stroke_axis_rules,
+                        )
+                    });
                 }
             }
             if let Some(trace) = fdm_connector_order_trace_json(
@@ -638,8 +681,7 @@ pub(super) fn page_layer_tree_json(
                 shanai_lan_line_rule_projection.as_ref(),
                 &fdm_open_stroke_axis_rules,
             ) {
-                output.push(',');
-                output.push_str(&trace);
+                layers.push(|output| output.push_str(&trace));
             }
             if let Some(summary) = fdm_connector_graph_diagnostic_summary(
                 layout,
@@ -648,18 +690,18 @@ pub(super) fn page_layer_tree_json(
                 shanai_lan_text_projection.as_ref(),
                 shanai_lan_line_rule_projection.as_ref(),
             ) {
-                output.push(',');
-                push_page_layer_fdm_connector_graph_diagnostic_summary_json(
-                    &mut output,
-                    layout,
-                    summary,
-                );
+                layers.push(|output| {
+                    push_page_layer_fdm_connector_graph_diagnostic_summary_json(
+                        output, layout, summary,
+                    )
+                });
             }
             if let Some(summary) =
                 fdm_open_stroke_cohort_summary(layout, &primitive_diagnostics, extent)
             {
-                output.push(',');
-                push_page_layer_fdm_open_stroke_cohort_summary_json(&mut output, layout, &summary);
+                layers.push(|output| {
+                    push_page_layer_fdm_open_stroke_cohort_summary_json(output, layout, &summary)
+                });
             }
         }
     }
@@ -670,23 +712,25 @@ pub(super) fn page_layer_tree_json(
                 diagnostic,
                 page_num as usize + 1,
             ) {
-                output.push(',');
-                push_page_layer_success_data_test_title_art_projection_json(
-                    &mut output,
-                    &core.document,
-                    layout,
-                    lines,
-                    diagnostic,
-                );
+                layers.push(|output| {
+                    push_page_layer_success_data_test_title_art_projection_json(
+                        output,
+                        &core.document,
+                        layout,
+                        lines,
+                        diagnostic,
+                    )
+                });
             }
         }
         if success_data_test_answer_sheet_page(&core.document, page_num as usize + 1) {
-            output.push(',');
-            push_page_layer_success_data_test_answer_sheet_projection_json(
-                &mut output,
-                layout,
-                &core.document,
-            );
+            layers.push(|output| {
+                push_page_layer_success_data_test_answer_sheet_projection_json(
+                    output,
+                    layout,
+                    &core.document,
+                )
+            });
         }
     }
     for op in success_data_test_fdm_reference_projection_layer_ops(
@@ -694,79 +738,42 @@ pub(super) fn page_layer_tree_json(
         layout,
         page_num as usize + 1,
     ) {
-        output.push(',');
-        output.push_str(&op);
+        layers.push(|output| output.push_str(&op));
     }
     let form_projection =
         observed_form_text_projection(&core.document, layout, page_num as usize + 1);
     if let Some(projection) = &form_projection {
         for shape in &projection.shapes {
-            output.push(',');
-            push_page_layer_observed_form_shape_json(&mut output, projection, shape);
+            layers
+                .push(|output| push_page_layer_observed_form_shape_json(output, projection, shape));
         }
         for slot in &projection.slots {
-            output.push(',');
-            push_page_layer_observed_form_text_slot_json(&mut output, layout, projection, slot);
+            layers.push(|output| {
+                push_page_layer_observed_form_text_slot_json(output, layout, projection, slot)
+            });
         }
     }
-    let mut first_op = false;
     let vertical_placement = vertical_page_text_placement(layout, lines);
-    let layout_box_text_projection =
-        layout_box_text_projection(&core.document, layout, page_num as usize + 1);
-    let native_control_tables = native_control_table_text_projections(
-        &core.document,
-        layout,
+    let mut table_projection = PageTableProjection::new(
+        core,
         page_num as usize + 1,
+        layout,
         core.writing_mode,
+        lines,
+        form_projection.as_ref(),
+        shanai_lan_text_projection.as_ref(),
     );
-    let native_control_flow = native_control_flow_text_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-        &native_control_tables,
-    );
-    let native_rule_flow = native_rule_flow_text_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-        &native_control_tables,
-        native_control_flow.as_ref(),
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-
-    let native_rule_borders = native_rule_border_projection(
-        &core.document,
-        layout,
-        page_num as usize + 1,
-        core.writing_mode,
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    if let Some(segments) = &native_rule_borders {
+    if let Some(segments) = &table_projection.borders {
         for segment in segments {
-            output.push(',');
-            output.push_str(&native_rule_border_layer_json(segment));
+            layers.push(|output| output.push_str(&native_rule_border_layer_json(segment)));
         }
     }
 
     if let Some(projection) = &shanai_lan_text_projection {
-        output.push(',');
-        push_page_layer_shanai_lan_text_style_evidence_summary_json(
-            &mut output,
-            layout,
-            projection,
-        );
+        layers.push(|output| {
+            push_page_layer_shanai_lan_text_style_evidence_summary_json(output, layout, projection)
+        });
         for slot in &projection.slots {
-            let source_id = text_sources.len();
-            output.push(',');
-            push_page_layer_shanai_lan_text_slot_json(
-                &mut output,
-                source_id,
-                projection,
-                slot,
-                &font_family,
-            );
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),
                 paragraph_index: None,
@@ -775,7 +782,16 @@ pub(super) fn page_layer_tree_json(
                 source_span: Some(slot.source_span.clone()),
                 ruby_annotation: None,
             };
-            push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+            let source_id = layers.push_source(&fragment);
+            layers.push(|output| {
+                push_page_layer_shanai_lan_text_slot_json(
+                    output,
+                    source_id,
+                    projection,
+                    slot,
+                    &font_family,
+                )
+            });
         }
     }
     if let Some(slots) =
@@ -801,18 +817,18 @@ pub(super) fn page_layer_tree_json(
             {
                 continue;
             }
-            let source_id = text_sources.len();
-            output.push(',');
-            push_page_layer_success_data_test_text_slot_json(
-                &mut output,
-                &core.document,
-                layout,
-                source_id,
-                slot,
-                &font_family,
-            );
             let fragment = success_data_test_resolved_text_slot_fragment(slot);
-            push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+            let source_id = layers.push_source(&fragment);
+            layers.push(|output| {
+                push_page_layer_success_data_test_text_slot_json(
+                    output,
+                    &core.document,
+                    layout,
+                    source_id,
+                    slot,
+                    &font_family,
+                )
+            });
         }
         if let Some(line) = &figure_label_line {
             for span in &line.spans {
@@ -826,19 +842,19 @@ pub(super) fn page_layer_tree_json(
                 {
                     continue;
                 }
-                let source_id = text_sources.len();
-                output.push(',');
-                push_page_layer_success_data_test_figure_label_span_json(
-                    &mut output,
-                    &core.document,
-                    layout,
-                    source_id,
-                    line,
-                    span,
-                    &font_family,
-                );
                 let fragment = success_data_test_figure_label_span_fragment(span);
-                push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+                let source_id = layers.push_source(&fragment);
+                layers.push(|output| {
+                    push_page_layer_success_data_test_figure_label_span_json(
+                        output,
+                        &core.document,
+                        layout,
+                        source_id,
+                        line,
+                        span,
+                        &font_family,
+                    )
+                });
             }
         }
         if let Some(summary) = success_data_test_text_placement_residual_summary_json(
@@ -846,21 +862,11 @@ pub(super) fn page_layer_tree_json(
             layout,
             page_num as usize + 1,
         ) {
-            output.push(',');
-            output.push_str(&summary);
+            layers.push(|output| output.push_str(&summary));
         }
     }
-    if let Some(projection) = &layout_box_text_projection {
+    let add_box_text = |layers: &mut PageLayerOutput, projection: &LayoutBoxTextProjection| {
         for slot in &projection.slots {
-            let source_id = text_sources.len();
-            output.push(',');
-            push_page_layer_layout_box_text_slot_json(
-                &mut output,
-                source_id,
-                projection,
-                slot,
-                &font_family,
-            );
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),
                 paragraph_index: None,
@@ -869,23 +875,31 @@ pub(super) fn page_layer_tree_json(
                 source_span: Some(slot.source_span.clone()),
                 ruby_annotation: None,
             };
-            push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+            let source_id = layers.push_source(&fragment);
+            layers.push(|output| {
+                push_page_layer_layout_box_text_slot_json(
+                    output,
+                    source_id,
+                    projection,
+                    slot,
+                    &font_family,
+                )
+            });
         }
+    };
+    if !core.has_recorded_boxes()
+        && let Some(projection) = &layout_box_text_projection
+    {
+        add_box_text(&mut layers, projection);
     }
-    for projection in [native_control_flow.as_ref(), native_rule_flow.as_ref()]
-        .into_iter()
-        .flatten()
+    for projection in [
+        table_projection.control_flow.as_ref(),
+        table_projection.rule_flow.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         for slot in &projection.slots {
-            let source_id = text_sources.len();
-            output.push(',');
-            push_page_layer_native_control_flow_text_slot_json(
-                &mut output,
-                source_id,
-                slot,
-                &font_family,
-                projection.projection_kind,
-            );
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),
                 paragraph_index: None,
@@ -894,19 +908,20 @@ pub(super) fn page_layer_tree_json(
                 source_span: Some(slot.source_span.clone()),
                 ruby_annotation: None,
             };
-            push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+            let source_id = layers.push_source(&fragment);
+            layers.push(|output| {
+                push_page_layer_native_control_flow_text_slot_json(
+                    output,
+                    source_id,
+                    slot,
+                    &font_family,
+                    projection.projection_kind,
+                )
+            });
         }
     }
-    for projection in &native_control_tables {
+    for projection in &table_projection.tables {
         for slot in &projection.slots {
-            let source_id = text_sources.len();
-            output.push(',');
-            push_page_layer_native_control_table_text_slot_json(
-                &mut output,
-                source_id,
-                slot,
-                &font_family,
-            );
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),
                 paragraph_index: None,
@@ -915,17 +930,16 @@ pub(super) fn page_layer_tree_json(
                 source_span: Some(slot.source_span.clone()),
                 ruby_annotation: None,
             };
-            push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
+            let source_id = layers.push_source(&fragment);
+            layers.push(|output| {
+                push_page_layer_native_control_table_text_slot_json(
+                    output,
+                    source_id,
+                    slot,
+                    &font_family,
+                )
+            });
         }
-    }
-    if let Some(projection) = &native_image {
-        push_native_image_layer_json(&mut output, &mut text_sources, projection);
-    }
-    if let Some(shapes) = &native_figures {
-        push_native_figure_layer_json(&mut output, shapes);
-    }
-    if let Some(projection) = &native_equation {
-        push_native_equation_layer_json(&mut output, &mut text_sources, projection, &core.document);
     }
     let native_tracking = native_tracking_projection(
         &core.document,
@@ -936,9 +950,6 @@ pub(super) fn page_layer_tree_json(
         &BTreeMap::new(),
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    if let Some(runs) = &native_tracking {
-        push_native_tracking_layer_json(&mut output, &mut text_sources, runs);
-    }
     let native_vertical = native_vertical_projection(
         &core.document,
         layout,
@@ -947,9 +958,6 @@ pub(super) fn page_layer_tree_json(
         core.writing_mode,
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    if let Some(projection) = &native_vertical {
-        push_native_vertical_layer_json(&mut output, &mut text_sources, projection, &font_family);
-    }
     if shanai_lan_text_projection.is_none()
         && form_projection.is_none()
         && native_vertical.is_none()
@@ -981,7 +989,7 @@ pub(super) fn page_layer_tree_json(
                 line,
                 &BTreeMap::new(),
             ) {
-                push_native_toc_layer_json(&mut output, &mut text_sources, &row);
+                push_native_toc_layer_json(&mut layers, &row);
                 fallback_visual_line_index += 1;
                 continue;
             }
@@ -997,7 +1005,9 @@ pub(super) fn page_layer_tree_json(
                     line,
                 )
             };
-            let mut x = if core.writing_mode.is_vertical() {
+            let mut x = if let Some(column) = line.recorded_column {
+                column.x()
+            } else if core.writing_mode.is_vertical() {
                 layout.width_px() as f64
                     - layout.margin_right_px() as f64
                     - ((line_index + 1) as f64 * APP_LINE_HEIGHT_PX as f64)
@@ -1013,7 +1023,9 @@ pub(super) fn page_layer_tree_json(
                     })
                     .unwrap_or(layout.margin_left_px() as f64)
             };
-            let mut y = if core.writing_mode.is_vertical() {
+            let mut y = if let Some(column) = line.recorded_column {
+                column.y()
+            } else if core.writing_mode.is_vertical() {
                 vertical_placement.y_start_px as f64
             } else {
                 frame_text_placement
@@ -1047,8 +1059,11 @@ pub(super) fn page_layer_tree_json(
 
             let fragments =
                 page_text_line_style_fragments(&core.document, line, style_resolver.as_ref());
-            let line_font_size =
-                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size);
+            let fit = line.recorded_slot.map(|slot| slot.font_size(line.text()));
+            let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
+                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
+            });
+            let fullwidth_row = FullwidthRow::fit(line, layout, line_font_size, &fragments);
             for mut fragment in fragments {
                 apply_print_date(&mut fragment, &fields, core.print_date.as_deref());
                 let field = fragment
@@ -1059,25 +1074,23 @@ pub(super) fn page_layer_tree_json(
                 if fragment.text.is_empty() {
                     continue;
                 }
-                if fragment.source_span.as_ref().is_some_and(|span| {
-                    native_control_table_text_projection_contains(&native_control_tables, span)
-                        || native_control_flow_text_projection_contains(
-                            native_control_flow.as_ref(),
-                            span,
-                        )
-                        || native_control_flow_text_projection_contains(
-                            native_rule_flow.as_ref(),
-                            span,
-                        )
-                }) {
+                let owner = table_projection.fragment_owner(&fragment);
+                if matches!(owner, Some(TableFragmentOwner::Native)) {
+                    // Native slots already emitted their text sources.
                     continue;
                 }
-
-                let source_id = text_sources.len();
-                if !first_op {
-                    output.push(',');
+                let source_id = layers.push_source(&fragment);
+                if let Some(TableFragmentOwner::GridCell { grid, row, column }) = owner {
+                    table_projection.grids[grid]
+                        .cell_source_ids
+                        .entry((row, column))
+                        .or_default()
+                        .push(source_id);
+                    continue;
                 }
-                first_op = false;
+                let Some(output) = layers.fallback_text(source_id) else {
+                    continue;
+                };
                 let source_color = style_resolver
                     .as_ref()
                     .zip(paint_span.as_ref())
@@ -1085,12 +1098,14 @@ pub(super) fn page_layer_tree_json(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
-                let font_size = style_resolver
-                    .as_ref()
-                    .zip(fragment.source_span.as_ref())
-                    .and_then(|(resolver, span)| {
-                        document_text_font_size(resolver, span, default_font_size)
-                    });
+                let font_size = fit.or_else(|| {
+                    style_resolver
+                        .as_ref()
+                        .zip(fragment.source_span.as_ref())
+                        .and_then(|(resolver, span)| {
+                            document_text_font_size(resolver, span, default_font_size)
+                        })
+                });
                 let unscaled_font_size = font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
                 let mut character_style = style_resolver
                     .as_ref()
@@ -1114,6 +1129,7 @@ pub(super) fn page_layer_tree_json(
                 let font_scale = f64::from(
                     font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) / APP_FONT_SIZE_PX,
                 );
+                character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
                 let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
                 let native_body_top = line
                     .native_line_mark_index
@@ -1125,15 +1141,13 @@ pub(super) fn page_layer_tree_json(
                             native_rule_body_top_y(
                                 &core.document,
                                 layout,
-                                native_rule_flow.is_some()
-                                    || native_rule_borders.is_some()
-                                    || !native_control_tables.is_empty(),
+                                line.recorded_slot.is_none() && table_projection.has_rule_layout(),
                                 span,
                             )
                         })
                     });
                 push_page_layer_text_run_json(
-                    &mut output,
+                    output,
                     source_id,
                     PageLayerTextPlacement {
                         x,
@@ -1149,7 +1163,8 @@ pub(super) fn page_layer_tree_json(
                         baseline: native_body_top
                             .map(|top| f64::from(top + line_font_size))
                             .unwrap_or(styled_baseline)
-                            + f64::from(character_style.baseline_shift(unscaled_font_size)),
+                            + f64::from(character_style.baseline_shift(unscaled_font_size))
+                            - f64::from(fullwidth_row.map_or(0.0, |row| row.baseline_raise)),
                     },
                     layout,
                     core.writing_mode,
@@ -1157,10 +1172,10 @@ pub(super) fn page_layer_tree_json(
                     run_font_family,
                     fill_color,
                     &fragment,
-                    line.native_line_mark_index,
+                    line,
                     &character_style,
                     field,
-                    if core.writing_mode.is_vertical() {
+                    if line.recorded_slot.is_some() || core.writing_mode.is_vertical() {
                         None
                     } else {
                         linked_footnote_body_line_top(
@@ -1172,9 +1187,19 @@ pub(super) fn page_layer_tree_json(
                         .map(|_| "linked-footnote-literal-rows")
                     },
                 );
-                push_page_layer_text_source_json(&mut text_sources, source_id, &fragment);
-                if core.writing_mode.is_vertical() {
+                if let Some(column) = line.recorded_column {
+                    y += column.advance(
+                        &fragment.text,
+                        font_size.map_or(APP_FONT_SIZE_PX, |size| size.px),
+                    );
+                } else if core.writing_mode.is_vertical() {
                     y += vertical_text_advance_px(&fragment.text) * font_scale;
+                } else if let Some(run) = character_style.fullwidth_row {
+                    x += f64::from(run.advance);
+                } else if let Some((slot, size)) = line.recorded_slot.zip(fit) {
+                    x += text_display_column_width(&fragment.text) as f64
+                        * f64::from(slot.advance_px(size.px * character_style.font_scale()))
+                        * 0.5;
                 } else {
                     x += text_width_px(layout, &fragment.text) * font_scale;
                 }
@@ -1185,25 +1210,56 @@ pub(super) fn page_layer_tree_json(
         }
     }
 
+    // Match the SVG paint order for anchored text above the body. Preserve
+    // the established replay paths for the older diagnostic projection.
+    if core.has_recorded_boxes()
+        && let Some(projection) = &layout_box_text_projection
+    {
+        add_box_text(&mut layers, projection);
+    }
+    // Native page projections replace the fallback flow. No subsequent
+    // operation can add a fallback text leaf.
+    let (mut output, mut text_sources) = match layers {
+        PageLayerOutput::Replay { mode, runs, .. } => {
+            return canvaskit_replay_plan_json(mode, &runs);
+        }
+        PageLayerOutput::Tree { json, sources } => (json, sources),
+    };
+    if let Some(projection) = &native_image {
+        push_native_image_layer_json(&mut output, &mut text_sources, projection);
+    }
+    if let Some(shapes) = &native_figures {
+        push_native_figure_layer_json(&mut output, shapes);
+    }
+    if let Some(projection) = &native_equation {
+        push_native_equation_layer_json(&mut output, &mut text_sources, projection, &core.document);
+    }
+    if let Some(runs) = &native_tracking {
+        push_native_tracking_layer_json(&mut output, &mut text_sources, runs);
+    }
+    if let Some(projection) = &native_vertical {
+        push_native_vertical_layer_json(&mut output, &mut text_sources, projection, &font_family);
+    }
     if let Some(decoration) = core.page_decoration(page_num as usize) {
         output.push(',');
         push_page_layer_decoration_json(&mut output, layout, &decoration);
     }
-    if let Some(items) = native_running_text(
-        &core.document,
-        layout,
-        core.writing_mode,
-        page_num as usize + 1,
-    ) {
+    if let Some(items) = core
+        .recorded_header_panels(page_num as usize + 1)
+        .or_else(|| {
+            native_running_text(
+                &core.document,
+                layout,
+                core.writing_mode,
+                page_num as usize + 1,
+            )
+        })
+    {
         push_native_running_layer_json(&mut output, &items, &font_family);
     }
 
     if page_num == 0 {
-        let mut overlay_index = 0usize;
-        for candidate in core.document.table_candidates() {
-            let Some(grid) = candidate.column_segment_grid_candidate() else {
-                continue;
-            };
+        for (overlay_index, grid) in table_projection.grids.iter().enumerate() {
             output.push(',');
             push_page_layer_table_grid_candidate_json(
                 &mut output,
@@ -1211,17 +1267,11 @@ pub(super) fn page_layer_tree_json(
                 &core.document,
                 lines,
                 overlay_index,
-                (candidate, &grid),
-                native_control_text_projections_overlap_candidate(
-                    &native_control_tables,
-                    [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-                    candidate,
-                ),
+                grid,
             );
-            overlay_index += 1;
         }
 
-        for (overlay_index, diagnostic) in image_payload_diagnostics(&core.document)
+        for (overlay_index, diagnostic) in image_payload_diagnostics(core)
             .into_iter()
             .filter(|_| native_image.is_none())
             .take(APP_IMAGE_DIAGNOSTIC_MAX_OVERLAYS)
@@ -1870,13 +1920,31 @@ pub(super) fn layout_box_record_origin_pt(record: &LayoutBoxRecordCandidate) -> 
         .map(|value| f32::from(value) * (2.0 / 3.0))
 }
 
+// The old title-frame heuristic also matches pictures and drawings. A verified
+// object binding owns its frame even when it is anchored to a later page.
+fn rendered_page_frames(
+    core: &DocumentCore,
+    layout: PageLayout,
+    page_number: usize,
+) -> Option<PageFrameProjection> {
+    // Grouped frames use the purported title type as a serial number.
+    if core.has_grouped_figures() || (core.has_paired_grid() && core.has_recorded_boxes()) {
+        return None;
+    }
+    let mut projection = page_frame_projection(&core.document, layout, page_number)?;
+    projection
+        .shapes
+        .retain(|shape| !core.recorded_picture_frame(shape.object_id));
+    (!projection.shapes.is_empty()).then_some(projection)
+}
+
 pub(super) fn push_page_frame_projection_svg(
     svg: &mut String,
     layout: PageLayout,
-    document: &Document,
+    core: &DocumentCore,
     page_number: usize,
 ) {
-    let Some(projection) = page_frame_projection(document, layout, page_number) else {
+    let Some(projection) = rendered_page_frames(core, layout, page_number) else {
         return;
     };
 

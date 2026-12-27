@@ -1478,3 +1478,81 @@ pub(super) fn frame_record_fixture(
         .copy_from_slice(&geometry.3.to_be_bytes());
     row
 }
+
+#[test]
+fn gif_extent_follows_palettes_and_data_sub_blocks() {
+    let mut data = b"GIF89a".to_vec();
+    data.extend([1, 0, 1, 0, 0x80, 0, 0, 59, 0, 0, 255, 255, 255]);
+    data.extend([0x21, 0xfe, 2, 59, 0, 0]);
+    let image = [
+        0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0, 59, 0, 0, 0, 255, 2, 2, 0x44, 1, 1, 59, 0,
+    ];
+    let start = data.len();
+    data.extend(image);
+    data.push(59);
+    let end = data.len();
+    for i in 0..end {
+        assert_eq!(gif_payload_extent(&data[..i]), None);
+    }
+    data.extend([0, 59, 0]);
+    assert_eq!(gif_payload_extent(&data), Some((end, 1)));
+    let mut two = data[..end - 1].to_vec();
+    two.extend(image);
+    two.push(59);
+    assert_eq!(gif_payload_extent(&two), Some((two.len(), 2)));
+    data[start + 5] = 2;
+    assert_eq!(gif_payload_extent(&data), None);
+}
+
+#[test]
+fn embedding_info_retains_a_zero_picture_reference_and_skips_only_bounded_empty_rows() {
+    let mut info = vec![0; 16];
+    info[..4].copy_from_slice(&3u32.to_le_bytes());
+    let picture = "JS.PictureCtrl.1\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<u8>>();
+    for (index, kind, name) in [
+        (1, 2, picture.as_slice()),
+        (2, 3, &[][..]),
+        (3, 2, picture.as_slice()),
+    ] {
+        let mut row = vec![0; 46];
+        row[..8].copy_from_slice(&[0, 1, 0, 0, kind, 0, 0, 0]);
+        row[8] = index;
+        row[14] = 60;
+        row[18] = 90;
+        row[42] = name.len() as u8;
+        info.extend(row);
+        info.extend(name);
+        let mut tail = [0; 80];
+        tail[0] = index - 1;
+        tail[4] = 60;
+        tail[8] = 90;
+        info.extend(tail);
+    }
+    let parse = |b: &[u8]| {
+        object_embedding_frames_from_stream(
+            EMBEDDING_INFO_PATH,
+            b,
+            &mut ParseLimits::DEFAULT.resource_budget(),
+        )
+        .unwrap()
+    };
+    let info_rows = parse(&info);
+    assert_eq!(info_rows.snapshots.len(), 1);
+    let mut bad_count = info.clone();
+    bad_count[0] += 1;
+    assert!(parse(&bad_count).snapshots.is_empty());
+    let frames = info_rows.named;
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].frame_ref(), 0);
+    assert_eq!(frames[1].row_index(), 2);
+    assert_eq!(frames[1].embedding_index(), 3);
+    assert_eq!(parse(&info[..info.len() - 1]).named.len(), 1);
+    assert!(parse(&info[..info.len() - 1]).snapshots.is_empty());
+    info[16 + 126 + picture.len() + 4] = 2;
+    assert_eq!(parse(&info).named.len(), 1);
+    info[16 + 14] = 50;
+    assert!(parse(&info).named.is_empty());
+}

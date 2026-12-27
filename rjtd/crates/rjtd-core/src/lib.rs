@@ -6,6 +6,7 @@ pub mod container;
 pub mod document_text;
 pub mod document_text_position;
 pub mod error;
+pub mod fdm_index;
 pub mod font_stream;
 pub mod format;
 pub mod header_stream;
@@ -16,6 +17,7 @@ pub mod mark_tag_stream;
 pub mod record;
 pub mod stream;
 pub mod style_stream;
+pub mod summary_information;
 
 pub use error::{Error, Result};
 pub use limits::{DecompressionBudget, ParseLimits, ResourceBudget, ResourceKind};

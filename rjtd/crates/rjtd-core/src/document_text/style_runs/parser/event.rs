@@ -4,12 +4,10 @@ use super::super::types::{
     DocumentTextStylePropertyChangeEvent, DocumentTextStyleRunEvent,
 };
 
-const SOURCE_UNIT_BIAS: usize = 16;
-
 pub(super) fn parse_run_event(
     data: &[u8],
     index: usize,
-    cursor: usize,
+    unit_start: usize,
     diagnostics: &mut Vec<DocumentTextStyleDiagnostic>,
 ) -> Result<(DocumentTextStyleRunEvent, usize, usize), DocumentTextStyleDiagnosticKind> {
     let bytes = data
@@ -21,7 +19,7 @@ pub(super) fn parse_run_event(
     }
     let consumed_units =
         usize::try_from(length).map_err(|_| DocumentTextStyleDiagnosticKind::CursorOverflow)?;
-    let source_span = normalized_source_span(cursor, consumed_units, index, diagnostics)
+    let source_span = normalized_source_span(unit_start, consumed_units, index, diagnostics)
         .ok_or(DocumentTextStyleDiagnosticKind::CursorOverflow)?;
     let raw_bytes = [bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]];
     Ok((
@@ -34,10 +32,10 @@ pub(super) fn parse_run_event(
 pub(super) fn parse_property_change_event(
     data: &[u8],
     start: usize,
-    cursor: usize,
+    unit_start: usize,
     diagnostics: &mut Vec<DocumentTextStyleDiagnostic>,
 ) -> Result<(DocumentTextStylePropertyChangeEvent, usize), DocumentTextStyleDiagnosticKind> {
-    let source_span = normalized_source_span(cursor, 1, start, diagnostics)
+    let source_span = normalized_source_span(unit_start, 1, start, diagnostics)
         .ok_or(DocumentTextStyleDiagnosticKind::CursorOverflow)?;
     let mut index = start + 1;
     let mut properties = Vec::new();
@@ -80,18 +78,11 @@ pub(super) fn parse_property_change_event(
 }
 
 fn normalized_source_span(
-    cursor: usize,
+    unit_start: usize,
     consumed_units: usize,
     offset: usize,
     diagnostics: &mut Vec<DocumentTextStyleDiagnostic>,
 ) -> Option<DocumentTextSourceSpan> {
-    let Some(unit_start) = SOURCE_UNIT_BIAS.checked_add(cursor) else {
-        diagnostics.push(DocumentTextStyleDiagnostic::new(
-            offset,
-            DocumentTextStyleDiagnosticKind::CursorOverflow,
-        ));
-        return None;
-    };
     let Some(unit_end) = unit_start.checked_add(consumed_units) else {
         diagnostics.push(DocumentTextStyleDiagnostic::new(
             offset,

@@ -9,7 +9,15 @@ pub(crate) struct PageLayerTextFragment {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) source_span: Option<TextSourceSpan>,
-    pub(crate) ruby_annotation: Option<String>,
+    pub(crate) ruby_annotation: Option<PageRuby>,
+}
+
+#[derive(Debug)]
+#[cfg(feature = "rendering")]
+pub(crate) struct PageRuby {
+    pub(crate) text: String,
+    pub(crate) selector: u16,
+    pub(crate) below: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -175,6 +183,17 @@ pub(crate) struct LayoutBoxTextProjection {
     pub(crate) position_table_present: bool,
     pub(crate) page_assignment_decoded: bool,
     pub(crate) slots: Vec<LayoutBoxTextSlot>,
+    pub(crate) decorations: Vec<FrameRectangle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg(feature = "rendering")]
+pub(crate) struct FrameRectangle {
+    pub(crate) id: u16,
+    pub(crate) bounds: [f32; 4],
+    pub(crate) radius: f32,
+    pub(crate) color: String,
+    pub(crate) stroke: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,8 +220,10 @@ pub(crate) struct LayoutBoxTextSlot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
 pub(crate) struct LayoutBoxFrameSource {
+    pub(crate) color: Option<String>,
+    pub(crate) advance_mm100: Option<u32>,
     pub(crate) frame_id: u16,
-    pub(crate) parent_frame_id: u16,
+    pub(crate) parent_frame_id: Option<u16>,
     pub(crate) raw_word6: u16,
     pub(crate) record_start: usize,
     pub(crate) x_mm100: u32,
@@ -422,17 +443,12 @@ pub(crate) struct ShanaiLanLineRuleGraphComponentSummary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
 pub(crate) struct ShanaiLanLineHeaderInGroup {
+    pub(crate) skipped_inline: bool,
     pub(crate) group_index: usize,
     pub(crate) header: ShanaiLanLineHeader,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShanaiLanLineMarkInterval {
-    pub(crate) record_index: usize,
-    pub(crate) unit_start: usize,
-    pub(crate) unit_end: usize,
-    pub(crate) flag_word: u16,
-}
+pub(crate) use rjtd_core::layout_mark::line_mark::LineMarkInterval as ShanaiLanLineMarkInterval;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
@@ -503,33 +519,14 @@ pub(crate) fn canvaskit_replay_mode(mode: &str) -> Result<&'static str> {
 }
 
 #[cfg(feature = "rendering")]
-pub(crate) fn canvaskit_replay_plan_json(
-    core: &DocumentCore,
-    lines: &[PageTextLine],
-    mode: &str,
-) -> String {
+pub(crate) fn canvaskit_replay_plan_json(mode: &str, runs: &[(usize, usize)]) -> String {
     let mut items = vec![
         "{\"path\":\"root/leaf/0\",\"opType\":\"pageBackground\",\"replayPlane\":\"background\",\"feature\":\"pageBackground\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"backgroundColor=#ffffff;projectionKind=fallback\"}".to_string(),
     ];
-    let mut source_id = 0usize;
-    let mut op_index = 1usize;
-
-    for line in lines {
-        if line.text().is_empty() {
-            continue;
-        }
-
-        for fragment in page_text_line_fragments(&core.document, line) {
-            if fragment.text.is_empty() {
-                continue;
-            }
-
-            items.push(format!(
-                "{{\"path\":\"root/leaf/{op_index}\",\"opType\":\"textRun\",\"replayPlane\":\"flow\",\"feature\":\"textRun\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"projectionKind=fallback;sourceId={source_id}\"}}"
-            ));
-            source_id += 1;
-            op_index += 1;
-        }
+    for (op_index, source_id) in runs {
+        items.push(format!(
+            "{{\"path\":\"root/leaf/{op_index}\",\"opType\":\"textRun\",\"replayPlane\":\"flow\",\"feature\":\"textRun\",\"status\":\"direct\",\"reason\":\"directReplaySupported\",\"compatOverlayAllowed\":false,\"detail\":\"projectionKind=fallback;sourceId={source_id}\"}}"
+        ));
     }
 
     let total_items = items.len();

@@ -13,9 +13,9 @@ pub(crate) fn shanai_lan_document_text_projection(
     let bytes = document_text_raw_stream(document)?;
     let style_resolver = DocumentTextStyleResolver::from_document_text_bytes(bytes);
     let map = map_document_text(bytes);
-    let group_offsets = shanai_lan_text_group_offsets(bytes);
-    let line_headers = shanai_lan_line_headers_in_groups(bytes, &group_offsets);
-    let max_extent_units = shanai_lan_text_max_extent_units(bytes)
+    let headers = ShanaiLanTextHeaders::from_map(bytes, &map);
+    let max_extent_units = headers
+        .max_extent
         .unwrap_or(0x0118)
         .saturating_sub(SHANAI_LAN_TEXT_GRID_EXTENT_GUTTER_UNITS)
         .max(1);
@@ -38,7 +38,7 @@ pub(crate) fn shanai_lan_document_text_projection(
         }
         let source_span = TextSourceSpan::from_document_text_entry(entry);
         let line_header = shanai_lan_line_header_for_text_entry(bytes, entry);
-        let group_index = shanai_lan_group_index_for_text_entry(&group_offsets, entry);
+        let group_index = headers.group_for(entry.byte_start());
         let leading_units = leading_display_units(entry.text());
         let line_offset_units = line_header
             .as_ref()
@@ -64,7 +64,7 @@ pub(crate) fn shanai_lan_document_text_projection(
         let line_header_same_segment_group_run = line_header.as_ref().and_then(|header| {
             group_index.and_then(|group_index| {
                 shanai_lan_line_header_same_segment_group_run(
-                    &line_headers,
+                    &headers.lines,
                     group_index,
                     header.offset_units,
                     header.extent_units,
@@ -108,6 +108,7 @@ pub(crate) fn shanai_lan_document_text_projection(
                 document,
                 bytes,
                 entry,
+                group_index.map(|index| headers.group_offsets[index]),
                 &text_count_range_evidence,
             );
             slots.push(ShanaiLanTextSlot {
@@ -224,11 +225,10 @@ pub(crate) fn shanai_lan_document_text_line_rule_projection_from_bytes(
     line_mark_profile: &'static str,
 ) -> Option<ShanaiLanLineRuleProjection> {
     let map = map_document_text(bytes);
-    let group_offsets = shanai_lan_text_group_offsets(bytes);
-    let document_text_group_count = group_offsets.len();
-    let document_text_line_header_count =
-        shanai_lan_line_headers_in_groups(bytes, &group_offsets).len();
-    let raw_max_extent_units = shanai_lan_text_max_extent_units(bytes).unwrap_or(0x0118);
+    let headers = ShanaiLanTextHeaders::from_map(bytes, &map);
+    let document_text_group_count = headers.group_offsets.len();
+    let document_text_line_header_count = headers.lines.len();
+    let raw_max_extent_units = headers.max_extent.unwrap_or(0x0118);
     let max_extent_units = raw_max_extent_units
         .saturating_sub(SHANAI_LAN_TEXT_GRID_EXTENT_GUTTER_UNITS)
         .max(1);
@@ -240,62 +240,50 @@ pub(crate) fn shanai_lan_document_text_line_rule_projection_from_bytes(
     let mut anchor_units = BTreeSet::new();
     let mut skipped_inline_line_header_count = 0usize;
 
-    for entry in map
-        .entries()
-        .iter()
-        .filter(|entry| entry.kind() == DocumentTextMapKind::SkippedInlineText)
-    {
-        let mut offset = entry.byte_start();
-        while offset + 24 <= entry.byte_end().min(bytes.len()) {
-            if let Some(header) = shanai_lan_line_header_at(bytes, offset)
-                && header.end <= entry.byte_end()
-                && header.extent_units > header.offset_units
-                && header.extent_units.saturating_sub(header.offset_units)
-                    >= SHANAI_LAN_LINE_RULE_MIN_SEGMENT_UNITS
-                && let Some(group_index) =
-                    shanai_lan_group_index_for_text_entry(&group_offsets, entry)
-            {
-                let x1 = viewport.x + f32::from(header.offset_units) * grid_unit_px;
-                let x2 = viewport.x + f32::from(header.extent_units) * grid_unit_px;
-                let y = viewport.y + (group_index as f32 + 1.0) * line_height_px;
-                let line_header_hex = bytes
-                    .get(header.start..header.end)
-                    .map(hex_bytes)
-                    .unwrap_or_default();
-                let line_mark = shanai_lan_line_mark_for_header(line_mark_intervals, &header);
-                anchor_units.insert(header.offset_units);
-                anchor_units.insert(header.extent_units);
-                skipped_inline_line_header_count += 1;
-                rules.push(ShanaiLanLineRule {
-                    x1,
-                    y1: y,
-                    x2,
-                    y2: y,
-                    orientation: "horizontal",
-                    candidate_source: "skippedInlineLineHeader",
-                    source_span: TextSourceSpan::new(
-                        header.start,
-                        header.end,
-                        header.start / 2,
-                        header.end / 2,
-                    ),
-                    group_index,
-                    end_group_index: group_index,
-                    line_offset_units: header.offset_units,
-                    line_extent_units: header.extent_units,
-                    line_header_hex,
-                    line_header_raw_words: header.raw_words,
-                    line_mark,
-                });
-                offset = header.end;
-            } else {
-                offset += 2;
-            }
+    for line in headers.lines.iter().filter(|line| line.skipped_inline) {
+        let header = line.header;
+        let group_index = line.group_index;
+        if header.extent_units.saturating_sub(header.offset_units)
+            < SHANAI_LAN_LINE_RULE_MIN_SEGMENT_UNITS
+        {
+            continue;
         }
+        let x1 = viewport.x + f32::from(header.offset_units) * grid_unit_px;
+        let x2 = viewport.x + f32::from(header.extent_units) * grid_unit_px;
+        let y = viewport.y + (group_index as f32 + 1.0) * line_height_px;
+        let line_header_hex = bytes
+            .get(header.start..header.end)
+            .map(hex_bytes)
+            .unwrap_or_default();
+        let line_mark = shanai_lan_line_mark_for_header(line_mark_intervals, &header);
+        anchor_units.insert(header.offset_units);
+        anchor_units.insert(header.extent_units);
+        skipped_inline_line_header_count += 1;
+        rules.push(ShanaiLanLineRule {
+            x1,
+            y1: y,
+            x2,
+            y2: y,
+            orientation: "horizontal",
+            candidate_source: "skippedInlineLineHeader",
+            source_span: TextSourceSpan::new(
+                header.start,
+                header.end,
+                header.start / 2,
+                header.end / 2,
+            ),
+            group_index,
+            end_group_index: group_index,
+            line_offset_units: header.offset_units,
+            line_extent_units: header.extent_units,
+            line_header_hex,
+            line_header_raw_words: header.raw_words,
+            line_mark,
+        });
     }
     append_shanai_lan_vertical_anchor_line_rules(
         bytes,
-        &group_offsets,
+        &headers.lines,
         raw_max_extent_units,
         &anchor_units,
         viewport,
@@ -323,7 +311,7 @@ pub(crate) fn shanai_lan_document_text_line_rule_projection_from_bytes(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_shanai_lan_vertical_anchor_line_rules(
     bytes: &[u8],
-    group_offsets: &[usize],
+    line_headers: &[ShanaiLanLineHeaderInGroup],
     raw_max_extent_units: u16,
     anchor_units: &BTreeSet<u16>,
     viewport: FdmProjectionViewport,
@@ -346,7 +334,6 @@ pub(crate) fn append_shanai_lan_vertical_anchor_line_rules(
 
     let min_group = first_hidden_group.saturating_sub(4);
     let max_group = last_hidden_group.saturating_add(1);
-    let line_headers = shanai_lan_line_headers_in_groups(bytes, group_offsets);
 
     for anchor_unit in anchor_units {
         if *anchor_unit == 0 || *anchor_unit == raw_max_extent_units {
@@ -458,70 +445,77 @@ pub(crate) fn push_shanai_lan_vertical_anchor_line_rule(
     });
 }
 
-pub(crate) fn shanai_lan_line_headers_in_groups(
-    bytes: &[u8],
-    group_offsets: &[usize],
-) -> Vec<ShanaiLanLineHeaderInGroup> {
-    let mut headers = Vec::new();
-    let mut offset = 0usize;
-    while offset + 24 <= bytes.len() {
-        if let Some(header) = shanai_lan_line_header_at(bytes, offset) {
-            if let Some(group_index) =
-                shanai_lan_group_index_for_byte_offset(group_offsets, header.start)
-            {
-                headers.push(ShanaiLanLineHeaderInGroup {
+/// Bound layout evidence to the same content and record boundaries as the
+/// source map. Some line declarations belong to skipped inline controls.
+#[derive(Default)]
+pub(crate) struct ShanaiLanTextHeaders {
+    pub(crate) group_offsets: Vec<usize>,
+    pub(crate) lines: Vec<ShanaiLanLineHeaderInGroup>,
+    pub(crate) max_extent: Option<u16>,
+}
+
+impl ShanaiLanTextHeaders {
+    pub(crate) fn from_map(bytes: &[u8], map: &DocumentTextMap) -> Self {
+        let mut headers = Self::default();
+        let mut cells = Vec::new();
+        for record in map.records() {
+            let start = record.source_span().byte_start();
+            match record.class() {
+                0x10 => headers.group_offsets.push(start),
+                0x30 => {
+                    if let Some(header) = shanai_lan_line_header_at(bytes, start) {
+                        cells.push((header, false));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A broken length echo can still separate two groups in the observed
+        // layout. Retain the marker for numbering only. Never use its fields.
+        let end = map
+            .content_span()
+            .map_or(bytes.len(), |span| span.byte_end());
+        let content = &bytes[..end];
+        let group_marker = |offset: usize| content[offset..].starts_with(&[0, 0x1c, 0, 0x10]);
+        if map.content_span().is_none() && group_marker(0) {
+            headers.group_offsets.push(0);
+        }
+        for entry in map.entries() {
+            if entry.code() == Some(0x1c) && group_marker(entry.byte_start()) {
+                headers.group_offsets.push(entry.byte_start());
+            } else if entry.kind() == DocumentTextMapKind::SkippedInlineText {
+                let mut offset = entry.byte_start();
+                while offset + 24 <= entry.byte_end() {
+                    if let Some(header) = shanai_lan_line_header_at(bytes, offset) {
+                        cells.push((header, true));
+                        offset = header.end;
+                    } else {
+                        offset += 2;
+                    }
+                }
+            }
+        }
+        headers.group_offsets.sort_unstable();
+        headers.group_offsets.dedup();
+        cells.sort_unstable_by_key(|(header, _)| header.start);
+        for (header, skipped_inline) in cells {
+            headers.max_extent = Some(headers.max_extent.unwrap_or(0).max(header.extent_units));
+            if let Some(group_index) = headers.group_for(header.start) {
+                headers.lines.push(ShanaiLanLineHeaderInGroup {
+                    skipped_inline,
                     group_index,
                     header,
                 });
             }
-            offset = header.end;
-        } else {
-            offset += 2;
         }
+        headers
     }
-    headers
-}
 
-pub(crate) fn shanai_lan_text_group_offsets(bytes: &[u8]) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    let mut offset = 0usize;
-    while offset + 4 <= bytes.len() {
-        if bytes[offset..].starts_with(&[0x00, 0x1c, 0x00, 0x10]) {
-            offsets.push(offset);
-        }
-        offset += 2;
+    fn group_for(&self, byte_offset: usize) -> Option<usize> {
+        self.group_offsets
+            .partition_point(|offset| *offset < byte_offset)
+            .checked_sub(1)
     }
-    offsets
-}
-
-pub(crate) fn shanai_lan_text_max_extent_units(bytes: &[u8]) -> Option<u16> {
-    let mut max_extent: Option<u16> = None;
-    let mut offset = 0usize;
-    while offset + 24 <= bytes.len() {
-        if let Some(header) = shanai_lan_line_header_at(bytes, offset) {
-            max_extent = Some(max_extent.unwrap_or(0).max(header.extent_units));
-            offset = header.end;
-        } else {
-            offset += 2;
-        }
-    }
-    max_extent
-}
-
-pub(crate) fn shanai_lan_group_index_for_text_entry(
-    group_offsets: &[usize],
-    entry: &DocumentTextMapEntry,
-) -> Option<usize> {
-    shanai_lan_group_index_for_byte_offset(group_offsets, entry.byte_start())
-}
-
-pub(crate) fn shanai_lan_group_index_for_byte_offset(
-    group_offsets: &[usize],
-    byte_offset: usize,
-) -> Option<usize> {
-    group_offsets
-        .iter()
-        .rposition(|offset| *offset < byte_offset)
 }
 
 pub(crate) fn shanai_lan_line_header_for_text_entry(

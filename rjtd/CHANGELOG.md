@@ -2,7 +2,46 @@
 
 This file records user-visible changes to the OpenJTD Rust workspace.
 
+## 0.0.3 - 2026-12-27
+
+### Text extraction and source ranges
+
+- Read long QLST indexes and follow checked storage references in logical
+  order. Recover ruby bases, readings and supplementary characters across
+  part boundaries. Reject damaged allocations before scanning unrelated bytes
+  for text ([#31](https://github.com/OpenJTD/rjtd/issues/31),
+  [#32](https://github.com/OpenJTD/rjtd/issues/32),
+  [#33](https://github.com/OpenJTD/rjtd/issues/33)).
+- Inspect split tokens with `DocumentTextMap::logical_entries` or
+  `rjtd text-map`. The latter prints one row per fragment and shows the
+  token preview once. Source edits still require one physical text range.
+- Skip framed row headers without treating their metadata as text. Recover
+  centered and right-aligned ruby bases, long inline values and the only
+  unambiguous nested sheet when the root body is missing.
+
+### Layout and export
+
+- Improve vertical columns, table borders, report pagination and drawing
+  placement when saved records corroborate them. Keep fallback layout for
+  incomplete evidence.
+- Improve ruby wrapping, halfwidth kana measurement in PDF and links to
+  footnotes in HTML. Expose the saved logical page count as a candidate
+  for comparison with the rendered count.
+
+### Known limits
+
+This is an experimental developer preview. Compare extracted text and output
+with the original. Long indexed documents can have different line and page
+breaks ([#34](https://github.com/OpenJTD/rjtd/issues/34)). PDF export can
+omit readings when a ruby base wraps across lines
+([#35](https://github.com/OpenJTD/rjtd/issues/35)).
+The split-token and fragmented-storage regressions were checked with
+independent synthetic inputs. The private originals were unavailable.
+
 ## 0.0.2 - 2026-12-06
+
+The source tag and hosted viewer reached 0.0.2. The five packages on
+crates.io remained at 0.0.1.
 
 ### Document sheets
 

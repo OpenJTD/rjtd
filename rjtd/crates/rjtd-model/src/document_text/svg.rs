@@ -5,14 +5,14 @@ use crate::*;
 pub(crate) fn render_text_page_svg(
     lines: &[PageTextLine],
     page_number: usize,
-    _page_count: usize,
     layout: PageLayout,
     writing_mode: WritingMode,
-    document: &Document,
+    core: &DocumentCore,
     decoration: Option<&PageDecoration>,
     measured_widths: &BTreeMap<usize, f32>,
     print_date: Option<&str>,
 ) -> String {
+    let document = &core.document;
     let mut svg = String::new();
     svg.push_str(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{:.1}\" height=\"{:.1}\" viewBox=\"0 0 {:.1} {:.1}\">",
@@ -38,42 +38,39 @@ pub(crate) fn render_text_page_svg(
         measured_widths,
     )
     .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    let mut native_control_tables =
-        native_control_table_text_projections(document, layout, page_number, writing_mode);
-    let native_control_flow = native_control_flow_text_projection(
-        document,
-        layout,
+    let table_projection = PageTableProjection::new(
+        core,
         page_number,
+        layout,
         writing_mode,
-        &native_control_tables,
+        lines,
+        form_projection.as_ref(),
+        shanai_lan_text_projection.as_ref(),
     );
-    let native_rule_flow = native_rule_flow_text_projection(
-        document,
-        layout,
-        page_number,
-        writing_mode,
-        &native_control_tables,
-        native_control_flow.as_ref(),
-    )
-    .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
-    let native_rule_borders =
-        native_rule_border_projection(document, layout, page_number, writing_mode)
-            .filter(|_| shanai_lan_text_projection.is_none() && form_projection.is_none());
     let native_figures = native_figure_projection(document, layout, page_number, writing_mode);
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
-    if let Some(segments) = &native_rule_borders {
-        for table in &mut native_control_tables {
-            table.border = None;
+    let box_text = core.page_box_text(layout, page_number);
+    if let Some(projection) = &box_text {
+        for decoration in &projection.decorations {
+            decoration.push_svg(&mut svg);
         }
+    }
+    core.push_recorded_pictures_svg(&mut svg, page_number);
+    core.push_recorded_figures_svg(&mut svg, page_number);
+    if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }
     if native_image.is_none() && native_figures.is_none() && native_equation.is_none() {
-        push_page_frame_projection_svg(&mut svg, layout, document, page_number);
+        push_page_frame_projection_svg(&mut svg, layout, core, page_number);
     }
-    push_page_mark_section_separator_svg(&mut svg, layout, document, page_number);
+    if !core.has_recorded_boxes() {
+        push_page_mark_section_separator_svg(&mut svg, layout, document, page_number);
+    }
     push_shanai_lan_sparse_table_borders_svg(&mut svg, layout, document, page_number);
-    push_visual_list_diagnostic_svg(&mut svg, layout, document, page_number);
+    if !core.has_paired_grid() {
+        push_visual_list_diagnostic_svg(&mut svg, layout, document, page_number);
+    }
     if native_equation.is_none() {
         push_embedding_frame_diagnostic_svg(&mut svg, layout, document, lines, page_number);
     }
@@ -139,7 +136,10 @@ pub(crate) fn render_text_page_svg(
                 layout.width_px() - layout.margin_right_px() - (index as f32 * APP_LINE_HEIGHT_PX)
                     + placement.x_shift_px;
             let mut y = placement.y_start_px;
-            if is_centered_ginga_title_page(page_number, line) {
+            if let Some(column) = line.recorded_column {
+                x = column.x() as f32;
+                y = column.y() as f32;
+            } else if is_centered_ginga_title_page(page_number, line) {
                 let line_extent = vertical_text_advance_px(line.text()) as f32;
                 x = layout.width_px() / 2.0;
                 y = ((layout.height_px() - line_extent) / 2.0).max(layout.margin_px());
@@ -204,15 +204,20 @@ pub(crate) fn render_text_page_svg(
                 if let Some(annotation) = &fragment.ruby_annotation {
                     push_svg_ruby_annotation(
                         &mut svg,
-                        x + (APP_FONT_SIZE_PX * 0.72),
+                        x + (APP_FONT_SIZE_PX * if annotation.below { -0.72 } else { 0.72 }),
                         y,
                         &font_family,
                         annotation,
                         true,
                         None,
+                        0.0,
                     );
                 }
-                y += vertical_text_advance_px(&fragment.text) as f32 * font_size / APP_FONT_SIZE_PX;
+                y += if let Some(column) = line.recorded_column {
+                    column.advance(&fragment.text, font_size) as f32
+                } else {
+                    vertical_text_advance_px(&fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
+                };
             }
         }
         svg.push_str("</g>");
@@ -279,8 +284,12 @@ pub(crate) fn render_text_page_svg(
                         + (index as f32 * APP_LINE_HEIGHT_PX)
                 });
             let fragments = page_text_line_style_fragments(document, line, style_resolver.as_ref());
-            let line_font_size =
-                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size);
+            let fit = line.recorded_slot.map(|slot| slot.font_size(line.text()));
+            let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
+                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
+            });
+            let fullwidth_row = FullwidthRow::fit(line, layout, line_font_size, &fragments);
+            let baseline_raise = fullwidth_row.map_or(0.0, |row| row.baseline_raise);
             for mut fragment in fragments {
                 apply_print_date(&mut fragment, &fields, print_date);
                 let field = fragment
@@ -288,39 +297,18 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .and_then(|span| field_for_span(&fields, span));
                 let paint_span = field_paint_span(field, fragment.source_span.as_ref());
-                if fragment.text.is_empty() {
+                if fragment.text.is_empty() || table_projection.fragment_owner(&fragment).is_some()
+                {
                     continue;
                 }
-                if fragment_overlaps_rendered_table_projection(
-                    layout,
-                    document,
-                    lines,
-                    page_number,
-                    &fragment,
-                    &native_control_tables,
-                    [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-                ) {
-                    continue;
-                }
-                if fragment.source_span.as_ref().is_some_and(|span| {
-                    native_control_table_text_projection_contains(&native_control_tables, span)
-                        || native_control_flow_text_projection_contains(
-                            native_control_flow.as_ref(),
-                            span,
-                        )
-                        || native_control_flow_text_projection_contains(
-                            native_rule_flow.as_ref(),
-                            span,
-                        )
-                }) {
-                    continue;
-                }
-                let source_font_size = style_resolver
-                    .as_ref()
-                    .zip(fragment.source_span.as_ref())
-                    .and_then(|(resolver, span)| {
-                        document_text_font_size(resolver, span, default_font_size)
-                    });
+                let source_font_size = fit.or_else(|| {
+                    style_resolver
+                        .as_ref()
+                        .zip(fragment.source_span.as_ref())
+                        .and_then(|(resolver, span)| {
+                            document_text_font_size(resolver, span, default_font_size)
+                        })
+                });
                 let unscaled_font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
                 let mut character_style = style_resolver
                     .as_ref()
@@ -336,15 +324,41 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .map_or(font_family.as_str(), |(_, family)| family.as_str());
                 let font_size = unscaled_font_size * character_style.font_scale();
-                let width = fragment
+                let measured = fragment
                     .source_span
                     .as_ref()
                     .and_then(|span| measured_widths.get(&span.unit_start()))
                     .copied()
-                    .filter(|width| width.is_finite() && *width > 0.0)
-                    .unwrap_or_else(|| {
+                    .filter(|width| width.is_finite() && *width > 0.0);
+                // The PDF pass measures glyphs in the text node's local
+                // coordinates, before its enclosing scale. Fit those glyphs
+                // into the grid rather than moving the following run.
+                character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
+                let (width, scale) = if let Some(run) = character_style.fullwidth_row {
+                    (run.width, 1.0)
+                } else if let Some(slot) = line.recorded_slot.filter(|s| s.has_grid_advance()) {
+                    let ems = text_display_column_width(&fragment.text) as f32 * 0.5;
+                    let width = ems * slot.advance_px(font_size);
+                    let scale = width / measured.unwrap_or(ems * font_size);
+                    (
+                        width,
+                        if scale.is_finite() && scale > 0.0 {
+                            scale
+                        } else {
+                            1.0
+                        },
+                    )
+                } else {
+                    let width = measured.unwrap_or_else(|| {
+                        if fit.is_some() {
+                            return text_display_column_width(&fragment.text) as f32
+                                * font_size
+                                * 0.5;
+                        }
                         text_width_px(layout, &fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
                     });
+                    (width, 1.0)
+                };
                 let baseline = fragment
                     .source_span
                     .as_ref()
@@ -355,9 +369,7 @@ pub(crate) fn render_text_page_svg(
                         native_rule_body_top_y(
                             document,
                             layout,
-                            native_rule_flow.is_some()
-                                || native_rule_borders.is_some()
-                                || !native_control_tables.is_empty(),
+                            line.recorded_slot.is_none() && table_projection.has_rule_layout(),
                             span,
                         )
                     })
@@ -371,11 +383,14 @@ pub(crate) fn render_text_page_svg(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
+                if scale != 1.0 {
+                    svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-grid-scale-candidate="true">"#, x * (1.0 - scale)));
+                }
                 push_svg_text_run(
                     &mut svg,
                     "rjtd-text",
-                    x,
-                    baseline,
+                    x + character_style.fullwidth_row.map_or(0.0, |r| r.inset),
+                    baseline - baseline_raise,
                     run_font_family,
                     font_size,
                     fill_color,
@@ -384,12 +399,20 @@ pub(crate) fn render_text_page_svg(
                     Some(&character_style),
                     field,
                 );
+                if scale != 1.0 {
+                    svg.push_str("</g>");
+                }
                 if let Some(annotation) = &fragment.ruby_annotation {
                     push_svg_ruby_annotation(
                         &mut svg,
                         x + (width / 2.0),
-                        source_font_size
-                            .map_or(y - APP_FONT_SIZE_PX * 0.75, |size| baseline - size.px),
+                        if annotation.below {
+                            baseline + font_size * 0.58
+                        } else {
+                            source_font_size.map_or(y - APP_FONT_SIZE_PX * 0.75, |size| {
+                                baseline - size.px - baseline_raise * 0.5
+                            })
+                        },
                         &font_family,
                         annotation,
                         false,
@@ -400,38 +423,47 @@ pub(crate) fn render_text_page_svg(
                                     .source_span
                                     .as_ref()
                                     .filter(|span| {
-                                        source_group_ruby_candidate(document, span, annotation)
+                                        fullwidth_row.is_some()
+                                            || source_group_ruby_candidate(
+                                                document,
+                                                span,
+                                                &annotation.text,
+                                            )
                                     })
                                     .map(|_| width),
                             )
                         }),
+                        width,
                     );
                 }
-                x += width;
+                x += character_style.fullwidth_row.map_or(width, |r| r.advance);
             }
             fallback_visual_line_index += 1;
         }
     }
     push_native_control_flow_text_svg(
         &mut svg,
-        native_control_flow.as_ref(),
+        table_projection.control_flow.as_ref(),
         &font_family,
         measured_widths,
     );
     push_native_control_flow_text_svg(
         &mut svg,
-        native_rule_flow.as_ref(),
+        table_projection.rule_flow.as_ref(),
         &font_family,
         measured_widths,
     );
-    push_native_control_table_text_svg(&mut svg, &native_control_tables, &font_family);
-    if let Some(projection) = layout_box_text_projection(document, layout, page_number) {
+    push_native_control_table_text_svg(&mut svg, &table_projection.tables, &font_family);
+    if let Some(projection) = box_text {
         push_layout_box_text_projection_svg(&mut svg, &projection, &font_family);
     }
     if let Some(decoration) = decoration {
         push_page_decoration_svg(&mut svg, layout, writing_mode, decoration, &font_family);
     }
-    if let Some(items) = native_running_text(document, layout, writing_mode, page_number) {
+    if let Some(items) = core
+        .recorded_header_panels(page_number)
+        .or_else(|| native_running_text(document, layout, writing_mode, page_number))
+    {
         push_native_running_svg(&mut svg, &items, &font_family);
     }
     push_success_data_test_cone_diagram_projection_svg(
@@ -441,17 +473,9 @@ pub(crate) fn render_text_page_svg(
         page_number,
         &font_family,
     );
-    push_table_grid_candidate_svg(
-        &mut svg,
-        layout,
-        document,
-        lines,
-        page_number,
-        &native_control_tables,
-        [native_rule_flow.as_ref(), native_control_flow.as_ref()],
-    );
+    push_table_grid_candidate_svg(&mut svg, document, lines, &table_projection.grids);
     if native_image.is_none() {
-        push_image_payload_diagnostic_svg(&mut svg, layout, document, page_number);
+        push_image_payload_diagnostic_svg(&mut svg, layout, core, page_number);
     }
     if !fdm_vector_primitives_rendered && native_image.is_none() && native_equation.is_none() {
         push_fdm_command_diagnostic_svg(&mut svg, layout, document, page_number);
@@ -477,12 +501,17 @@ pub(crate) fn push_layout_box_text_projection_svg(
     ));
     let font_family = escape_xml(font_family);
     for slot in &projection.slots {
+        let (fill, advance) = slot.frame_ink();
+        let scale = advance / slot.font_size;
+        if advance != slot.font_size {
+            svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-frame-scale-candidate="true">"#,slot.x*(1.0-scale)));
+        }
         let record_index = slot
             .layout_record_index
             .map(|index| index.to_string())
             .unwrap_or_else(|| "-".to_string());
         svg.push_str(&format!(
-            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\" x=\"{:.1}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#111111\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
+            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\" x=\"{:.1}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
             escape_xml(projection.source),
             escape_xml(slot.role),
             slot.block_index,
@@ -494,6 +523,9 @@ pub(crate) fn push_layout_box_text_projection_svg(
             slot.font_size,
             escape_xml(&svg_visual_text(&slot.text))
         ));
+        if advance != slot.font_size {
+            svg.push_str("</g>");
+        }
     }
     svg.push_str("</g>");
 }
@@ -605,30 +637,49 @@ pub(crate) fn push_svg_text_run(
             ));
         }
     }
+    // Explicit origins prevent a backend's pair kerning from shifting
+    // later cells away from the same positions returned by the layer API.
+    let origins = if let Some(run) = character_style.and_then(|s| s.fullwidth_row) {
+        style_attrs
+            .push_str(" data-fullwidth-row-candidate=\"true\" data-geometry-decoded=\"false\"");
+        text.chars()
+            .enumerate()
+            .map(|(i, _)| format!("{:.3}", x + i as f32 * run.pitch))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        format!("{x:.1}")
+    };
     svg.push_str(&format!(
-        "<text class=\"{class_name}\" x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{font_size:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\"{writing_mode_attr}{style_attrs}>{visual_text}</text>"
+        "<text class=\"{class_name}\" x=\"{origins}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{font_size:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\"{writing_mode_attr}{style_attrs}>{visual_text}</text>"
     ));
     if field.is_some_and(|field| field.kind() == DocumentTextFieldKind::Hyperlink) {
         svg.push_str("</a>");
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_svg_ruby_annotation(
     svg: &mut String,
     x: f32,
     y: f32,
     font_family: &str,
-    annotation: &str,
+    annotation: &PageRuby,
     vertical: bool,
     source_metrics: Option<(f32, Option<f32>)>,
+    base_width: f32,
 ) {
-    let writing_mode_attr = if vertical {
-        " writing-mode=\"vertical-rl\""
+    let (x, writing_mode_attr) = if vertical {
+        (x, " writing-mode=\"vertical-rl\"")
     } else {
-        " text-anchor=\"middle\""
+        match annotation.selector {
+            0x80 | 0x880 => (x - base_width / 2.0, " text-anchor=\"start\""),
+            0x90 | 0x890 => (x + base_width / 2.0, " text-anchor=\"end\""),
+            _ => (x, " text-anchor=\"middle\""),
+        }
     };
     let font = source_metrics.map_or(APP_FONT_SIZE_PX * 0.55, |(font, _)| font * 0.5);
-    let count = annotation.chars().count() as f32;
+    let count = annotation.text.chars().count() as f32;
     let group = source_metrics
         .and_then(|(_, width)| width)
         .filter(|width| *width >= count * font)
@@ -646,7 +697,7 @@ pub(crate) fn push_svg_ruby_annotation(
     svg.push_str(&format!(
         "<text class=\"rjtd-ruby\" x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"{font_family}\" font-size=\"{:.1}\" fill=\"#111111\" letter-spacing=\"{spacing:.3}\" xml:space=\"preserve\"{writing_mode_attr}>{}</text>",
         font,
-        escape_xml(&svg_visual_text(annotation))
+        escape_xml(&svg_visual_text(&annotation.text))
     ));
 }
 
@@ -661,7 +712,7 @@ pub(crate) fn observed_form_text_projection(
     if page_number != 1 || !document_has_fax02_visual_list(document) {
         return None;
     }
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     let lines = plain_text
         .lines()
         .map(str::trim_end)

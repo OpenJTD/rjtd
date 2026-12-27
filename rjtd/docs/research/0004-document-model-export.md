@@ -12,6 +12,19 @@ The [archived disposition](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd7
 JSON fields, CLI output, paint approximations, test coverage, and resource
 policies are implementation behavior. They do not establish native semantics.
 
+`Document::plain_text`, `DocumentCore::plain_text`, the WASM `plainText()`
+method and TXT export write one newline per model paragraph. They share
+`Paragraph::visible_text_fragments` with pagination and Markdown. Ruby contributes
+its base once. Unknown objects stay in the model without added text. The CLI
+`cat` command projects the source text stream and keeps its own line breaks.
+
+HTML emits `ruby` and `rt` for the [observed pairs](0003-document-text.md)
+and requests under-placement for the below-base variants. For the single
+linked footnote profile, the reference must match exactly one current text
+run by both marker and source range. The exporter links that reference to
+an escaped note after the body. This reading order does not establish the
+printed page, bottom area or separator. Unbound notes remain source evidence.
+
 ## Reproduction Entry Points
 
 From the repository root, build the CLI with `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli`. Use an input whose analysis and disclosure are
@@ -158,7 +171,84 @@ For app-core navigation, rjtd can project preserved `textControlBoundaries` onto
 
 App-core `getPageLayerTree` now emits a fallback `pageBackground` paint op, fallback `textRun` paint ops, and rhwp-shaped top-level `textSources` plus per-op `source` spans. These text entries include JTD byte/unit source ranges when parsed `/DocumentText` spans are known. The layer envelope includes schema/resource table versions, output options, empty font resources, feature lists, and fallback `textV2` diagnostics. The geometry is still produced by rjtd's fallback text paginator; it is not decoded Ichitaro page layout.
 
-`getCanvasKitReplayPlan` consumes the same fallback projection. It accepts rhwp-compatible `default` and `compat` modes, rejects unsupported modes, and reports fallback `pageBackground`/`textRun` operations as direct `replayPlane:"background"`/`replayPlane:"flow"` items so app render policy diagnostics do not look like an empty page.
+Older horizontal ruled sheets with `/LineMark` profiles `0x0908` and
+`0x0909` have a bounded single-page fallback. A complete line map and
+column flags must agree with one or two contiguous `/PageMark` ranges
+at page index zero for one or four columns respectively. A `0x000e`
+closes a physical row. Paragraph breaks within its `0x0030` cells do
+not advance the row. The active view's `0x00f8` margins are used only
+when the `0x008f` grid fits at the candidate quarter-em scale and the
+page pitch agrees with the default font. Unpaired page breaks, stale
+text or inconsistent records reject this plan. Placement remains
+approximate (`decoded:false`). Border projection checks the grid runs
+against the cell intervals and the row extent. Fill semantics remain open.
+
+Two consecutive ranges on paper index zero can contain an explicit
+logical page break. For the four-column case, the section end, standalone
+`0x000c`, line flag `0x0082`, section restart and the third column must
+agree at the second range. A range starting on paper index one cannot be
+folded onto the first sheet. A standalone `0x0010` may end a prose line
+outside the ruled rows.
+
+### Physical lines in older horizontal documents
+
+For complete line maps in the `0x0906`, `0x0908` and `0x0909` profiles,
+the model checks the view, paper, line and page records against the entire
+visible body before laying it out. Line flag bit zero and the start of each page
+range must agree. A trailing unit beyond the text is a sentinel. A range
+containing actual blank paragraphs can still create an empty final page.
+The two-panel profile also requires a page break between ranges on the
+same paper. Cached object anchors and ruby readings do not add body rows.
+
+A negative delta can return the accumulated position to -1. The general
+reader stops there. Two narrower recovery cases exist in the page model.
+
+- A range at the reset followed by a zero delta owns a suffix consisting
+  entirely of paragraph separators.
+- A continuation requires a third page at the same stride, the expected
+  split in the first two nonempty lines after the separator, a complete
+  sequence up to the body end plus its sentinel, and a second exact reset.
+  Uncorroborated trailing records cannot create pages.
+
+A separate `0x0909` report profile has a 259-byte `0x1001` view payload and an
+indexed QLST body. The model checks the saved prefix against the line,
+page and paper records up to the reset. It reflows the remaining rows
+using paragraph metrics, cell spans and explicit breaks. In 16 reports,
+41 pages have saved line ranges and 167 have estimated boundaries.
+A mismatch with the saved logical page count rejects the proposed layout.
+The count alone cannot locate the missing breaks.
+
+These checks address page membership. Fixed-pitch positions and fitted
+text sizes remain estimates. Floating text boxes and object placement
+need separate evidence.
+
+SVG and `getPageLayerTree` share the table placement decision. A grid that
+would repeat text on a later page stays diagnostic on page one. A rendered
+`tableProjection` cell can retain one or more `sourceIds` into `textSources`.
+Those source fragments keep their original ranges and annotations without a
+second fallback `textRun`. Fragments outside a painted cell remain in the
+ordinary page flow. A diagnostic grid never takes ownership of text.
+
+SVG writes XML-forbidden characters in stream names as visible Unicode escapes,
+for example `\u{3}`. The original code points remain in the model and JSON.
+
+For a single-line grid cell whose estimated advance exceeds its available
+width, SVG and the layer tree retain the complete text and provide
+`textLength` with `lengthAdjust="spacingAndGlyphs"`. This fit is a rendering
+estimate and does not establish a decoded cell width.
+
+When measuring and painting plain horizontal PDF text, a halfwidth kana
+followed by a spacing sound mark (U+FF9E or U+FF9F) starts a new shaping
+chunk at the mark on the same baseline. This keeps the two code points
+separate in the PDF text mapping. The adjustment skips anchored, nested,
+vertical and explicitly fitted runs.
+
+`getCanvasKitReplayPlan` accepts `default` and `compat` modes. It reports the
+background and the fallback text runs written by the page layer projection.
+Each `root/leaf/N` refers to the actual index in `root.ops`. The source ID
+refers separately to `textSources`. A diagnostic leaf can consume a path
+without a source. A grid cell can retain a source without a fallback leaf.
+Neither a table projection nor a native text slot is a direct fallback run.
 
 The current style stream summaries intentionally use neutral observation labels:
 
@@ -222,7 +312,7 @@ For PDF regression coverage, `rjtd-export` includes a conditional local-sample s
 
 - Paragraphs are derived from extracted newlines, not decoded JTD paragraph records.
 - Style streams are preserved as raw named `UnknownStyle` data, but style IDs are not attached to paragraphs or text runs yet.
-- Only the observed ruby base/phonetic annotation pair is represented as structured `Inline::Ruby` model data; broader ruby/style semantics are not decoded yet.
+- The observed complete pairs become `Inline::Ruby`. Broader ruby and style semantics remain unresolved.
 - JTTC `JustCompressedDocument` support is limited to the observed single-member `-lh5-` profile.
 - Embedded document text source boundaries are heuristic.
 
@@ -230,7 +320,7 @@ For PDF regression coverage, `rjtd-export` includes a conditional local-sample s
 
 - Decode paragraph and inline record boundaries in `/DocumentText`.
 - Decode the preserved style streams and attach style references to paragraphs and text runs.
-- Decode the remaining ruby/style controls beyond the currently observed base/phonetic pair.
+- Decode the remaining ruby and style controls beyond the observed pairs.
 - Interpret `.jttc` template/control-heavy `DocumentText` as model content instead of blank paragraphs.
 - Replace embedded `/EmbeddedDocumentText` synthesis with proper object/stream ownership.
 - Add stable expected JSON fixtures when redistributable samples are available.

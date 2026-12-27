@@ -469,3 +469,265 @@ fn local_fax02_preserves_visual_list_when_reference_pdf_is_available() {
     assert!(svg.contains(">FAX送付のご案内</text>"));
     assert!(svg.contains(">TEL：</text>"));
 }
+
+#[test]
+fn indexed_vertical_page_breaks_agree_with_all_stored_chapter_labels_when_available() {
+    for (name, count, columns) in [("a5", 72, 1165), ("46", 94, 1292), ("b6", 96, 1327)] {
+        let path = local_samples_dir().join(format!("{name}.jtd"));
+        if !path.exists() {
+            continue;
+        }
+        let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        core.set_file_name("renamed.jtd");
+        let doc = core.document();
+        let plan =
+            legacy_pages(doc, WritingMode::VerticalRl).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(plan.line_count(), columns);
+        for (i, page) in core.pages.iter().enumerate() {
+            assert!(
+                page.iter().all(|line| line.recorded_column.is_some()),
+                "{name} page {}",
+                i + 1
+            );
+        }
+        assert_eq!(core.page_count(), count, "{name}");
+        for i in [1, 3] {
+            assert!(
+                core.page_text_lines(i)
+                    .unwrap()
+                    .iter()
+                    .all(|l| l.text().is_empty())
+            );
+        }
+        let toc = core.page_text_lines(2).unwrap();
+        assert_eq!(doc.toc_entries().len(), 9);
+        for entry in doc.toc_entries() {
+            let target = entry.page_label().parse::<u32>().unwrap() - 1;
+            assert_eq!(
+                core.page_text_lines(target).unwrap()[2].text(),
+                entry.title()
+            );
+            let displayed = toc
+                .iter()
+                .find(|l| l.text().starts_with(entry.title()))
+                .unwrap();
+            assert!(displayed.text().ends_with(entry.page_label()));
+            assert_eq!(displayed.text().matches(entry.page_label()).count(), 1);
+            assert_eq!(
+                displayed.char_end() - displayed.char_start(),
+                entry.title().chars().count()
+            );
+        }
+        let last = core.page_text_lines(count - 1).unwrap()[1]
+            .recorded_column
+            .unwrap();
+        let top = if name == "a5" { 10000 } else { 8000 };
+        assert!((last.y() - f64::from(hundredth_millimeters_to_css_px(top))).abs() < 0.01);
+        let body = &core.page_text_lines(5).unwrap()[5];
+        let p = body.paragraph_index().unwrap();
+        let first = body.char_start();
+        let a = core.cursor_rect_for(p, first).unwrap();
+        let b = core.cursor_rect_for(p, first + 2).unwrap();
+        assert_eq!(a.page_index, 5);
+        assert_eq!(a.x, b.x);
+        assert!(b.y > a.y);
+        let hit = core.hit_test(5, b.x, b.y).unwrap();
+        assert!(hit.contains(&format!(
+            r#""paragraphIndex":{p},"charOffset":{},"#,
+            first + 2
+        )));
+        let selection = core
+            .get_selection_rects(0, p as u32, first as u32, p as u32, (first + 2) as u32)
+            .unwrap();
+        assert!(selection.contains(&format!(r#""height":{:.1}"#, b.y - a.y)));
+        let layer = core.get_page_layer_tree(5).unwrap();
+        assert!(layer.contains("indexed-vertical-column-candidate"));
+        assert!(layer.contains(r#""geometryDecoded":false"#));
+        assert!(
+            core.page_text_lines(count - 1)
+                .unwrap()
+                .iter()
+                .any(|l| l.text() == "銀河鉄道の夜")
+        );
+        core.insert_text(0, p as u32, first as u32, "X").unwrap();
+        assert!(
+            core.pages
+                .iter()
+                .flatten()
+                .all(|l| l.recorded_column.is_none())
+        );
+    }
+}
+
+#[test]
+fn vertical_manuscript_keeps_panel_order_and_recovers_the_last_paragraph_when_available() {
+    let path = local_samples_dir()
+        .join("justsystems-20090825102932-jp-school-academy-report-files-kibasen.jtd");
+    if !path.exists() {
+        return;
+    }
+    let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    core.set_file_name("renamed.jtd");
+    assert_eq!(core.writing_mode(), WritingMode::VerticalRl);
+    assert_eq!(core.page_count(), 3);
+    assert_eq!(
+        core.page_layout().width_px(),
+        hundredth_millimeters_to_css_px(29700)
+    );
+    assert_eq!(
+        core.page_layout().height_px(),
+        hundredth_millimeters_to_css_px(21000)
+    );
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let mut all = String::new();
+    for (page, (cols, chars)) in core.pages.iter().zip([(20, 304), (20, 336), (8, 126)]) {
+        assert_eq!(page.len(), cols);
+        assert!(
+            page.windows(2)
+                .all(|p| p[0].recorded_column.unwrap().x() > p[1].recorded_column.unwrap().x())
+        );
+        let body = visible(&page.iter().map(PageTextLine::text).collect::<String>());
+        assert_eq!(body.chars().count(), chars);
+        all.push_str(&body);
+    }
+    assert!(all == visible(&core.plain_text()));
+    let tail = &core.pages[2][0];
+    let p = tail.paragraph_index().unwrap();
+    let start = tail.char_start();
+    let a = core.cursor_rect_for(p, start).unwrap();
+    let b = core.cursor_rect_for(p, start + 1).unwrap();
+    assert_eq!(a.page_index, 2);
+    assert!((b.y - a.y - f64::from(hundredth_millimeters_to_css_px(860))).abs() < 0.001);
+    assert!(core.hit_test(2, b.x, b.y).unwrap().contains(&format!(
+        r#""paragraphIndex":{p},"charOffset":{},"#,
+        start + 1
+    )));
+    let layer = core.get_page_layer_tree(2).unwrap();
+    assert_eq!(layer.matches("vertical-manuscript-candidate").count(), 133);
+    assert_eq!(
+        core.render_page_svg(2)
+            .unwrap()
+            .matches("class=\"rjtd-text\"")
+            .count(),
+        133
+    );
+    core.insert_text(0, p as u32, start as u32, "X").unwrap();
+    assert!(
+        core.pages
+            .iter()
+            .flatten()
+            .all(|l| l.recorded_column.is_none())
+    );
+}
+
+#[test]
+fn vertical_pitch_reflow_matches_every_cached_chapter_when_available() {
+    for (name, count) in [("a6", 114), ("shinsyo", 100)] {
+        let path = local_samples_dir().join(format!("{name}.jtd"));
+        if !path.exists() {
+            continue;
+        }
+        let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        core.set_file_name("renamed.jtd");
+        let doc = core.document();
+        assert!(
+            legacy_pages(doc, WritingMode::VerticalRl).is_some(),
+            "{name}"
+        );
+        assert_eq!(core.page_count(), count);
+        assert_eq!(doc.toc_entries().len(), 9);
+        let toc = core.page_text_lines(2).unwrap();
+        for entry in doc.toc_entries() {
+            let target = entry.page_label().parse::<u32>().unwrap() - 1;
+            assert!(
+                core.page_text_lines(target)
+                    .unwrap()
+                    .iter()
+                    .any(|l| l.text() == entry.title())
+            );
+            let line = toc
+                .iter()
+                .find(|l| l.text().starts_with(entry.title()))
+                .unwrap();
+            assert_eq!(line.text().matches(entry.page_label()).count(), 1);
+            assert!(line.text().ends_with(entry.page_label()));
+            assert_eq!(line.char_end(), entry.title().chars().count());
+        }
+        for i in [1, 3] {
+            assert!(
+                core.page_text_lines(i)
+                    .unwrap()
+                    .iter()
+                    .all(|l| l.text().is_empty())
+            );
+        }
+        assert_eq!(
+            core.page_text_lines(count - 2)
+                .unwrap()
+                .iter()
+                .all(|l| l.text().is_empty()),
+            name == "a6"
+        );
+        let text = core
+            .pages
+            .iter()
+            .skip(5)
+            .flatten()
+            .map(|l| l.text())
+            .collect::<String>();
+        let expected = document_paragraph_texts(doc)
+            .into_iter()
+            .skip(12)
+            .map(|(_, s)| s)
+            .collect::<String>();
+        assert!(text == expected, "{name} body text");
+        let layer = core.get_page_layer_tree(5).unwrap();
+        assert!(layer.contains("vertical-pitch-reflow-candidate"));
+        assert!(!layer.contains("lineMarkRecordIndex"));
+        let line = core
+            .page_text_lines(5)
+            .unwrap()
+            .iter()
+            .find(|l| l.char_start() > 0 && l.char_end() > l.char_start() + 1)
+            .unwrap();
+        let p = line.paragraph_index().unwrap();
+        let at = line.char_start() + 1;
+        let rect = core.cursor_rect_for(p, at).unwrap();
+        assert_eq!(rect.page_index, 5);
+        assert!(
+            core.hit_test(5, rect.x, rect.y)
+                .unwrap()
+                .contains(&format!(r#""paragraphIndex":{p},"charOffset":{at},"#))
+        );
+        assert_eq!(
+            doc.metadata().saved_logical_page_count_candidate(),
+            Some(count)
+        );
+        let mut wrong_count = doc.clone();
+        wrong_count.metadata.saved_logical_pages = Some(count - 1);
+        assert!(legacy_pages(&wrong_count, WritingMode::VerticalRl).is_none());
+        wrong_count.metadata.saved_logical_pages = None;
+        assert!(legacy_pages(&wrong_count, WritingMode::VerticalRl).is_some());
+        let mut stale = doc.clone();
+        // The first page label has no visible cache in the model text.
+        // Its mismatch must reject the plan even with all source rows intact.
+        stale.toc_entries[0].page_label = "7".into();
+        assert!(legacy_pages(&stale, WritingMode::VerticalRl).is_none());
+        core.insert_text(0, p as u32, at as u32, "X").unwrap();
+        assert!(
+            core.pages
+                .iter()
+                .flatten()
+                .all(|line| line.recorded_column.is_none())
+        );
+        for entry in core.document().toc_entries() {
+            assert!(
+                core.page_text_lines(2)
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.text().starts_with(entry.title())
+                        && line.text().ends_with(entry.page_label()))
+            );
+        }
+    }
+}

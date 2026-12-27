@@ -1,28 +1,78 @@
 use super::*;
 use crate::*;
 
-pub(crate) fn object_embedding_frames_from_cfb(
-    data: &[u8],
-    budget: &mut ResourceBudget,
-) -> Result<Vec<ObjectEmbeddingFrameCandidate>> {
-    let Ok(stream) = read_cfb_stream(data, EMBEDDING_INFO_PATH) else {
-        return Ok(Vec::new());
-    };
+#[derive(Default)]
+pub(crate) struct EmbeddingInfo {
+    pub(crate) named: Vec<ObjectEmbeddingFrameCandidate>,
+    late_zero: Option<ObjectEmbeddingFrameCandidate>,
+    pub(crate) snapshots: BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
+}
 
-    object_embedding_frames_from_stream(EMBEDDING_INFO_PATH, &stream, budget)
+impl EmbeddingInfo {
+    // Some early paired sheets reference frame zero in the final directory
+    // entry. Require a complete bijection with the embedded picture frames
+    // and their displayed dimensions before exposing that candidate.
+    pub(crate) fn resolve_zero_picture(&mut self, records: &[ObjectFrameRecordCandidate]) {
+        let Some(zero) = self.late_zero.take() else {
+            return;
+        };
+        let mut frames = BTreeMap::new();
+        for f in records
+            .iter()
+            .filter(|f| read_be16_at(f.raw_bytes(), 8) == Some(1))
+        {
+            if f.record_kind() != 0x102
+                || f.declared_record_bytes() != 56
+                || f.record_len() != 60
+                || frames
+                    .insert(
+                        u32::from(f.object_id()),
+                        (u32::from(f.width()), u32::from(f.height())),
+                    )
+                    .is_some()
+            {
+                return;
+            }
+        }
+        for (i, f) in self.named.iter().chain([&zero]).enumerate() {
+            if f.row_index() != i
+                || f.embedding_index() != i + 1
+                || f.class_name() != "JS.PictureCtrl.1"
+                || !f.row_prefix().starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
+                || frames.remove(&f.frame_ref()) != Some((f.frame_width(), f.frame_height()))
+            {
+                return;
+            }
+        }
+        if frames.is_empty() {
+            self.named.push(zero);
+        }
+    }
+
+    fn keep_snapshot(&mut self, candidate: ObjectEmbeddingFrameCandidate) {
+        let key = format!(
+            "/EmbedItems/Embedding {}/\x03EmbeddedPress",
+            candidate.embedding_index()
+        );
+        self.snapshots
+            .entry(key)
+            .and_modify(|frame| *frame = None)
+            .or_insert(Some(candidate));
+    }
 }
 
 pub(crate) fn object_embedding_frames_from_stream(
     path: &str,
     stream: &[u8],
     budget: &mut ResourceBudget,
-) -> Result<Vec<ObjectEmbeddingFrameCandidate>> {
+) -> Result<EmbeddingInfo> {
     let Some(declared_count) = read_le32_at(stream, 0).map(|value| value as usize) else {
-        return Ok(Vec::new());
+        return Ok(EmbeddingInfo::default());
     };
 
-    let mut frames = Vec::new();
+    let mut frames = EmbeddingInfo::default();
     let mut cursor = EMBEDDING_INFO_HEADER_BYTES;
+    let mut rows = 0;
     for row_index in 0..declared_count {
         let Some(class_len_offset) = cursor.checked_add(EMBEDDING_INFO_CLASS_LENGTH_OFFSET) else {
             break;
@@ -48,6 +98,19 @@ pub(crate) fn object_embedding_frames_from_stream(
         };
         let trailing = &stream[class_end..row_end];
         budget.reserve_record(row.len())?;
+        rows += 1;
+        // A length-zero type 3 row still owns a complete trailing record.
+        // Preserve its index without fabricating a class or losing later rows.
+        if class_len == 0 && row.starts_with(&[0, 1, 0, 0, 3, 0, 0, 0]) {
+            if let Some(candidate) =
+                ObjectEmbeddingFrameCandidate::new(path, row_index, cursor, row, "", trailing)
+                && candidate.embedding_index() > 0
+            {
+                frames.keep_snapshot(candidate);
+            }
+            cursor = row_end;
+            continue;
+        }
         let Some(class_name) = decode_utf16le_c_string(class_bytes) else {
             break;
         };
@@ -60,11 +123,33 @@ pub(crate) fn object_embedding_frames_from_stream(
             break;
         };
         if embedding_frame_candidate_is_plausible(&frame) {
-            frames.push(frame);
+            frames.named.push(frame);
+        } else if frame.frame_ref() == 0
+            && row_index > 0
+            && row_index + 1 == declared_count
+            && frame.class_name() == "JS.PictureCtrl.1"
+            && frame.primary_width() > 0
+            && frame.primary_height() > 0
+            && frame.frame_width() == u32::from(frame.primary_width())
+            && frame.frame_height() == u32::from(frame.primary_height())
+        {
+            frames.late_zero = Some(frame);
+        } else if frame.embedding_index() > 0
+            && frame.frame_ref() == 0
+            && frame.class_name() == "JSFart.Art.2"
+            && row.starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
+        {
+            // A resized art snapshot may have a different intrinsic size.
+            // Defer the zero reference until the snapshot and frame agree.
+            frames.keep_snapshot(frame);
         }
         cursor = row_end;
     }
 
+    if cursor != stream.len() || rows != declared_count {
+        frames.snapshots.clear();
+        frames.late_zero = None;
+    }
     Ok(frames)
 }
 
@@ -73,6 +158,11 @@ pub(crate) fn embedding_frame_candidate_is_plausible(
 ) -> bool {
     frame.embedding_index() > 0
         && (frame.frame_ref() > 0
+            || (frame.class_name() == "JS.PictureCtrl.1"
+                && frame.row_index() == 0
+                && frame.row_prefix().starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
+                && frame.frame_width() == u32::from(frame.primary_width())
+                && frame.frame_height() == u32::from(frame.primary_height()))
             || (frame.class_name() == "JSEQ.Document.3"
                 && frame.embedding_index() == 1
                 && frame.frame_width() == u32::from(frame.primary_width())

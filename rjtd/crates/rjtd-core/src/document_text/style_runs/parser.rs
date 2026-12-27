@@ -4,14 +4,12 @@ use super::types::{
     DocumentTextStyleDiagnostic, DocumentTextStyleDiagnosticKind, DocumentTextStyleEvent,
     DocumentTextStyleSection,
 };
+use crate::document_text::{CONTENT_START_BYTE, CONTENT_UNIT_COUNT_OFFSET, declared_content_units};
 use event::{parse_property_change_event, parse_run_event};
-
-const CONTENT_UNIT_COUNT_OFFSET: usize = 28;
-const STYLE_SECTION_BASE_OFFSET: usize = 32;
 
 pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSection {
     let mut diagnostics = Vec::new();
-    let content_unit_count = match read_be_u32(data, CONTENT_UNIT_COUNT_OFFSET) {
+    let content_unit_count = match declared_content_units(data) {
         Some(count) => count,
         None => {
             diagnostics.push(DocumentTextStyleDiagnostic::new(
@@ -24,7 +22,7 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
     let style_start = match usize::try_from(content_unit_count)
         .ok()
         .and_then(|count| count.checked_mul(2))
-        .and_then(|count| STYLE_SECTION_BASE_OFFSET.checked_add(count))
+        .and_then(|count| CONTENT_START_BYTE.checked_add(count))
     {
         Some(offset) => offset,
         None => {
@@ -35,6 +33,22 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
             data.len()
         }
     };
+    parse_style_body(
+        data,
+        style_start,
+        content_unit_count,
+        CONTENT_START_BYTE / 2,
+        diagnostics,
+    )
+}
+
+pub(super) fn parse_style_body(
+    data: &[u8],
+    style_start: usize,
+    content_unit_count: u32,
+    unit_start: usize,
+    mut diagnostics: Vec<DocumentTextStyleDiagnostic>,
+) -> DocumentTextStyleSection {
     if style_start > data.len() {
         diagnostics.push(DocumentTextStyleDiagnostic::new(
             style_start,
@@ -86,7 +100,7 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
 
     while index < data.len() && cursor < content_unit_limit {
         match data[index] {
-            0x00 => match parse_run_event(data, index, cursor, &mut diagnostics) {
+            0x00 => match parse_run_event(data, index, unit_start + cursor, &mut diagnostics) {
                 Ok((event, next_index, consumed_units)) => {
                     let next_cursor =
                         match checked_cursor_advance(cursor, consumed_units, content_unit_limit) {
@@ -119,7 +133,12 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
                     break;
                 }
             },
-            0xfe => match parse_property_change_event(data, index, cursor, &mut diagnostics) {
+            0xfe => match parse_property_change_event(
+                data,
+                index,
+                unit_start + cursor,
+                &mut diagnostics,
+            ) {
                 Ok((event, next_index)) => {
                     let next_cursor = match checked_cursor_advance(cursor, 1, content_unit_limit) {
                         Ok(next_cursor) => next_cursor,
@@ -208,9 +227,4 @@ fn push_truncated(
     diagnostics.push(DocumentTextStyleDiagnostic::new(offset, kind));
     trailing_bytes.extend_from_slice(&data[offset..]);
     *truncated = true;
-}
-
-fn read_be_u32(data: &[u8], offset: usize) -> Option<u32> {
-    let bytes = data.get(offset..offset + 4)?;
-    Some(u32::from_be_bytes(bytes.try_into().ok()?))
 }

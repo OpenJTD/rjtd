@@ -36,6 +36,7 @@ pub(crate) fn document_text_font_size(
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DocumentTextCharacterStyle {
+    pub(crate) fullwidth_row: Option<crate::FullwidthRun>,
     pub(crate) source_unit_start: Option<usize>,
     pub(crate) flags: Option<u32>,
     pub(crate) bold: bool,
@@ -83,6 +84,7 @@ pub(crate) fn document_text_character_style(
         )
     });
     DocumentTextCharacterStyle {
+        fullwidth_row: None,
         source_unit_start: Some(span.unit_start()),
         flags: source.flags,
         bold: source.flags == Some(0x8400_0000),

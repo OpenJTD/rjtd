@@ -35,9 +35,14 @@ consumer review. Unknown format/editing research below remains open.
 
 ## Evidence and Coverage
 
+- [x] Read the base text of centered and right-aligned ruby (selectors `0x0009` and `0x0011`) when its annotation follows; see [research record 0003](rjtd/docs/research/0003-document-text.md) for the evidence and what stays open.
 - [ ] Decode note-area print/placement/separator fields with discriminating source evidence.
 - [ ] Resolve Japanese tracking/distribution, bookmark coordinate normalization, and inline-baseline limits.
 - [ ] Expand rules to independent documents and versions; preserve historical pagination/orientation counterexamples.
+- [x] Skip accepted `0x001c 0x0010` row header records when reading document text, so that their `0x001d` words no longer drop the text after them and their `0x001f` words no longer add characters; see [research record 0003](rjtd/docs/research/0003-document-text.md) for the evidence and what stays open.
+- [x] Read long `/DocumentText` bodies whose `QLSTV.01` index takes several storage blocks or ends in a word above 1; see [research record 0003](rjtd/docs/research/0003-document-text.md).
+- [x] Recover split inline values, surrogate pairs and fragmented body allocations in checked QLST streams (#31–33). Retain the physical spans in logical order.
+- [ ] Compare line and page breaks in long indexed documents (#34) and restore missing PDF ruby readings at line wraps (#35).
 - [x] Add bounded stdin/file malformed-input targets and deterministic mutation smoke checks without new dependencies.
 - [ ] Expand coverage-guided fuzzing, seed diversity, and resource-boundary regressions where justified; bounded smoke results are not exhaustive robustness evidence.
 

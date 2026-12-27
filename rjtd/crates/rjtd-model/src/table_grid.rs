@@ -10,6 +10,8 @@ mod native_line_metrics;
 #[cfg(feature = "rendering")]
 mod native_rule_borders;
 #[cfg(feature = "rendering")]
+mod page_projection;
+#[cfg(feature = "rendering")]
 mod page_y_diagnostics;
 #[cfg(feature = "rendering")]
 mod render_layout;
@@ -29,6 +31,8 @@ pub(crate) use native_control_text::*;
 pub(crate) use native_line_metrics::*;
 #[cfg(feature = "rendering")]
 pub(crate) use native_rule_borders::*;
+#[cfg(feature = "rendering")]
+pub(crate) use page_projection::*;
 #[cfg(feature = "rendering")]
 pub(crate) use page_y_diagnostics::*;
 #[cfg(feature = "rendering")]

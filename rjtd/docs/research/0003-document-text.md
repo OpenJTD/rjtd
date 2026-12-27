@@ -27,6 +27,79 @@ Record the actual full command, input ID/hash, authoring version, implementation
 commit, executed/skipped checks, and observed limitations with any result.
 Private-corpus checks do not become public reproducibility by being listed here.
 
+## Centered and right-aligned ruby bases are read as text
+
+[OpenJTD RFC 0002](https://github.com/OpenJTD/spec/blob/main/rfc/0002-document-text.md)
+links base text with selector `0x0003` to annotations with selector `0x0082`.
+The text reader output an inline segment
+`001c 0001 0007 0000 0000 <selector> 001d … 001e` (BE-u16 words in hexadecimal)
+as visible text for the selectors `0x0001`, `0x0003` and `0x0013` only. In the
+samples below, the base of a centered ruby has the selector `0x0009`, and the
+base of a right-aligned one has `0x0011`. Both became skipped-inline segments,
+and the base text was missing from the output.
+
+rjtd now also reads `0x0009` and `0x0011` as visible text when the base is
+followed by the separator `0005 0000 0001 001f` and the opener of the annotation
+that the table lists for it, `001c 0001 0007 0000 0001 <annotation> 001d`:
+
+| Ruby alignment | Base | Annotation, ruby above | Annotation, ruby below |
+|---|---|---|---|
+| Distributed (the default) | `0x0003` | `0x0082` | `0x0882` |
+| Left | `0x0001` | `0x0080` | `0x0880` |
+| Center | `0x0009` | `0x0088` | `0x0888` |
+| Right | `0x0011` | `0x0090` | `0x0890` |
+
+The table lists what generated samples store for each setting. It does not assign
+a meaning to the selector values. The 25 samples below have no distributed ruby
+and no left-aligned ruby below the base: the values of these three forms come
+from other generated samples, and the pair `0x0003` and `0x0082` is also in
+RFC 0002.
+
+The visible base still requires the expected adjacent annotation opener for
+`0x0009` and `0x0011`. The scanner follows a class-1 value to the next framing
+word within the content extent. This removes the previous 256-unit search
+limit for those bases.
+
+Evidence:
+
+- Controlled samples: 25 documents made from blank documents with Ichitaro 2026
+  (summary-information version string `2026-8/Pro/Government`). They are to be
+  submitted to OpenJTD/corpus. Until they are there, the pull request that added
+  this section has Sample Catalogs with their text and settings. Made a second
+  time from these Catalogs, with the public generator openjtd-specimens 0.58.1
+  and a differently dated Ichitaro 2026 executable, all 25 have the same
+  `/DocumentText`, byte for byte.
+
+  Seven sets have a left-aligned, a centered and a right-aligned ruby on the
+  same body: bases of 5, 8, 12 and 24 characters, and, with the 5-character
+  base, vertical text, a red ruby and a ruby in MS Gothic. Two of these sets
+  also have the ruby below the base, centered and right-aligned. The stored
+  selectors follow the table, and the reference PDF prints the base as body text
+  in every sample. The extracted text matches the body of the reference in all
+  25; before, the base was missing in the 18 centered and right-aligned ones.
+  All of this was predicted before the samples were first made.
+- In the private corpus and the samples together, 127 documents have a `0x0009`
+  or `0x0011` base: the 18 above, and 109 other samples that cannot be rerun from
+  here. In every one, the separator and the annotation of the table follow the
+  base, and the output gains exactly the base text. The bases have 1 to 5, 8, 12
+  or 24 characters. None of the 158 real-world documents of the private corpus,
+  which have seven different version strings, has either selector. Two of them
+  have a ruby annotation, and the base text of both was read before.
+- All reference PDFs were exported by Ichitaro 2026.
+
+The model promotes the eight pairs above to `Inline::Ruby` when the base,
+separator, reading and footer are complete. Both values must be nonempty
+UTF-16 text without controls or dropped units. A valid variation selector
+stays with its text.
+The annotation retains its selector and original bytes. Plain text contains
+the base once. A page break after a group includes the base in its character
+offset. Unknown combinations stay unpaired.
+
+Synthetic cases include a 10,000-character supplementary base, adjacent
+identical values with distinct spans, incomplete records and mismatched pairs.
+These tests exercise recovery. They do not establish format limits, placement
+in tables or headers, or semantics across versions.
+
 ## Historical Evidence
 
 The [complete pre-separation record](https://github.com/OpenJTD/rjtd/blob/cce9cb20611c8c809a7376c8df6130aed14a0437/openjtd-spec/rfc/0003-document-text.md) preserves the original raw
@@ -43,6 +116,145 @@ Apply the [interpretation/rendering boundary](../../../docs/ARCHITECTURE.md)
 before moving mixed functions. Preserve text, source spans, unknown data,
 candidate labels, resource limits, and output behavior in focused regressions.
 No Rust modules were moved by this documentation change.
+
+## Row header records are skipped when reading document text
+
+[OpenJTD RFC 0007](https://github.com/OpenJTD/spec/blob/main/rfc/0007-records-and-ruled-flow.md)
+records the framing of the `0x001c 0x0010` row header record (`w2` is the length
+`L`, and `w[L-4]` to `w[L-1]` are `L`, `0`, `0x0010`, `0x001f`) and that a bare
+payload `0x001d` does not by itself identify inline content. The text reader
+read the BE-u16 words of these records one by one, and two values changed the
+text:
+
+- a `0x001d` with a `0x001e` within the skipped-inline limit opened a skipped
+  segment, and the visible text up to that `0x001e` was lost;
+- a `0x001f` started text, and the words after it, up to the next control code,
+  were output as characters.
+
+Text extraction, the source map and the row inventory share one scanner. A
+non-inline frame starts with `0x001c, class, L`, occupies at least seven words
+and ends with `L, 0, class, 0x001f` within the text segment. Its contents cannot
+start another run or inline segment. This includes unknown classes. An invalid
+outer frame does not authorize a length-based skip. Class `0x0001` follows the
+separate inline rules above.
+
+For class `0x0010` with at least 13 words the scanner checks `w3=0`, a gapless
+sequence of tag, word count and that many values, and a final `0xffff, 0` before
+the footer. Only item boundaries are inspected for tags. The JSON flow event
+reports `rowHeaderValidation.status` as `structurallyValid` or
+`framedButUnverified`. The latter includes a `reason`. Both retain `rawWords`
+and `decoded:false`. A failed item check prevents layout from using the fields
+but preserves the entire frame and the text following it. Shorter frames carry
+no item-list verdict.
+
+The row samples in the original study below have this item structure. RFC 0007
+describes a single `0x008f` item with `L = w5 + 12` and a two-item form prefixed
+by `0x0020`. The run inventory covers the `0x008f`-first form. Geometry alone
+cannot establish that a later item belongs to a run. Here “table row record”
+describes the presence of a `0x008f` item. Its meaning remains unverified.
+
+Evidence. Of the generated samples below, 23 are to be submitted to
+OpenJTD/corpus. Until they are there, the pull request that added this section
+has Sample Catalogs with their text and settings. Made a second time from these
+Catalogs, with the public generator openjtd-specimens 0.58.1 and a differently
+dated Ichitaro 2026 executable, all 23 have the same `/DocumentText`, byte for
+byte. The rest, a private corpus and the other generated samples, is local to
+this record and cannot be rerun from here. The private corpus has 158 real-world
+documents with a reference PDF. "Controlled samples" below are generated
+documents made in sets. One setting is varied within a set; where more than that
+differs, the text says so:
+
+- Table row records: controlled samples, tables drawn in Ichitaro 2026 from
+  blank documents (summary-information version string `2026-8/Pro/Government`),
+  move one quantity through values around 29 and 31. In some sets another word
+  moves with it, without taking 29 or 31 itself. In the reference PDF the text
+  stays the same. The word-by-word reading loses or adds text at 29 or 31 only,
+  and this reading does not. The two values occurred as the record length, as
+  the item word count, as the left offset, as a rule length and as a gap length,
+  in records of 23 to 69 words and in horizontal and vertical text. Seventeen
+  sets show the loss at 29, twelve of them with exactly one setting changed, and
+  eleven show the added text at 31, eight of them with exactly one.
+- Records without a table row: controlled samples, paragraphs without a table in
+  which alignment, indent, tab stops, line spacing, base position and character
+  size make the record 22 to 33 words long. The word-by-word reading loses the
+  paragraph of the record and the next one at 29 words only, in five sets: two
+  change the number of tab stops, one removes each of four settings in turn, one
+  adds a character size, and one repeats the tab stops before another `0x001e`.
+  This reading matches the reference PDF in all 15 samples, as predicted before
+  they were made. These samples are all horizontal.
+- `0x001d` and `0x001f` as a value in records without a table row: controlled
+  samples with the paragraph indent in columns. In these samples the indents
+  asked for are stored as given in the second to fifth of the five words of the
+  `0x0026` item: the line start in the second, the line end in the third and the
+  fifth, and the first line in the fourth. When no first-line indent is asked
+  for, the fourth word holds the line start; no sample asks for both. Twelve
+  sets, five of them vertical, move one indent through three values around 29 or
+  31, in records of 17 and 23 words (in vertical text, 17 only). At 29 only, in
+  five sets, the word-by-word reading loses the paragraph of the record and the
+  next one. At 31 only, in seven sets, it adds the word after the `0x001f` as a
+  character: `*`, the tag of a tab stop item, or `!` or `#`, a neighboring
+  indent of 33 or 35. The text in the reference PDF stays the same, and this
+  reading matches it in all 36 samples, as predicted before they were made. The
+  sets cover the second to fifth words for both values, except the fifth word
+  before a printable word in vertical text, where no tab stop could be set.
+- Outside these samples, `0x001d` occurs as a value in records without a table
+  row only in two real-world documents, which are near-duplicates, in an item
+  other than `0x0026`; the reference has the text that this reading restores
+  there. `0x001f` occurs there as the length and as a value, but neither reading
+  prints anything after it.
+- In the 151 real-world documents and 439 generated samples that have such a
+  record and a reference PDF, no character that is not a space was found that
+  this reading drops and the reference has, or that it restores and the
+  reference lacks. In one document the count of one character was off by one,
+  because the output already has an extra copy elsewhere.
+- The reading does not look at the version string of the summary information.
+  The real-world documents have seven such strings; documents in which the two
+  readings differ and this one matches the reference exist for five of them. All
+  reference PDFs were exported by Ichitaro 2026.
+- Spaces have weaker evidence. When the item word count is `0x001f` and the next
+  word is `0x00a0`, the word-by-word reading put a no-break space before the
+  row's text. Controlled samples show that no space is printed there, for
+  records of 43 words with text after them in the row. Other no-break spaces,
+  one carriage return and the spaces inside restored text follow the same
+  reading without a controlled sample of their own, and the reference PDFs of
+  these documents have no space characters to compare them with. Line breaks are
+  restored in 12 real-world documents, and the reference breaks at every one
+  that can be compared; one break at an end of the text has nothing to compare
+  with. In three places of two documents the text before and after the break
+  stands in one row, in table cells with a vertical rule between them; elsewhere
+  it stands in different rows. In three documents the character positions alone
+  did not settle one break each; those three were checked by eye in the PDF.
+
+Limiting the skip to table row records would give the same text for every
+`/DocumentText` of the real-world documents, but two sheet bodies would still
+lose text.
+
+Output that changes with this reading: the document model has fewer control
+boundaries and no skipped-inline entries in `unknownObjects` from inside these
+records, also where the text stays the same, and a table candidate can be added
+where a skipped segment used to cover a row. Restored text is laid out by the
+existing line composition, which can join it to a neighboring line.
+
+Synthetic tests cover both values as the length, as the item word count and as a
+value, records with and without a table row, words that do not read as a list, a
+record that no text precedes, source spans, sheet content, and the words that
+are still read one by one: a change to each footer word, another record class
+and a text segment that ends inside the record.
+
+Unresolved: the meaning of the tags and values; in records without a table row,
+either value in an item other than `0x0026` (for `0x001d`, only the two
+documents above) or in an indent not given in columns, either value as an item
+word count or a tag, a `0x001f` before printable words other than the three
+above, a `0x001f` in the fifth word of the `0x0026` item before a printable word
+in vertical text, `0x001d` as the length in vertical text, and records with a
+length that no controlled sample has (other than 17 and 22 to 33 words; in
+vertical text, other than 17); the no-break spaces without a controlled sample;
+table row records shorter than 23 or longer than 69 words, which are skipped too
+but have no controlled sample (two generated samples of 19 words agree with the
+reference, and no other such record was found to lose or add text); words that
+match the framing by chance and are not such a record, which would be skipped as
+well (every record found reads as a list); and these records in frames,
+footnotes and headers, where none was found to do so.
 
 ## Preserved Pre-Separation Record
 
@@ -114,6 +326,11 @@ big-endian `u32` content length at byte 28, measured in UTF-16 units. Content
 starts at byte 32; the style section follows those declared units. This is the
 same boundary used by the DocumentText style-section parser.
 
+The body scanner, style diagnostics and sheet reader share the length field.
+A sheet query requires a complete named body in the chosen stream and returns
+an error for a truncated header or extent. Normal document recovery can still
+read the complete UTF-16 units available in a truncated body.
+
 Visible text can begin immediately at byte 32 without a `0x001f` marker. The
 controlled `PAGE 01` family and independent local `sample_macro` / `toolbox`
 documents expose this case. Treating the low header word as a raw-vs-record
@@ -122,7 +339,9 @@ enter text mode at the named segment's start and stop at its declared end,
 bounded by the available complete units. This also prevents style-tail marker
 bytes from becoming body text. Lengths use both words of the `u32` field.
 
-Streams without this named header retain marker-based recovery. Physical-file
+A verified QLST index can also bound a single body without a leading text
+marker. This case has synthetic coverage only. Other unbounded streams retain
+marker-based recovery. Physical-file
 embedded-fragment recovery cannot assume contiguous logical stream bytes, so
 it retains the existing bounded salvage scan rather than trusting a fragment's
 declared logical length to discard later recoverable text. Raw bytes remain
@@ -144,16 +363,26 @@ preserved skipped-inline text. Source ranges remain measured in UTF-16 units,
 so a supplementary character occupies two units. A pair cannot cross the
 declared text-segment boundary; malformed units retain boundary behavior.
 
-`SkippedInlineText` is not emitted in plain `cat` output. It is retained with its selector, decoded text, and raw UTF-16BE bytes, then lifted into the document model as an `UnknownObject` with source tag `0x001d`.
+Plain `cat` output omits `SkippedInlineText`. The model keeps its selector,
+decoded text and raw UTF-16BE bytes. Paired readings belong to the ruby.
+Other values remain `UnknownObject` entries with source tag `0x001d`.
 
-Skipped inline segments are preserved only when the matching `0x001E` terminator appears within 256 UTF-16 units after `0x001D`. If no bounded terminator is found, the parser leaves the region as ordinary control/text boundaries instead of consuming a large binary or formatting region as text. This is a preservation-first safety rule, not a final format interpretation.
+For an unframed `0x001D`, recovery still needs `0x001E` within 256 UTF-16
+units. In visible text, another framing word ends that search. Inside opaque
+metadata the original bounded salvage rule remains in effect. A longer
+skipped value needs the class-1 opener and the complete
+`0005 0000 0001 001F` footer after its terminator. A damaged visible class-1
+value stops at the next framing word or content boundary. The CLI labels it
+`truncated-inline` and the model does not assign a visible source span.
 
 Embedded fallback uses the same heuristic after locating raw `SsmgV.01` fragments. It is intentionally limited:
 
-- it runs only when named `/DocumentText` and supported `/JSCompDocument` paths are absent;
-- each fragment is bounded to the next `SsmgV.01` marker or 64 KiB;
-- implausible noise lines are dropped with a conservative character filter;
-- the document model records the source as `/EmbeddedDocumentText`.
+- Recovery requires the absence of a root body, a supported compressed container and nested sheet bodies.
+- Exact duplicates of cleaned fragments retain the first physical occurrence in source order.
+- Detection can stop at the first usable fragment.
+- Each fragment ends at the next `SsmgV.01` marker or 64 KiB, whichever comes first.
+- A character filter drops implausible noise lines.
+- The document model records the source as `/EmbeddedDocumentText`.
 
 ## Observed Font Size Sources
 
@@ -236,6 +465,45 @@ reading inside a validated named `TextV.01` segment. Both the token parser and
 source map retain the following pages. Unbounded marker-only input keeps its
 previous conservative stop behavior.
 
+A standalone `0x0010` between visible runs also preserves text mode within
+this extent. In two landscape documents the control occurs at eight physical
+line ends. Resuming there recovers 100 and 88 non-whitespace characters in
+reference PDF order. It remains a control in the map. This does not assign a
+break type or alter the boundaries of framed class `0x0010` records.
+
+Some older `SsmgV.01` streams place a `QLSTV.01` index at ID zero after
+multiple body parts. Use its UTF-16 lengths only when the terminal directory
+accounts for every 256-byte storage block exactly once and the IDs and
+lengths agree. The index itself must occupy contiguous blocks at the end.
+Read each body part in its declared block order, excluding local style tails
+and padding. If the header and terminal index agree but the allocation is
+incomplete, overlapping or out of bounds, the document reader reports an
+error. A marker inside an untrusted block cannot establish visible text.
+
+The scanner reads a split surrogate pair or delimited inline value as one
+token. `DocumentTextMap::logical_entries` retains the ordered physical
+ranges. The single-range map and source patcher cannot represent these
+tokens. Split metadata frames remain opaque. Style resolution still requires
+ordered, contiguous parts with valid tails. Layout profiles that rely on
+increasing physical offsets decline interleaved allocations.
+
+Independent synthetic checks for [#31](https://github.com/OpenJTD/rjtd/issues/31),
+[#32](https://github.com/OpenJTD/rjtd/issues/32) and
+[#33](https://github.com/OpenJTD/rjtd/issues/33) move the boundary through
+a ruby pair and a supplementary character, then permute storage blocks.
+They verify logical text and physical byte ranges. The original private
+documents were unavailable for comparison. Line and page breaks and the
+placement of ruby across lines remain separate rendering questions.
+
+Long documents saved by Ichitaro 2026 use the same layout. An index of up to 30
+body blocks fits in one storage block; a longer one spans several contiguous
+storage blocks and is read in the same way. The word after the last
+(length, ID) pair stays opaque. In the 69 private documents examined, which have
+2, 3, 5, 6, 8, 23, 30 to 33 and 100 body blocks, it was always between 0 and
+N - 1 for N body blocks, so an index with a larger value is rejected. Six of the
+69 are real-world documents; each has an index of one storage block and a last
+word of 0 or 1. Other block counts are assumed to use the same layout.
+
 Core inline map ranges include `0x001d`/`0x001e`. Model text ranges now exclude
 those wrappers when their length equals the complete visible UTF-16 string
 plus two units; malformed or non-contiguous inline strings have no guessed
@@ -307,8 +575,20 @@ existing candidate/fallback limits.
 
 `/LayoutBoxText` also contains length-delimited `TextV.01` blocks. Their bounded
 content is mapped in text mode from its beginning, including leading text and
-UTF-16 surrogate pairs. Only visible text/inline entries are projected;
-skipped inline annotations remain in the preserved raw stream.
+UTF-16 surrogate pairs. Only visible text and inline entries enter the
+body. Preserve skipped annotations in the raw stream. A complete grouped ruby
+record with both matching caches can paint the reading separately.
+
+For older physical rows, match complete references within each row against
+type-2 `/Frame` IDs, the `/LayoutBoxText` directory IDs and the `/LayoutBox`
+record count. A zero-length entry still owns its ID. Children inherit the
+parent page. Duplicate ownership, cycles, nesting beyond one level or
+inconsistent extents prevent this projection. Within `0x6668`, the
+`0x6004`, `0x6006` and `0x6009` properties supply candidate default size,
+insets and line gap respectively. Keep physical UTF-16 offsets into the
+original stream. Six local documents exercise per-page frame text counts
+and exact source slices. Wrapping, alignment, glyph metrics and exact
+positions remain provisional.
 
 A control-only block must not fall back to treating every printable control
 payload word as text. The first block of `054_font_size_paragraph_plus` contains
@@ -393,7 +673,7 @@ Synthetic tests cover:
 - unbounded inline starts do not consume the rest of a large control or binary region as `SkippedInlineText`;
 - `/JSCompDocument` payloads with `JustCompressedDocument` are decompressed when they match the observed `-lh5-` profile;
 - invalid synthetic compressed payloads fail clearly;
-- embedded `SsmgV.01` fragments are recovered when `/DocumentText` is absent.
+- a unique, complete sheet can supply a missing root body under the [sheet selection rules](../CLI-DIAGNOSTICS.md). Physical recovery runs only when no sheet candidate exists.
 
 ## Local Sample Results
 
@@ -627,9 +907,30 @@ and selector-`0x0082` annotation caches. The source base and annotation must
 agree with the model, and annotation font/scale overrides must be absent.
 For fullwidth kana fitting the measured base width, the renderer distributes
 the remaining width between cells, with half a gap at either edge. It retains
-`data-group-ruby-candidate` and decoded-false geometry. Other grouping records,
-font changes, scripts, long or non-kana annotations retain fallback; general
-ruby units, exact printer metrics and editing remain unresolved.
+`data-group-ruby-candidate` and decoded-false geometry.
+
+For horizontal fullwidth text with a uniform base size, a complete fixed84
+page plan and `0x0915` line marks, every group must fit in one saved line
+interval. The plain control requires one text event and at least two lines.
+Every nonfinal row must fill the calculated number of cells. The renderer
+estimates a cell from the body width and the number of whole default ems
+that fit. A group reserves the larger of the base cell count and half the
+reading count. On a continued line, spare width is shared between groups
+and ordinary characters. SVG specifies each glyph origin to keep pair
+kerning from shifting later cells. Layer positions use the same advances.
+The estimated body baseline is 7/8 em below the row top. Line pitch and
+page ownership still come from the source marks. These positions remain
+rendering candidates with `geometryDecoded:false`.
+
+The [OpenJTD corpus](https://github.com/OpenJTD/corpus/tree/main/samples/native)
+provides three JTD and Ichitaro PDF pairs. Counting body characters per
+line gives 40/40/1 for `rb15-fit-plain`, 39/40/2 for `rb15-half` and
+37/38/6 for `rb15-over`. The readings have five and seven kana over two
+base characters. The saved intervals reproduce these breaks. In a local
+PDF comparison, the largest differences in the extracted body and reading
+origins were below 0.27 pt horizontally and 0.02 pt vertically. This
+comparison covers these three pairs only. Other grouping records, mixed
+scripts and split pairs retain the fallback path.
 
 ## Bounded selected-page character spacing
 

@@ -1,4 +1,4 @@
-use super::super::DocumentTextSourceSpan;
+use super::super::{DocumentTextSourceSpan, RowHeaderValidation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentTextRowHeaderFixedFields {
@@ -124,6 +124,7 @@ impl DocumentTextRowHeaderPairClassification {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentTextRowHeaderRecord {
+    pub(super) validation: RowHeaderValidation,
     pub(super) source_span: DocumentTextSourceSpan,
     pub(super) total_len_words: u16,
     pub(super) fixed_fields: DocumentTextRowHeaderFixedFields,
@@ -135,8 +136,22 @@ pub struct DocumentTextRowHeaderRecord {
 }
 
 impl DocumentTextRowHeaderRecord {
+    /// Item-list evidence is independent of the legacy state/run projection.
+    pub fn validation(&self) -> RowHeaderValidation {
+        self.validation
+    }
+
     pub fn source_span(&self) -> DocumentTextSourceSpan {
         self.source_span
+    }
+
+    /// A complete run geometry may coincide by chance with the fields of
+    /// a second item. Require the sole 008f item to cover the variable part.
+    pub fn has_single_run_item(&self) -> bool {
+        self.validation() == RowHeaderValidation::StructurallyValid
+            && self.fixed_fields.subtype() == 0x008f
+            && self.fixed_fields.w5() >= 3
+            && usize::from(self.fixed_fields.w5()) + 12 == usize::from(self.total_len_words)
     }
 
     pub fn total_len_words(&self) -> u16 {

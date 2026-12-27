@@ -11,6 +11,13 @@ use crate::{DocumentTextFlow, text_by_utf16_units};
 pub(super) type NativeSourceTextRun<'a> = (usize, usize, TextSourceSpan, &'a str);
 
 pub(super) fn native_page_source_runs(document: &Document) -> Option<Vec<NativeSourceTextRun<'_>>> {
+    source_runs(document, false)
+}
+
+pub(super) fn source_runs(
+    document: &Document,
+    allow_ruby: bool,
+) -> Option<Vec<NativeSourceTextRun<'_>>> {
     let mut runs = Vec::new();
     for (paragraph_index, block) in document.blocks().iter().enumerate() {
         let Block::Paragraph(paragraph) = block else {
@@ -18,12 +25,14 @@ pub(super) fn native_page_source_runs(document: &Document) -> Option<Vec<NativeS
         };
         let mut offset = 0;
         for inline in paragraph.inlines() {
-            let Inline::Text(run) = inline else {
-                return None;
+            let (text, span) = match inline {
+                Inline::Text(run) => (run.text(), run.source_span()?),
+                Inline::Ruby(ruby) if allow_ruby => (ruby.base_text(), ruby.base_source_span()?),
+                _ => return None,
             };
-            let span = native_visible_text_span(document, run.text(), run.source_span()?)?;
-            runs.push((paragraph_index, offset, span, run.text()));
-            offset += run.text().chars().count();
+            let span = native_visible_text_span(document, text, span)?;
+            runs.push((paragraph_index, offset, span, text));
+            offset += text.chars().count();
         }
     }
     if runs
@@ -69,14 +78,28 @@ pub(super) fn native_page_source_line_range(
     interval: &ShanaiLanLineMarkInterval,
     runs: &[NativeSourceTextRun<'_>],
 ) -> Option<NativeSourceLineRange> {
+    let (paragraph, chars) = source_char_range(interval.unit_start..interval.unit_end, runs)?;
+    Some(NativeSourceLineRange {
+        source_units: (interval.unit_start, interval.unit_end),
+        record: interval.record_index,
+        paragraph,
+        start: chars.start,
+        end: chars.end,
+    })
+}
+
+pub(super) fn source_char_range(
+    units: std::ops::Range<usize>,
+    runs: &[NativeSourceTextRun<'_>],
+) -> Option<(Option<usize>, std::ops::Range<usize>)> {
     let mut range: Option<(usize, usize, usize)> = None;
-    let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= interval.unit_start);
+    let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= units.start);
     for (paragraph, offset, span, text) in runs[first_run..]
         .iter()
-        .take_while(|(_, _, span, _)| span.unit_start() < interval.unit_end)
+        .take_while(|(_, _, span, _)| span.unit_start() < units.end)
     {
-        let from = span.unit_start().max(interval.unit_start);
-        let to = span.unit_end().min(interval.unit_end);
+        let from = span.unit_start().max(units.start);
+        let to = span.unit_end().min(units.end);
         if from >= to {
             continue;
         }
@@ -94,13 +117,7 @@ pub(super) fn native_page_source_line_range(
     let (paragraph, start, end) = range.map_or((None, 0, 0), |(paragraph, start, end)| {
         (Some(paragraph), start, end)
     });
-    Some(NativeSourceLineRange {
-        source_units: (interval.unit_start, interval.unit_end),
-        record: interval.record_index,
-        paragraph,
-        start,
-        end,
-    })
+    Some((paragraph, start..end))
 }
 
 pub(super) fn char_offset_at_utf16_unit(text: &str, offset: usize) -> Option<usize> {

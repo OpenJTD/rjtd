@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rjtd_core::Error;
 use rjtd_core::container::read_cfb_stream;
-use rjtd_core::document_text::{map_document_text, read_document_text_payload};
+use rjtd_core::document_text::read_document_text_payload;
 use rjtd_core::document_text_position::read_document_text_position_tables;
 use rjtd_core::layout_mark::{read_page_mark, read_paper_mark};
 use rjtd_core::style_stream::{
@@ -58,7 +58,7 @@ pub(crate) fn run_text_position_count_context(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in table.text_count_entries() {
         let start = entry.start_offset() as usize;
@@ -87,7 +87,7 @@ pub(crate) fn run_text_position_count_tail_context(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in table.text_count_entries() {
         let raw = entry.raw();
@@ -301,7 +301,7 @@ pub(crate) fn run_text_position_count_tail_delta_scan(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for delta in 0..=64usize {
         let mut endpoints = 0usize;
@@ -357,7 +357,7 @@ pub(crate) fn run_text_position_count_tail_delta_groups(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let mut groups: TailDeltaGroups = BTreeMap::new();
 
     for entry in table.text_count_entries() {
@@ -417,7 +417,7 @@ pub(crate) fn run_text_position_count_tail_row_deltas(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document_units = map
         .entries()
         .last()
@@ -478,7 +478,7 @@ pub(crate) fn run_text_position_count_tail_row_context(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in table.text_count_entries() {
         let raw = entry.raw();
@@ -523,7 +523,7 @@ pub(crate) fn run_text_position_count_tail_field_roles(
     let path = required_path(args.next(), "text-position-count-tail-field-roles")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document_units = map
         .entries()
         .last()
@@ -598,7 +598,7 @@ pub(crate) fn run_text_position_count_range_preview(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in table.text_count_entries() {
         let raw = entry.raw();
@@ -634,7 +634,7 @@ pub(crate) fn run_text_position_count_range_boundaries(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for entry in table.text_count_entries() {
         let raw = entry.raw();
@@ -674,7 +674,7 @@ pub(crate) fn run_text_position_count_control_ranges(
     if table.text_count_entries().is_empty() {
         return Err("DocumentTextPositionTables missing TCntV.01 count entries".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let ranges = build_control_delimited_ranges(map.entries(), filter);
 
     for entry in table.text_count_entries() {
@@ -801,7 +801,7 @@ pub(crate) fn run_text_position_style_context(
     let path = required_path(args.next(), "text-position-style-context")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let (position_status, table) = match read_document_text_position_tables(&bytes) {
         Ok(table) => ("ok".to_string(), Some(table)),
         Err(Error::NotFound(_)) => ("missing".to_string(), None),

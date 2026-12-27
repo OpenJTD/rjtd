@@ -208,3 +208,54 @@ fn document_view_style_groups_command_ignores_ungrouped_records() {
         "summary\tstatus=ok\tstream-bytes=20\trecords=4\tgroups=0\tgroup-records=0\n"
     );
 }
+
+#[test]
+fn paragraph_diagnostics_and_json_share_bounded_record_evidence() {
+    let header = [
+        28u16, 16, 17, 0, 38, 5, 1, 29, 0, 31, 0, 65535, 0, 17, 0, 16, 31,
+    ];
+    let mut body = vec![28, 16, 13, 0, 143, 29, 31, 65535, 0, 13, 0, 16, 31];
+    body.extend(header);
+    body.extend("A𠮷B".encode_utf16());
+    let mut bytes = b"SsmgV.01".to_vec();
+    bytes.resize(20, 0);
+    bytes.extend(b"TextV.01");
+    bytes.extend((body.len() as u32).to_be_bytes());
+    bytes.extend(
+        body.into_iter()
+            .chain([88, 89])
+            .chain(header)
+            .flat_map(u16::to_be_bytes),
+    );
+    let path = document_text_path(&bytes);
+    let style = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("paragraph-style-records")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let json = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("export")
+        .arg(&path)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(
+        style.status.success(),
+        "{}",
+        String::from_utf8_lossy(&style.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(style.stdout).unwrap(),
+        "record\t0\tword=29\tw6=0x0001\tw7=29\tw8=0x0000\tw10=0x0000\ttext=A𠮷B\nsummary\trecords=1\tdecoded=false\n"
+    );
+    assert!(
+        json.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let json = String::from_utf8(json.stdout).unwrap();
+    assert_eq!(json.matches("\"rowHeaderValidation\":").count(), 2);
+    assert!(json.contains(r#""rowHeaderValidation":{"status":"structurallyValid"}"#));
+    assert!(json.contains(r#""rowHeaderValidation":{"status":"framedButUnverified","reason":"item-count-overrun"},"rawWords":[28,16,13,0,143,29,31,65535,0,13,0,16,31],"decoded":false"#));
+}

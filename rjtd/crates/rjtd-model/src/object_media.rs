@@ -1,3 +1,5 @@
+mod dib;
+pub(crate) use dib::EmbeddedDib;
 #[cfg(feature = "rendering")]
 mod diagnostics;
 mod native_equation;

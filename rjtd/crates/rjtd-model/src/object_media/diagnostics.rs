@@ -37,7 +37,7 @@ pub(crate) struct EmbeddingFrameDiagnostic<'a> {
 }
 
 pub(crate) fn page_overlay_images_json(core: &DocumentCore) -> String {
-    let mut diagnostics = image_payload_overlay_diagnostics_json(&core.document);
+    let mut diagnostics = image_payload_overlay_diagnostics_json(core);
     diagnostics.extend(fdm_image_overlay_diagnostics_json(&core.document));
     if diagnostics.is_empty() {
         return "{\"behind\":[],\"front\":[],\"imageCount\":0}".to_string();
@@ -50,8 +50,8 @@ pub(crate) fn page_overlay_images_json(core: &DocumentCore) -> String {
     )
 }
 
-pub(crate) fn image_payload_overlay_diagnostics_json(document: &Document) -> Vec<String> {
-    image_payload_diagnostics(document)
+pub(crate) fn image_payload_overlay_diagnostics_json(core: &DocumentCore) -> Vec<String> {
+    image_payload_diagnostics(core)
         .into_iter()
         .map(|diagnostic| {
             let mut output = String::new();
@@ -439,9 +439,13 @@ pub(crate) fn image_payload_render_promotion_blocked_reason(
     }
 }
 
-pub(crate) fn image_payload_diagnostics(document: &Document) -> Vec<ImagePayloadDiagnostic<'_>> {
+pub(crate) fn image_payload_diagnostics(core: &DocumentCore) -> Vec<ImagePayloadDiagnostic<'_>> {
+    let document = &core.document;
     let mut diagnostics = Vec::new();
     for (candidate_index, candidate) in document.object_stream_candidates().iter().enumerate() {
+        if core.recorded_picture_stream(candidate_index) {
+            continue;
+        }
         for (payload_index, span) in candidate.image_payload_spans().iter().enumerate() {
             if svg_embeddable_image_payload(span) {
                 diagnostics.push(ImagePayloadDiagnostic {
@@ -572,6 +576,7 @@ pub(crate) fn push_page_layer_visual_list_diagnostic_json(
     output: &mut String,
     layout: PageLayout,
     diagnostic: VisualListDiagnostic<'_>,
+    renderable: bool,
 ) {
     output.push_str("{\"type\":\"visualListRasterDiagnostic\",\"bbox\":");
     output.push_str(&format!(
@@ -579,7 +584,8 @@ pub(crate) fn push_page_layer_visual_list_diagnostic_json(
         layout.width_px(),
         layout.height_px()
     ));
-    output.push_str(",\"source\":\"objectStreamCandidate\",\"projectionKind\":\"visualListRasterProjection\",\"decoded\":false,\"geometryDecoded\":false,\"placementProven\":true,\"renderable\":true");
+    output.push_str(",\"source\":\"objectStreamCandidate\",\"projectionKind\":\"visualListRasterProjection\",\"decoded\":false,\"geometryDecoded\":false,\"placementProven\":true,\"renderable\":");
+    output.push_str(if renderable { "true" } else { "false" });
     output.push_str(",\"sourcePath\":");
     output.push_str(&json_string(diagnostic.candidate.path()));
     output.push_str(",\"objectCandidateIndex\":");

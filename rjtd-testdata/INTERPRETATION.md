@@ -94,14 +94,14 @@ target/debug/examples/fuzz_interpretation document /path/to/input.jtd
 target/debug/examples/fuzz_interpretation document-text /path/to/stream.bin
 ```
 
-The Python runner uses four public synthetic seeds (mini/regular CFB and two text
-streams), six fixed boundary inputs
-and a reproducible mutation sequence for each seed. Each input gets its own
+The Python runner uses five public synthetic seeds (mini/regular CFB and three text
+streams), six fixed boundary inputs and a reproducible mutation sequence for each
+seed. The row-frame seed includes embedded markers, a cell and an excessive item count. Each input gets its own
 process timeout. Generated CFB seeds are replayed and must be byte-identical;
 storage timestamps are excluded from these seeds. `--root` and `--revision` allow
 a recorded physical source snapshot. Parsing is capped at 128 KiB input and 256 KiB total decompressed
 and stream bytes, with additional record/image limits. Text-map targets assert
-ordered, bounded byte/UTF-16 ranges and agreement with extracted text. Rendering
+ordered, bounded byte/UTF-16 ranges, record boundaries and agreement with extracted text. Rendering
 and fonts are not initialized. Accepted document inputs also check original-byte
 retention and bounded directory-ID reads; eligible ASCII patches must reparse and
 preserve every byte outside their physical patch ranges. This smoke check is not coverage-guided fuzzing,

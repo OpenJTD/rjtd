@@ -175,60 +175,40 @@ pub(crate) struct DocumentTextModelBuilder {
     pub(crate) unknown_objects: Vec<UnknownObject>,
     pub(crate) text_control_boundaries: Vec<TextControlBoundary>,
     pub(crate) can_merge_current_text_run: bool,
-    pub(crate) pending_ruby_base_inline_index: Option<usize>,
+    pub(crate) pending_ruby: Option<(usize, u16)>,
 }
 
 impl DocumentTextModelBuilder {
-    pub(crate) fn push_text_run(&mut self, text: &str) {
-        self.push_text_run_with_span(text, None);
-    }
-
-    pub(crate) fn push_text_run_with_span(
-        &mut self,
-        text: &str,
-        source_span: Option<TextSourceSpan>,
-    ) {
-        self.pending_ruby_base_inline_index = None;
+    pub(crate) fn push_text_run(&mut self, text: &str, source_span: Option<TextSourceSpan>) {
+        self.pending_ruby = None;
         self.push_text(text, ModelTextSource::TextRun, source_span);
     }
 
-    pub(crate) fn push_inline_text(&mut self, segment: &InlineTextSegment) {
-        self.push_inline_text_with_span(segment, None);
-    }
-
-    pub(crate) fn push_inline_text_with_span(
+    pub(crate) fn push_inline_text(
         &mut self,
         segment: &InlineTextSegment,
         source_span: Option<TextSourceSpan>,
     ) {
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
         let previous_block_count = self.blocks.len();
         let previous_inline_count = self.current_inlines.len();
 
         self.push_text(segment.text(), ModelTextSource::Inline, source_span);
 
-        if segment.selector() == DOCUMENT_TEXT_RUBY_BASE_SELECTOR
+        if let Some(reading) = segment.ruby_annotation_selector()
             && previous_block_count == self.blocks.len()
             && self.current_inlines.len() == previous_inline_count + 1
         {
-            self.pending_ruby_base_inline_index = Some(previous_inline_count);
+            self.pending_ruby = Some((previous_inline_count, reading));
         }
     }
 
     pub(crate) fn push_skipped_inline(&mut self, segment: &SkippedInlineTextSegment) {
-        self.push_skipped_inline_with_span(segment, None);
-    }
-
-    pub(crate) fn push_skipped_inline_with_span(
-        &mut self,
-        segment: &SkippedInlineTextSegment,
-        _source_span: Option<TextSourceSpan>,
-    ) {
         if self.promote_ruby_annotation(segment) {
             return;
         }
 
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
         self.unknown_objects
             .push(unknown_object_from_skipped_inline(segment));
         self.can_merge_current_text_run = false;
@@ -276,7 +256,7 @@ impl DocumentTextModelBuilder {
     pub(crate) fn flush_paragraph(&mut self) {
         if self.current_inlines.is_empty() {
             self.can_merge_current_text_run = false;
-            self.pending_ruby_base_inline_index = None;
+            self.pending_ruby = None;
             return;
         }
 
@@ -284,7 +264,7 @@ impl DocumentTextModelBuilder {
         self.blocks
             .push(Block::Paragraph(Paragraph::new(inlines, None)));
         self.can_merge_current_text_run = false;
-        self.pending_ruby_base_inline_index = None;
+        self.pending_ruby = None;
     }
 
     pub(crate) fn push_text_part(
@@ -312,13 +292,12 @@ impl DocumentTextModelBuilder {
     }
 
     pub(crate) fn promote_ruby_annotation(&mut self, segment: &SkippedInlineTextSegment) -> bool {
-        if segment.selector() != Some(DOCUMENT_TEXT_RUBY_TEXT_SELECTOR) {
-            return false;
-        }
-
-        let Some(index) = self.pending_ruby_base_inline_index.take() else {
+        let Some((index, reading)) = self.pending_ruby.take() else {
             return false;
         };
+        if segment.selector() != Some(reading) || segment.text().is_empty() {
+            return false;
+        }
 
         let Some(inline) = self.current_inlines.get_mut(index) else {
             return false;
@@ -332,7 +311,7 @@ impl DocumentTextModelBuilder {
         let mut annotation = RubyAnnotation::new(
             base_text,
             segment.text(),
-            DOCUMENT_TEXT_RUBY_TEXT_SELECTOR,
+            reading,
             unknown_object_from_skipped_inline(segment),
         );
         annotation.base_source_span = base_run.source_span.take();
@@ -716,13 +695,56 @@ pub(crate) fn png_payload_end(stream: &[u8], offset: usize) -> Option<usize> {
     None
 }
 
+// GIF uses length-prefixed data sub-blocks. A 0x3b inside a palette,
+// extension or compressed image is ordinary data, not a trailer.
+pub(crate) fn gif_payload_extent(data: &[u8]) -> Option<(usize, usize)> {
+    let size = gif_payload_dimensions(data)?;
+    fn table_size(packed: u8) -> usize {
+        if packed & 0x80 == 0 {
+            0
+        } else {
+            6usize << (packed & 7)
+        }
+    }
+    let mut rest = data.get(13 + table_size(*data.get(10)?)..)?;
+    let mut images = 0;
+    loop {
+        match rest.first()? {
+            0x3b if images > 0 => return Some((data.len() - rest.len() + 1, images)),
+            0x21 => rest = rest.get(2..)?,
+            0x2c => {
+                let (descriptor, following) = rest.split_at_checked(10)?;
+                let width = u32::from(read_le16_at(descriptor, 5)?);
+                let height = u32::from(read_le16_at(descriptor, 7)?);
+                if width == 0
+                    || height == 0
+                    || u32::from(read_le16_at(descriptor, 1)?) + width > size.width()
+                    || u32::from(read_le16_at(descriptor, 3)?) + height > size.height()
+                {
+                    return None;
+                }
+                let (&code, blocks) = following.get(table_size(descriptor[9])..)?.split_first()?;
+                if !(2..=8).contains(&code) || *blocks.first()? == 0 {
+                    return None;
+                }
+                images += 1;
+                rest = blocks;
+            }
+            _ => return None,
+        }
+        loop {
+            let (&len, bytes) = rest.split_first()?;
+            rest = bytes.get(usize::from(len)..)?;
+            if len == 0 {
+                break;
+            }
+        }
+    }
+}
+
 pub(crate) fn gif_payload_end(stream: &[u8], offset: usize) -> Option<usize> {
-    let search_start = offset.checked_add(6)?;
-    stream
-        .get(search_start..)?
-        .iter()
-        .position(|byte| *byte == 0x3b)
-        .map(|relative| search_start + relative + 1)
+    let (len, _) = gif_payload_extent(stream.get(offset..)?)?;
+    offset.checked_add(len)
 }
 
 pub(crate) fn bmp_payload_end(stream: &[u8], offset: usize) -> Option<usize> {

@@ -64,58 +64,6 @@ impl PdfMediaBox {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Copy)]
-struct LocalReferencePdfKnownDivergence {
-    expected_reference_page_count: usize,
-    expected_output_page_count: usize,
-    page_count_reason: &'static str,
-    media_box_divergence: Option<LocalReferencePdfKnownMediaBoxDivergence>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl LocalReferencePdfKnownDivergence {
-    const fn pagination(
-        expected_reference_page_count: usize,
-        expected_output_page_count: usize,
-    ) -> Self {
-        Self {
-            expected_reference_page_count,
-            expected_output_page_count,
-            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
-            media_box_divergence: None,
-        }
-    }
-
-    const fn pagination_with_media_box(
-        expected_reference_page_count: usize,
-        expected_output_page_count: usize,
-        media_box_divergence: LocalReferencePdfKnownMediaBoxDivergence,
-    ) -> Self {
-        Self {
-            expected_reference_page_count,
-            expected_output_page_count,
-            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
-            media_box_divergence: Some(media_box_divergence),
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Copy)]
-struct LocalReferencePdfKnownMediaBoxDivergence {
-    expected_reference_media_box: PdfMediaBox,
-    expected_output_media_box: PdfMediaBox,
-    reason: &'static str,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE: &str =
-    "fallback-pagination-diverges-from-reference";
-#[cfg(not(target_arch = "wasm32"))]
-const LOCAL_REFERENCE_PAPER_ORIENTATION_SOURCE_DECODE_UNPROVEN: &str =
-    "paper-orientation-source-decode-unproven";
-
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 struct PngRatioRegionCheck {
@@ -500,7 +448,7 @@ fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
-    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    use crate::pdf::convert::prepare_pdf_text;
     use crate::pdf::fonts::create_fontdb;
     let options = usvg::Options {
         fontdb: std::sync::Arc::new(create_fontdb()),
@@ -508,7 +456,7 @@ fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
     };
     // Exercise escaping, a surrounding transform, skew, color and distinct IDs.
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><g transform="translate(7 3)"><text x="10" y="30" font-family="sans-serif" font-size="20" fill="#cc0000" stroke="#cc0000" stroke-width="0.5" stroke-linejoin="round" transform="matrix(1 0 -0.25 1 7.5 0)" id="run" data-bold-paint-candidate="true">B&amp;D</text><text x="10" y="60" font-family="sans-serif" font-size="20" fill="#111111" stroke="#111111" stroke-width="0.5" id="second" data-bold-paint-candidate="true">X</text></g></svg>"##;
-    let resolved = outline_synthetic_bold_strokes(svg, &options).unwrap();
+    let resolved = prepare_pdf_text(svg, &options).unwrap();
     let tree = usvg::Tree::from_str(&resolved, &options).unwrap();
     let original = usvg::Tree::from_str(svg, &options).unwrap();
     for id in ["run", "second"] {
@@ -549,11 +497,61 @@ fn synthetic_bold_pdf_keeps_one_selectable_copy_and_vector_stroke() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn pdf_text_keeps_halfwidth_kana_and_spacing_marks_in_distinct_chunks() {
+    use crate::pdf::convert::prepare_pdf_text;
+    let options = usvg::Options {
+        fontdb: std::sync::Arc::new(crate::pdf::fonts::create_fontdb()),
+        ..Default::default()
+    };
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text id="run" x="10" y="30" font-family="sans-serif" font-size="12">ﾊﾟｲﾝ&amp;ﾋﾞｰﾙ</text></svg>"#;
+    let prepared = prepare_pdf_text(svg, &options).unwrap();
+    assert!(prepared.contains(r#"ﾊ<tspan y="30">ﾟ</tspan>ｲﾝ&amp;ﾋ<tspan y="30">ﾞ</tspan>ｰﾙ"#));
+    assert_eq!(prepare_pdf_text(&prepared, &options).unwrap(), prepared);
+    let tree = usvg::Tree::from_str(&prepared, &options).unwrap();
+    let Some(usvg::Node::Text(text)) = tree.node_by_id("run") else {
+        panic!("selectable kana text lost");
+    };
+    let chunks = text.chunks();
+    assert_eq!(
+        chunks.iter().map(|chunk| chunk.text()).collect::<Vec<_>>(),
+        ["ﾊ", "ﾟｲﾝ&ﾋ", "ﾞｰﾙ"]
+    );
+    assert!(
+        chunks[1..]
+            .iter()
+            .all(|chunk| chunk.x().is_none() && chunk.y() == Some(30.0))
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pdf_text_leaves_positioned_runs_and_other_marks_unchanged() {
+    use crate::pdf::convert::prepare_pdf_text;
+    let options = usvg::Options::default();
+    for run in [
+        r#"<text y="10" textLength="35">ﾋﾞ</text>"#,
+        r#"<text y="10" text-anchor="middle">ﾋﾞ</text>"#,
+        r#"<text y="10" writing-mode="vertical-rl">ﾋﾞ</text>"#,
+        r#"<text y="10" dx="1">ﾋﾞ</text>"#,
+        r#"<text y="10"><tspan>ﾋﾞ</tspan></text>"#,
+        r#"<text y="10 20">ﾋﾞ</text>"#,
+        r#"<text x="20">ﾋﾞ</text>"#,
+        r#"<text y="10">ﾞビAﾟﾊ</text>"#,
+    ] {
+        let svg = format!("<svg>{run}</svg>");
+        assert_eq!(prepare_pdf_text(&svg, &options).unwrap(), svg);
+    }
+    assert!(prepare_pdf_text(r#"<svg><text y="10"</text></svg>"#, &options).is_err());
+    assert!(prepare_pdf_text(r#"<svg><text y="10">ﾋﾞ</svg>"#, &options).is_err());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn bold_outline_preparation_leaves_unmarked_svg_text_unchanged() {
-    use crate::pdf::convert::outline_synthetic_bold_strokes;
+    use crate::pdf::convert::prepare_pdf_text;
     let svg = r#"<svg width="100" height="80"><text x="1" y="20" fill="red" stroke="blue">ordinary &amp; outlined</text></svg>"#;
     assert_eq!(
-        outline_synthetic_bold_strokes(svg, &usvg::Options::default()).unwrap(),
+        prepare_pdf_text(svg, &usvg::Options::default()).unwrap(),
         svg
     );
 }
@@ -1411,30 +1409,17 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
             };
             let reference_page_count = pdf_page_object_count(&reference_pdf);
             let output_page_count = pdf_page_object_count(&pdf);
-            let known_divergence = local_reference_known_divergence(stem);
             if reference_page_count == 0 {
                 failures.push(format!(
                     "{}: could not derive reference PDF page count",
                     reference_pdf_path.display()
                 ));
-            } else if let Some(divergence) = known_divergence {
-                if reference_page_count != divergence.expected_reference_page_count
-                    || output_page_count != divergence.expected_output_page_count
-                {
-                    failures.push(format!(
-                            "{}: known PDF page-count divergence lock changed ({reason}); expected reference/output {expected_reference}/{expected_output}, got {reference_page_count}/{output_page_count}; refresh the rjtd-export known-divergence lock",
-                            pdf_path.display(),
-                            reason = divergence.page_count_reason,
-                            expected_reference = divergence.expected_reference_page_count,
-                            expected_output = divergence.expected_output_page_count
-                        ));
-                }
             } else if output_page_count != reference_page_count {
                 failures.push(format!(
-                        "{}: expected {reference_page_count} PDF page objects to match {}, got {output_page_count}",
-                        pdf_path.display(),
-                        reference_pdf_path.display()
-                    ));
+                    "{}: expected {reference_page_count} PDF page objects to match {}, got {output_page_count}",
+                    pdf_path.display(),
+                    reference_pdf_path.display()
+                ));
             }
 
             let reference_media_boxes = pdf_media_box_sizes(&reference_pdf);
@@ -1459,52 +1444,21 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
                     output_media_boxes.len()
                 ));
             }
-            if let Some(media_box_divergence) =
-                known_divergence.and_then(|divergence| divergence.media_box_divergence)
-            {
-                if !reference_media_box.close_to(media_box_divergence.expected_reference_media_box)
-                {
+            for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
+                let expected_media_box = reference_media_boxes
+                    .get(page_index)
+                    .copied()
+                    .unwrap_or(reference_media_box);
+                if !output_media_box.close_to(expected_media_box) {
                     failures.push(format!(
-                            "{}: known reference MediaBox divergence lock changed ({reason}); expected {:.3}x{:.3}, got {:.3}x{:.3}; refresh the rjtd-export known-divergence lock",
-                            reference_pdf_path.display(),
-                            media_box_divergence.expected_reference_media_box.width,
-                            media_box_divergence.expected_reference_media_box.height,
-                            reference_media_box.width,
-                            reference_media_box.height,
-                            reason = media_box_divergence.reason
-                        ));
-                }
-                for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
-                    if !output_media_box.close_to(media_box_divergence.expected_output_media_box) {
-                        failures.push(format!(
-                                "{}: known output page {} MediaBox divergence lock changed ({reason}); expected {:.3}x{:.3}, got {:.3}x{:.3}; refresh the rjtd-export known-divergence lock",
-                                pdf_path.display(),
-                                page_index + 1,
-                                media_box_divergence.expected_output_media_box.width,
-                                media_box_divergence.expected_output_media_box.height,
-                                output_media_box.width,
-                                output_media_box.height,
-                                reason = media_box_divergence.reason
-                            ));
-                    }
-                }
-            } else {
-                for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
-                    let expected_media_box = reference_media_boxes
-                        .get(page_index)
-                        .copied()
-                        .unwrap_or(reference_media_box);
-                    if !output_media_box.close_to(expected_media_box) {
-                        failures.push(format!(
-                                "{}: page {} MediaBox {:.3}x{:.3} does not match trusted reference {:.3}x{:.3}",
-                                pdf_path.display(),
-                                page_index + 1,
-                                output_media_box.width,
-                                output_media_box.height,
-                                expected_media_box.width,
-                                expected_media_box.height
-                            ));
-                    }
+                        "{}: page {} MediaBox {:.3}x{:.3} does not match trusted reference {:.3}x{:.3}",
+                        pdf_path.display(),
+                        page_index + 1,
+                        output_media_box.width,
+                        output_media_box.height,
+                        expected_media_box.width,
+                        expected_media_box.height
+                    ));
                 }
             }
         }
@@ -1648,92 +1602,6 @@ fn local_reference_pdf_page_count_is_trusted(stem: &str) -> bool {
     stem != "46"
 }
 
-fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnownDivergence> {
-    const SEMINAR2004_REFERENCE_LANDSCAPE: PdfMediaBox = PdfMediaBox {
-        width: 841.890,
-        height: 595.276,
-    };
-    const SEMINAR2004_OUTPUT_PORTRAIT: PdfMediaBox = PdfMediaBox {
-        width: 595.275,
-        height: 841.875,
-    };
-    const SEMINAR2004_MEDIA_BOX_DIVERGENCE: LocalReferencePdfKnownMediaBoxDivergence =
-        LocalReferencePdfKnownMediaBoxDivergence {
-            expected_reference_media_box: SEMINAR2004_REFERENCE_LANDSCAPE,
-            expected_output_media_box: SEMINAR2004_OUTPUT_PORTRAIT,
-            reason: LOCAL_REFERENCE_PAPER_ORIENTATION_SOURCE_DECODE_UNPROVEN,
-        };
-    const KNOWN_DIVERGENCES: &[(&str, LocalReferencePdfKnownDivergence)] = &[
-        (
-            "ichitaro-20030316043238-success-001-success_data-iwata_file",
-            LocalReferencePdfKnownDivergence::pagination(13, 24),
-        ),
-        (
-            "ichitaro-20030316045013-success-002-success_data-resume",
-            LocalReferencePdfKnownDivergence::pagination(3, 6),
-        ),
-        (
-            "ichitaro-20030415170937-success-001-success_data-fujimoto_file",
-            LocalReferencePdfKnownDivergence::pagination(3, 1),
-        ),
-        (
-            "ichitaro-20030422193925-success-003-success_data-christmas_2001",
-            LocalReferencePdfKnownDivergence::pagination(1, 2),
-        ),
-        (
-            "ichitaro-20030422194039-success-003-success_data-syokuhin",
-            LocalReferencePdfKnownDivergence::pagination(1, 26),
-        ),
-        (
-            "ichitaro-20030422210439-success-002-success_data-natsu",
-            LocalReferencePdfKnownDivergence::pagination(2, 1),
-        ),
-        (
-            "ichitaro-20030706234132-success-004-success_data-asobinin_24",
-            LocalReferencePdfKnownDivergence::pagination(1, 2),
-        ),
-        (
-            "ichitaro-20041103142937-seminar2004-part2_1-img-shortcutkey1",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                4,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
-            "ichitaro-20041103143104-seminar2004-part2_2-img-shortcutkey2",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                4,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
-            "ichitaro-20050214114830-seminar2004-part2_3-img-toolbox",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                2,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
-            "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                3,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-    ];
-
-    // These trusted local reference PDFs expose source semantics the current
-    // fallback renderer has not decoded yet. Keep exact counts locked so a
-    // regenerated artifact or replaced reference must refresh this evidence.
-    KNOWN_DIVERGENCES
-        .iter()
-        .find_map(|(known_stem, divergence)| (*known_stem == stem).then_some(*divergence))
-}
-
 fn pdf_page_object_count(pdf: &[u8]) -> usize {
     // Reference captures vary in name-token whitespace (`/Type /Page\n` from
     // this exporter, `/Type/Page` from external capture tools), so count
@@ -1866,6 +1734,48 @@ fn exports_text_control_boundaries_to_json() {
         )
     );
     assert!(json.contains("\"decoded\":false"));
+}
+
+#[test]
+fn visible_model_text_preserves_empty_paragraphs_and_skips_unknown_objects() {
+    let p = Paragraph::new(
+        vec![
+            Inline::Text(TextRun::new(" A", None)),
+            Inline::Unknown(UnknownObject::new(UnknownRecordKind::new(Some(7)), vec![1])),
+            Inline::Text(TextRun::new("𠮷 ", None)),
+        ],
+        None,
+    );
+    let doc = Document::new(
+        Metadata::default(),
+        vec![
+            Block::Paragraph(p),
+            Block::Unknown(UnknownBlock::new(UnknownRecordKind::new(Some(8)), vec![2])),
+            Block::Paragraph(Paragraph::default()),
+        ],
+    );
+    assert_eq!(doc.plain_text(), " A𠮷 \n\n");
+    assert_eq!(to_plain_text(&doc), doc.plain_text());
+    assert_eq!(
+        rjtd_model::DocumentCore::from_document(doc.clone()).plain_text(),
+        doc.plain_text()
+    );
+    assert_eq!(
+        to_markdown(&doc),
+        " A𠮷 \n\n<!-- UnknownBlock preserved by rjtd -->\n\n\n\n"
+    );
+}
+
+#[test]
+fn html_keeps_below_ruby_and_escapes_both_strings() {
+    let source = UnknownObject::new(UnknownRecordKind::new(Some(0x001d)), vec![1]);
+    let ruby = RubyAnnotation::new("<字>", "よ&み", 0x888, source);
+    let para = Paragraph::new(vec![Inline::Ruby(ruby)], None);
+    let document = Document::new(Metadata::default(), vec![Block::Paragraph(para)]);
+    let html = to_html(&document);
+    assert!(html.contains("ruby-position:under"));
+    assert!(html.contains("&lt;字&gt;<rt>よ&amp;み</rt></ruby>"));
+    assert!(!html.contains("doc-footnote"));
 }
 
 #[test]

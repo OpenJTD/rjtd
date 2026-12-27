@@ -53,9 +53,44 @@ pub(crate) fn page_text_line_style_fragments(
     resolver: Option<&rjtd_core::document_text::DocumentTextStyleResolver>,
 ) -> Vec<PageLayerTextFragment> {
     let fragments = page_text_line_fragments(document, line);
+    if line
+        .recorded_column
+        .and_then(RecordedColumn::cell_pitch)
+        .is_some()
+    {
+        // An explicit manuscript grid has a pitch independent of the type
+        // size. Keep each origin and its exact editable source span together.
+        let mut cells = Vec::new();
+        for f in fragments {
+            let mut unit = f.source_span.as_ref().map(TextSourceSpan::unit_start);
+            for (i, ch) in f.text.chars().enumerate() {
+                let start = f.char_start + i;
+                let source_span =
+                    unit.map(|u| text_source_span_from_document_text_units(u, u + ch.len_utf16()));
+                unit = source_span.as_ref().map(TextSourceSpan::unit_end);
+                cells.push(PageLayerTextFragment {
+                    text: ch.to_string(),
+                    paragraph_index: f.paragraph_index,
+                    char_start: start,
+                    char_end: start + 1,
+                    source_span,
+                    ruby_annotation: None,
+                });
+            }
+        }
+        return cells;
+    }
     let Some(resolver) = resolver else {
         return fragments;
     };
+    resolved_style_fragments(document, fragments, resolver)
+}
+
+pub(crate) fn resolved_style_fragments(
+    document: &Document,
+    fragments: Vec<PageLayerTextFragment>,
+    resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
+) -> Vec<PageLayerTextFragment> {
     fragments
         .into_iter()
         .flat_map(|mut fragment| {
@@ -144,11 +179,7 @@ pub(crate) fn paragraph_line_fragments(
     for inline in paragraph.inlines() {
         let (text, source_span, ruby_annotation) = match inline {
             Inline::Text(run) => (run.text(), run.source_span(), None),
-            Inline::Ruby(ruby) => (
-                ruby.base_text(),
-                ruby.base_source_span(),
-                Some(ruby.annotation_text()),
-            ),
+            Inline::Ruby(ruby) => (ruby.base_text(), ruby.base_source_span(), Some(ruby)),
             Inline::Unknown(_) => ("", None, None),
         };
         let inline_len = text.chars().count();
@@ -168,7 +199,11 @@ pub(crate) fn paragraph_line_fragments(
             && overlap_start == inline_start
             && overlap_end == inline_end
         {
-            ruby_annotation.map(str::to_string)
+            ruby_annotation.map(|ruby| PageRuby {
+                text: ruby.annotation_text().to_owned(),
+                selector: ruby.annotation_selector(),
+                below: ruby.below_base_candidate(),
+            })
         } else {
             None
         };
@@ -188,6 +223,103 @@ pub(crate) fn paragraph_line_fragments(
 
 pub(crate) fn text_by_char_range(text: &str, start: usize, end: usize) -> String {
     text.chars().skip(start).take(end - start).collect()
+}
+
+/// Physical rows in the controlled fullwidth profile. The marks
+/// establish the breaks. Cell widths and justification remain estimates.
+#[derive(Clone, Copy)]
+pub(crate) struct FullwidthRow {
+    cell: f32,
+    gap: f32,
+    end: usize,
+    pub(crate) baseline_raise: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FullwidthRun {
+    pub(crate) width: f32,
+    pub(crate) advance: f32,
+    pub(crate) pitch: f32,
+    pub(crate) inset: f32,
+}
+
+impl FullwidthRow {
+    pub(crate) fn fit(
+        line: &PageTextLine,
+        layout: PageLayout,
+        font: f32,
+        fragments: &[PageLayerTextFragment],
+    ) -> Option<Self> {
+        let wraps = line.fullwidth_row_continues?;
+        let width = layout.body_width_px();
+        let cells = (width / font).floor();
+        if cells < 1.0 {
+            return None;
+        }
+        let cell = width / cells;
+        let mut used = 0.0;
+        let mut groups = 0;
+        for f in fragments {
+            used += Self::cells(f) * cell;
+            groups += if f.ruby_annotation.is_some() {
+                1
+            } else {
+                f.char_end - f.char_start
+            };
+        }
+        if used > width + 0.01 || groups == 0 {
+            return None;
+        }
+        // Distribute slack only between units on a continued row. A ruby
+        // group is a single unit even when the reading is much longer.
+        let gap = if wraps && groups > 1 {
+            ((width - used) / (groups - 1) as f32).clamp(0.0, cell)
+        } else {
+            0.0
+        };
+        Some(Self {
+            cell,
+            gap,
+            end: line.char_end,
+            // The reference baselines at two type sizes are about 7/8 em
+            // below the row top. The row bounds and pitch stay unchanged.
+            baseline_raise: font * 0.125,
+        })
+    }
+
+    fn cells(fragment: &PageLayerTextFragment) -> f32 {
+        let n = (fragment.char_end - fragment.char_start) as f32;
+        fragment
+            .ruby_annotation
+            .as_ref()
+            .map_or(n, |r| n.max(r.text.chars().count() as f32 * 0.5))
+    }
+
+    pub(crate) fn run(self, fragment: &PageLayerTextFragment) -> FullwidthRun {
+        let n = (fragment.char_end - fragment.char_start) as f32;
+        let ruby = fragment.ruby_annotation.is_some();
+        let width =
+            Self::cells(fragment) * self.cell + if ruby { 0.0 } else { (n - 1.0) * self.gap };
+        FullwidthRun {
+            width,
+            advance: width
+                + if fragment.char_end == self.end {
+                    0.0
+                } else {
+                    self.gap
+                },
+            pitch: if n > 1.0 {
+                (width - self.cell) / (n - 1.0)
+            } else {
+                self.cell
+            },
+            inset: if n == 1.0 {
+                (width - self.cell) * 0.5
+            } else {
+                0.0
+            },
+        }
+    }
 }
 
 pub(crate) fn text_width_px(layout: PageLayout, text: &str) -> f64 {
@@ -255,15 +387,6 @@ pub(crate) fn fallback_text_fill_color() -> &'static str {
     "#111111"
 }
 
-pub(crate) fn document_text_units(bytes: &[u8]) -> Vec<u16> {
-    bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-        .collect()
-}
-
 pub(crate) fn fallback_text_origin(layout: PageLayout, document: &Document) -> Option<(f32, f32)> {
     if !document_has_shanai_lan_fdm_command_evidence(document) {
         return None;
@@ -286,6 +409,9 @@ pub(crate) fn page_frame_text_placement(
     line_index: usize,
     line: &PageTextLine,
 ) -> Option<PageLayerTextPlacement> {
+    if let Some(slot) = line.recorded_slot {
+        return Some(slot.placement());
+    }
     let projection = page_frame_projection(document, layout, page_number)?;
     let title_frame = projection
         .shapes

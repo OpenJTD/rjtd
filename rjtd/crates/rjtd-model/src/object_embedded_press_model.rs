@@ -357,6 +357,7 @@ impl ObjectVisualListCandidate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectStreamCandidate {
+    pub(crate) dib: Option<EmbeddedDib>,
     pub(crate) path: String,
     pub(crate) size: usize,
     pub(crate) reasons: Vec<ObjectStreamCandidateReason>,
@@ -942,6 +943,7 @@ impl ObjectStreamCandidate {
         let path = path.into();
         let ownership_candidate = object_stream_ownership_candidate(&path);
         Self {
+            dib: None,
             path,
             size,
             reasons: evidence.reasons,

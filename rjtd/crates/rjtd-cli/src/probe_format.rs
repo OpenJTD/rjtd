@@ -8,9 +8,9 @@ pub(crate) fn format_row_cell_offsets(rows: &[TableLineHeaderRowSignal]) -> Stri
     }
     rows.iter()
         .map(|row| {
-            row.cell_offsets
+            row.cells
                 .iter()
-                .map(u16::to_string)
+                .map(|cell| cell.offset_units.to_string())
                 .collect::<Vec<_>>()
                 .join(",")
         })

@@ -18,6 +18,13 @@ impl TextSourceSpan {
         }
     }
 
+    pub(crate) fn inline_value_span(entry: &DocumentTextMapEntry) -> Option<Self> {
+        let span = Self::from_document_text_entry(entry);
+        let length = span.unit_end().checked_sub(span.unit_start())?;
+        (length == entry.text().encode_utf16().count().checked_add(2)?)
+            .then(|| span.subspan_by_units(1, length - 1))
+    }
+
     pub(crate) fn from_document_text_entry(entry: &DocumentTextMapEntry) -> Self {
         Self::new(
             entry.byte_start(),
@@ -89,6 +96,14 @@ pub enum TextCountRangeOverlapBasis {
 }
 
 impl TextCountRangeOverlapBasis {
+    /// Keep every UTF-16 word touched by a nonempty half-open source range.
+    pub(crate) fn unit_range(self, start: usize, end: usize) -> Option<std::ops::Range<usize>> {
+        (start < end).then(|| match self {
+            Self::Byte => start / 2..end.div_ceil(2),
+            Self::Unit => start..end,
+        })
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Byte => "byte",

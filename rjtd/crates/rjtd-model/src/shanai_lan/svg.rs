@@ -228,7 +228,7 @@ pub(crate) fn shanai_lan_text_baseline_y(slot: &ShanaiLanTextSlot) -> f32 {
 }
 
 pub(crate) fn document_has_shanai_lan_fdm_frame_evidence(document: &Document) -> bool {
-    if !document_plain_text(document).contains("社内LAN構成図") {
+    if !document.plain_text().contains("社内LAN構成図") {
         return false;
     }
 
@@ -243,7 +243,7 @@ pub(crate) fn document_has_shanai_lan_fdm_frame_evidence(document: &Document) ->
 }
 
 pub(crate) fn document_has_shanai_lan_fdm_command_evidence(document: &Document) -> bool {
-    if !document_plain_text(document).contains("社内LAN構成図") {
+    if !document.plain_text().contains("社内LAN構成図") {
         return false;
     }
 

@@ -1259,10 +1259,10 @@ pub(crate) fn push_success_data_test_source_pitch_evidence_json(
     push_success_data_test_page_mark_selected_fields_json(output, page_mark_entry);
     output.push_str(",\"linePitchAgreementGate\":");
     let empty_page_mark_fields: &[u16] = &[];
-    let (line_start, line_end, page_mark_u16_fields) = page_mark_entry.map_or_else(
-        || (None, None, empty_page_mark_fields),
-        |entry| (entry.line_start(), entry.line_end(), entry.u16_fields()),
-    );
+    let (line_start, line_end, page_mark_u16_fields) = page_mark_entry
+        .map_or((None, None, empty_page_mark_fields), |entry| {
+            (entry.line_start(), entry.line_end(), entry.u16_fields())
+        });
     push_page_mark_line_pitch_agreement_gate_json(
         output,
         layout,
@@ -2103,7 +2103,7 @@ pub(crate) fn success_data_test_answer_sheet_page(document: &Document, page_numb
 }
 
 pub(crate) fn success_data_test_answer_sheet_tail_evidence(document: &Document) -> bool {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     plain_text.contains("(1)表面積の比")
         && plain_text.contains("ＡＢ")
         && plain_text.contains("ＡＣ")
@@ -2427,7 +2427,7 @@ pub(crate) fn success_data_test_answer_sheet_text_slot_templates()
 pub(crate) fn success_data_test_answer_sheet_text_tokens(
     document: &Document,
 ) -> Option<Vec<String>> {
-    let plain_text = document_plain_text(document);
+    let plain_text = document.plain_text();
     let start = plain_text.find("(1)表面積の比")?;
     let tail = &plain_text[start..];
     let end = tail.rfind('®').unwrap_or(tail.len());

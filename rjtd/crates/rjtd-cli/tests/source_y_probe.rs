@@ -184,32 +184,34 @@ fn local_new_probe_compare_reports_table_flow_y_shift_when_available() {
     require_local_fixture(&down_1);
     require_local_fixture(&down_4);
 
+    // The 31-word row frame starts at unit 68. Unit 99 is the first cell frame.
+    // Both rows match whole LineMark records, separated by one other record.
     let down_1_stdout = compare_stdout(&baseline, &down_1);
     assert_contains(
         &down_1_stdout,
-        "table-flow-y-summary\tbaseRows=2\tcandidateRows=2\tbaseLineMarkRecords=2,4\tcandidateLineMarkRecords=3,5\tlineMarkRecordDelta=1\tuniformLineMarkRecordDelta=true\tbaseFirstRowSourceStart=99\tcandidateFirstRowSourceStart=100\tfirstRowSourceStartDelta=1",
+        "table-flow-y-summary\tbaseRows=2\tcandidateRows=2\tbaseLineMarkRecords=2,4\tcandidateLineMarkRecords=3,5\tlineMarkRecordDelta=1\tuniformLineMarkRecordDelta=true\tbaseFirstRowSourceStart=68\tcandidateFirstRowSourceStart=69\tfirstRowSourceStartDelta=1",
     );
     assert_contains(
         &down_1_stdout,
-        "table-flow-y-admission-summary\tbaseLineMarkRecordStride=2\tcandidateLineMarkRecordStride=2\tbaseExactSourceRangeMatchCount=0\tcandidateExactSourceRangeMatchCount=0\tbaseRowsExactAndContiguous=false\tcandidateRowsExactAndContiguous=false\tblocker=line-mark-rows-not-exact-source-boundaries",
+        "table-flow-y-admission-summary\tbaseLineMarkRecordStride=2\tcandidateLineMarkRecordStride=2\tbaseExactSourceRangeMatchCount=2\tcandidateExactSourceRangeMatchCount=2\tbaseRowsExactAndContiguous=false\tcandidateRowsExactAndContiguous=false\tblocker=line-mark-rows-not-contiguous",
     );
     assert_contains(
         &down_1_stdout,
-        "table-flow-y-hypothesis\tstrideCorrelationObserved=true\ttransformProven=false\trenderAdmissible=false\thypothesis=line-mark-record-stride-correlates-with-flow-y\tblockedReason=line-mark-rows-not-exact-source-boundaries",
+        "table-flow-y-hypothesis\tstrideCorrelationObserved=true\ttransformProven=false\trenderAdmissible=false\thypothesis=line-mark-record-stride-correlates-with-flow-y\tblockedReason=line-mark-rows-not-contiguous",
     );
 
     let down_4_stdout = compare_stdout(&baseline, &down_4);
     assert_contains(
         &down_4_stdout,
-        "table-flow-y-summary\tbaseRows=2\tcandidateRows=2\tbaseLineMarkRecords=2,4\tcandidateLineMarkRecords=6,8\tlineMarkRecordDelta=4\tuniformLineMarkRecordDelta=true\tbaseFirstRowSourceStart=99\tcandidateFirstRowSourceStart=103\tfirstRowSourceStartDelta=4",
+        "table-flow-y-summary\tbaseRows=2\tcandidateRows=2\tbaseLineMarkRecords=2,4\tcandidateLineMarkRecords=6,8\tlineMarkRecordDelta=4\tuniformLineMarkRecordDelta=true\tbaseFirstRowSourceStart=68\tcandidateFirstRowSourceStart=72\tfirstRowSourceStartDelta=4",
     );
     assert_contains(
         &down_4_stdout,
-        "table-flow-y-admission-summary\tbaseLineMarkRecordStride=2\tcandidateLineMarkRecordStride=2\tbaseExactSourceRangeMatchCount=0\tcandidateExactSourceRangeMatchCount=0\tbaseRowsExactAndContiguous=false\tcandidateRowsExactAndContiguous=false\tblocker=line-mark-rows-not-exact-source-boundaries",
+        "table-flow-y-admission-summary\tbaseLineMarkRecordStride=2\tcandidateLineMarkRecordStride=2\tbaseExactSourceRangeMatchCount=2\tcandidateExactSourceRangeMatchCount=2\tbaseRowsExactAndContiguous=false\tcandidateRowsExactAndContiguous=false\tblocker=line-mark-rows-not-contiguous",
     );
     assert_contains(
         &down_4_stdout,
-        "table-flow-y-hypothesis\tstrideCorrelationObserved=true\ttransformProven=false\trenderAdmissible=false\thypothesis=line-mark-record-stride-correlates-with-flow-y\tblockedReason=line-mark-rows-not-exact-source-boundaries",
+        "table-flow-y-hypothesis\tstrideCorrelationObserved=true\ttransformProven=false\trenderAdmissible=false\thypothesis=line-mark-record-stride-correlates-with-flow-y\tblockedReason=line-mark-rows-not-contiguous",
     );
 }
 

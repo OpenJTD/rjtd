@@ -5,6 +5,42 @@ use std::process::Command;
 use super::support::write_sample;
 
 #[test]
+fn sheet_only_documents_with_multiple_bodies_require_an_explicit_choice() {
+    let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    for (id, text) in [(2, "乙"), (1, "甲")] {
+        let dir = format!("/ObjectSheets/DocSheet/DOCS_{id:04}");
+        cfb.create_storage_all(&dir).unwrap();
+        let mut body = vec![0; 32];
+        body[..8].copy_from_slice(b"SsmgV.01");
+        body[20..28].copy_from_slice(b"TextV.01");
+        body[28..32].copy_from_slice(&1u32.to_be_bytes());
+        body.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        cfb.create_stream(format!("{dir}/DocumentText"))
+            .unwrap()
+            .write_all(&body)
+            .unwrap();
+    }
+    let path = write_sample(cfb.into_inner().into_inner());
+    let cat = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("cat")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let selected = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("sheets")
+        .arg(&path)
+        .args(["--text", "1"])
+        .output()
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(!cat.status.success());
+    assert!(cat.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&cat.stderr).contains("select a sheet explicitly"));
+    assert!(selected.status.success());
+    assert_eq!(selected.stdout, "乙".as_bytes());
+}
+
+#[test]
 fn sheets_lists_bodies_and_extracts_only_the_requested_sheet() {
     let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
     let sheet_path = "/ObjectSheets/DocSheet/DOCS_0012/DocumentText";

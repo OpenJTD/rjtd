@@ -482,12 +482,7 @@ pub(crate) fn page_shape_for_paragraph(
     let mut line_start = 0usize;
     let mut char_offset = 0usize;
     let mut line_width = 0usize;
-    for inline in paragraph.inlines() {
-        let text = match inline {
-            Inline::Text(run) => run.text(),
-            Inline::Ruby(ruby) => ruby.base_text(),
-            Inline::Unknown(_) => continue,
-        };
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             let character_width = display_column_width(character);
             if line_width > 0 && line_width + character_width > wrap_columns {
@@ -785,11 +780,10 @@ pub(crate) fn projected_ginga_toc_page(
         return None;
     }
 
-    let toc_title_paragraphs = paragraphs
-        [front_matter.toc_start_index + 1..front_matter.body_title_index]
-        .iter()
-        .map(|(paragraph_index, text)| (text.trim().to_string(), *paragraph_index))
-        .collect::<BTreeMap<_, _>>();
+    let titles = &paragraphs[front_matter.toc_start_index + 1..front_matter.body_title_index];
+    if titles.len() != document.toc_entries().len() {
+        return None;
+    }
     let mut lines = Vec::new();
     for _ in 0..GINGA_TOC_LEADING_BLANK_COLUMNS {
         lines.push(PageTextLine::new(String::new(), None, 0, 0));
@@ -801,11 +795,12 @@ pub(crate) fn projected_ginga_toc_page(
     ));
     let toc_columns = wrap_columns.saturating_add(GINGA_TOC_EXTRA_COLUMNS);
 
-    for entry in document.toc_entries() {
+    for ((paragraph_index, source), entry) in titles.iter().zip(document.toc_entries()) {
+        if !entry.matches_title_text(source.trim()) {
+            // Keep the original paragraphs visible after an edit invalidates the cache.
+            return None;
+        }
         let title = entry.title().trim();
-        let Some(paragraph_index) = toc_title_paragraphs.get(title) else {
-            continue;
-        };
         let text = toc_leader_line(title, entry.page_label(), toc_columns);
         let char_count = text.chars().count();
         let title_char_count = title.chars().count();
@@ -916,7 +911,7 @@ pub(crate) fn paragraph_contains(paragraph: &Paragraph, needle: &str) -> bool {
         return true;
     }
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             let expected = needle.chars().nth(matched);
             if expected == Some(character) {
@@ -938,7 +933,7 @@ pub(crate) fn paragraph_trimmed_equals(paragraph: &Paragraph, expected: &str) ->
     let mut saw_non_whitespace = false;
     let mut trailing_whitespace = false;
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             if !saw_non_whitespace && character.is_whitespace() {
                 continue;
@@ -968,7 +963,7 @@ pub(crate) fn paragraph_trimmed_starts_with(paragraph: &Paragraph, expected: &st
     let mut expected_index = 0usize;
     let mut saw_non_whitespace = false;
 
-    for text in paragraph_text_fragments(paragraph) {
+    for text in paragraph.visible_text_fragments() {
         for character in text.chars() {
             if !saw_non_whitespace && character.is_whitespace() {
                 continue;
@@ -987,17 +982,6 @@ pub(crate) fn paragraph_trimmed_starts_with(paragraph: &Paragraph, expected: &st
     false
 }
 
-pub(crate) fn paragraph_text_fragments(paragraph: &Paragraph) -> impl Iterator<Item = &str> {
-    paragraph
-        .inlines()
-        .iter()
-        .filter_map(|inline| match inline {
-            Inline::Text(run) => Some(run.text()),
-            Inline::Ruby(ruby) => Some(ruby.base_text()),
-            Inline::Unknown(_) => None,
-        })
-}
-
 pub(crate) fn document_paragraph_character_count(document: &Document) -> Result<usize> {
     document
         .blocks()
@@ -1008,9 +992,11 @@ pub(crate) fn document_paragraph_character_count(document: &Document) -> Result<
         })
         .try_fold(0usize, |total, paragraph| {
             let character_count =
-                paragraph_text_fragments(paragraph).try_fold(0usize, |character_count, text| {
-                    checked_page_shape_add(character_count, text.chars().count())
-                })?;
+                paragraph
+                    .visible_text_fragments()
+                    .try_fold(0usize, |character_count, text| {
+                        checked_page_shape_add(character_count, text.chars().count())
+                    })?;
             checked_page_shape_add(total, character_count.max(1))
         })
 }
@@ -1103,19 +1089,6 @@ pub(crate) fn push_paginated_line(
     current_page.push(line);
 }
 
-pub(crate) fn document_plain_text(document: &Document) -> String {
-    let mut output = String::new();
-
-    for block in document.blocks() {
-        if let Block::Paragraph(paragraph) = block {
-            output.push_str(&paragraph_text(paragraph));
-            output.push('\n');
-        }
-    }
-
-    output
-}
-
 pub(crate) fn checked_char_boundary(text: &str, char_offset: usize) -> Result<usize> {
     let char_count = text.chars().count();
     if char_offset > char_count {
@@ -1204,8 +1177,28 @@ pub(crate) fn cursor_rect_from_line(
     char_offset: usize,
 ) -> CursorRect {
     let char_offset = char_offset.clamp(line.char_start(), line.char_end());
-    let x = layout.margin_px() as f64
-        + column_units_before(line, char_offset) * column_width_px(layout);
+    let units = column_units_before(line, char_offset);
+    if let Some(column) = line.recorded_column {
+        return CursorRect {
+            page_index,
+            line_index,
+            x: column.x(),
+            y: column.y() + units * column.step() / 2.0,
+            height: column.em(),
+        };
+    }
+    if let Some(slot) = line.recorded_slot {
+        let origin = slot.placement();
+        let height = slot.font_size(line.text()).px;
+        return CursorRect {
+            page_index,
+            line_index,
+            x: origin.x + units * f64::from(slot.advance_px(height)) * 0.5,
+            y: origin.y,
+            height: f64::from(height),
+        };
+    }
+    let x = layout.margin_px() as f64 + units * column_width_px(layout);
     let y = layout.margin_px() as f64 + line_index as f64 * APP_LINE_HEIGHT_PX as f64;
 
     CursorRect {
@@ -1231,14 +1224,21 @@ pub(crate) fn column_units_before(line: &PageTextLine, char_offset: usize) -> f6
 }
 
 pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64) -> usize {
-    let target_units =
-        ((normalize_coordinate(x) - layout.margin_px() as f64) / column_width_px(layout)).max(0.0);
+    let (origin, advance) = match (line.recorded_column, line.recorded_slot) {
+        (Some(column), _) => (column.y(), column.step() / 2.0),
+        (_, Some(slot)) => (
+            slot.placement().x,
+            f64::from(slot.advance_px(slot.font_size(line.text()).px)) * 0.5,
+        ),
+        (None, None) => (layout.margin_px() as f64, column_width_px(layout)),
+    };
+    let target_units = ((normalize_coordinate(x) - origin) / advance).max(0.0);
     let mut units = 0.0;
 
     for (char_offset, character) in (line.char_start()..).zip(line.text().chars()) {
         let width = display_column_width(character) as f64;
         if target_units <= units + (width / 2.0) {
-            return char_offset;
+            return char_offset.min(line.char_end());
         }
         units += width;
     }

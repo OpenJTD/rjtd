@@ -62,6 +62,64 @@ impl DocumentTextStyleResolver {
         Self::from_style_section(bytes.len(), &section)
     }
 
+    /// Resolve each contiguous QLST segment against its own style extent.
+    /// Counts cover all segments, style_start is the first tail. No style
+    /// crosses a physical gap, and an incomplete tail rejects the entire map.
+    pub fn from_qlst_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_parts(bytes, crate::document_text::segments::qlst_parts(bytes)?)
+    }
+
+    /// Frame IDs need not follow storage order. Resolve the bounded runs
+    /// in physical order, leaving empty text frames without source spans.
+    pub fn from_layout_box_bytes(bytes: &[u8], frame_count: usize) -> Option<Self> {
+        let boxes = crate::document_text::segments::layout_box_parts(bytes, frame_count)?;
+        let mut parts: Vec<_> = boxes
+            .into_iter()
+            .filter_map(|p| {
+                let span = p.body?;
+                (span.unit_start() < span.unit_end()).then_some((span, p.end))
+            })
+            .collect();
+        parts.sort_unstable_by_key(|(s, _)| s.unit_start());
+        Self::from_parts(bytes, parts)
+    }
+
+    fn from_parts(
+        bytes: &[u8],
+        parts: Vec<(crate::document_text::DocumentTextSourceSpan, usize)>,
+    ) -> Option<Self> {
+        let mut result: Option<Self> = None;
+        for (span, limit) in parts {
+            let count = u32::try_from(span.unit_end() - span.unit_start()).ok()?;
+            let section = super::parser::parse_style_body(
+                bytes.get(..limit)?,
+                span.byte_end(),
+                count,
+                span.unit_start(),
+                Vec::new(),
+            );
+            if section.truncated()
+                || !section.diagnostics().is_empty()
+                || !section.terminal_bytes().is_empty()
+                || !section.trailing_bytes().is_empty()
+            {
+                return None;
+            }
+            let part = Self::from_style_section(limit, &section);
+            if part.spans.last()?.source_unit_end != span.unit_end() {
+                return None;
+            }
+            if let Some(all) = &mut result {
+                all.content_unit_count = all.content_unit_count.checked_add(count)?;
+                all.event_count += part.event_count;
+                all.spans.extend(part.spans);
+            } else {
+                result = Some(part);
+            }
+        }
+        result
+    }
+
     fn from_style_section(bytes_len: usize, section: &DocumentTextStyleSection) -> Self {
         let mut spans = Vec::with_capacity(section.events().len());
         let mut style = DocumentTextResolvedStyle::default();
@@ -131,16 +189,21 @@ impl DocumentTextStyleResolver {
         {
             return None;
         }
-        let first_style = self.style_at_unit(source_unit_start)?;
+        let first = self
+            .spans
+            .partition_point(|span| span.source_unit_end <= source_unit_start);
+        let spans = &self.spans[first..];
+        let first_style = spans.first()?.style;
         let invalid_mask = 1_u32 << property_id;
         if first_style.invalid_properties & invalid_mask != 0 {
             return None;
         }
         let expected = first_style.value(property_id);
         let mut covered_until = source_unit_start;
-        for span in self.spans.iter().filter(|span| {
-            span.source_unit_end > source_unit_start && span.source_unit_start < source_unit_end
-        }) {
+        for span in spans
+            .iter()
+            .take_while(|span| span.source_unit_start < source_unit_end)
+        {
             if span.source_unit_start > covered_until
                 || span.style.invalid_properties & invalid_mask != 0
                 || span.style.value(property_id) != expected

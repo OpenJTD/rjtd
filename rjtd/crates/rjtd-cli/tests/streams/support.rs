@@ -558,11 +558,15 @@ pub(crate) fn so_record_packed_path() -> PathBuf {
 }
 
 pub(crate) fn skipped_inline_document_text_path() -> PathBuf {
+    document_text_path(&document_text_with_skipped_inline())
+}
+
+pub(crate) fn document_text_path(bytes: &[u8]) -> PathBuf {
     let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
     compound
         .create_stream("/DocumentText")
         .unwrap()
-        .write_all(&document_text_with_skipped_inline())
+        .write_all(bytes)
         .unwrap();
 
     write_sample(compound.into_inner().into_inner())

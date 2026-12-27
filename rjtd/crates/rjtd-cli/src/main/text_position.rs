@@ -1,5 +1,7 @@
 use rjtd_core::container::read_cfb_stream;
-use rjtd_core::document_text::{map_document_text, read_document_text_payload};
+use rjtd_core::document_text::{
+    DocumentTextElement, DocumentTextMapSource, read_document_text_payload,
+};
 use rjtd_core::document_text_position::{
     DOCUMENT_TEXT_POSITION_TABLES_PATH, read_document_text_position_tables,
 };
@@ -118,7 +120,7 @@ pub(crate) fn run_text_position_mark_summary(
         .map(|offset| offset.to_string())
         .unwrap_or_else(|| "-".to_string());
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let document_text_units = map
         .entries()
         .last()
@@ -150,33 +152,59 @@ pub(crate) fn run_text_map(mut args: impl Iterator<Item = String>) -> Result<(),
     let position_entries = read_document_text_position_tables(&bytes)
         .map(|table| table.entries().to_vec())
         .unwrap_or_default();
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
-    for entry in map.entries() {
-        let byte_marks = format_mark_ids(
-            position_entries
-                .iter()
-                .filter(|position| entry.contains_byte_offset(position.offset() as usize))
-                .map(|position| position.id()),
-        );
-        let unit_marks = format_mark_ids(
-            position_entries
-                .iter()
-                .filter(|position| entry.contains_unit_offset(position.offset() as usize))
-                .map(|position| position.id()),
-        );
+    let write_range = |start: usize, end: usize, kind: &str, meta: &str, preview: &str| {
+        let marks = |scale| {
+            format_mark_ids(
+                position_entries
+                    .iter()
+                    .filter(|p| (start * scale..end * scale).contains(&(p.offset() as usize)))
+                    .map(|p| p.id()),
+            )
+        };
         write_stdout_line(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            entry.byte_start(),
-            entry.byte_end(),
-            entry.unit_start(),
-            entry.unit_end(),
-            entry.kind().as_str(),
-            document_text_map_meta(entry),
-            byte_marks,
-            unit_marks,
-            escaped_text_preview(entry.text(), 80)
-        ))?;
+            "{}\t{}\t{start}\t{end}\t{kind}\t{meta}\t{}\t{}\t{}",
+            start * 2,
+            end * 2,
+            marks(2),
+            marks(1),
+            escaped_text_preview(preview, 80)
+        ))
+    };
+    for (element, source) in map.logical_entries() {
+        match source {
+            DocumentTextMapSource::Contiguous(entry) => write_range(
+                entry.unit_start(),
+                entry.unit_end(),
+                entry.kind().as_str(),
+                &document_text_map_meta(entry),
+                entry.text(),
+            )?,
+            DocumentTextMapSource::Fragmented(spans) => {
+                let (kind, text, selector) = match element {
+                    DocumentTextElement::TextRun(text) => ("text", text.as_str(), None),
+                    DocumentTextElement::InlineText(v) => ("inline", v.text(), Some(v.selector())),
+                    DocumentTextElement::SkippedInlineText(v) => {
+                        ("skipped-inline", v.text(), v.selector())
+                    }
+                    DocumentTextElement::ControlBoundary(_) => {
+                        return Err("split single-unit control".into());
+                    }
+                };
+                let selector = selector.map_or(String::new(), |s| format!(",0x{s:04x}"));
+                for (i, span) in spans.iter().enumerate() {
+                    // The preview describes the whole token, not either half of a scalar.
+                    write_range(
+                        span.unit_start(),
+                        span.unit_end(),
+                        kind,
+                        &format!("fragment={}/{}{selector}", i + 1, spans.len()),
+                        if i == 0 { text } else { "" },
+                    )?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -189,7 +217,7 @@ pub(crate) fn run_text_position_context(
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
     let position_table =
         read_document_text_position_tables(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for position in position_table.entries() {
         let offset = position.offset() as usize;
@@ -287,7 +315,7 @@ pub(crate) fn run_text_position_delta_scan(
     if position_table.entries().is_empty() {
         return Err("DocumentTextPositionTables missing MarkV.01 table".into());
     }
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
 
     for delta in 0..=64usize {
         let mut unit_hits = 0usize;

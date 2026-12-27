@@ -138,6 +138,8 @@ use table_grid::*;
 use table_grid_diagnostics::*;
 #[cfg(feature = "rendering")]
 use table_grid_render_projection::*;
+#[cfg(feature = "rendering")]
+pub use table_grid_render_projection::{TableCellLineHeaderEvidence, TableLineHeaderRowEvidence};
 use table_text_candidate_model::*;
 pub use table_text_candidate_model::{
     TableCandidate, TableCandidateColumnGridCandidate, TableCandidateColumnSegment,
@@ -246,62 +248,42 @@ impl Document {
     }
 
     pub fn from_document_text(text: &ParsedDocumentText) -> Self {
-        let mut builder = DocumentTextModelBuilder::default();
-
-        for element in text.elements() {
-            match element {
-                DocumentTextElement::TextRun(text) => builder.push_text_run(text),
-                DocumentTextElement::InlineText(segment) => builder.push_inline_text(segment),
-                DocumentTextElement::SkippedInlineText(segment) => {
-                    builder.push_skipped_inline(segment)
-                }
-                DocumentTextElement::ControlBoundary(control) => {
-                    builder.push_control_boundary(control, None);
-                }
-            }
-        }
-
-        let (blocks, unknown_objects, text_control_boundaries) = builder.finish();
-        let mut document = Self::new(Metadata::default(), blocks);
-        for object in unknown_objects {
-            document.push_unknown_object(object);
-        }
-        for boundary in text_control_boundaries {
-            document.push_text_control_boundary(boundary);
-        }
-        document
+        Self::from_text_elements(text.elements().iter().map(|element| (element, None)), None)
     }
 
     pub fn from_document_text_payload(payload: &DocumentTextPayload) -> Self {
-        let map = map_document_text(payload.bytes());
-        Self::from_document_text_payload_with_map(payload, &map)
+        let flow =
+            DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), payload.text_map());
+        Self::from_text_elements(payload.elements_with_source(), Some(flow))
     }
 
-    fn from_document_text_payload_with_map(
-        payload: &DocumentTextPayload,
-        map: &DocumentTextMap,
+    fn from_text_elements<'a>(
+        elements: impl Iterator<Item = (&'a DocumentTextElement, Option<&'a DocumentTextMapEntry>)>,
+        flow: Option<DocumentTextFlow>,
     ) -> Self {
-        let mut spans = DocumentTextSourceSpans::new(map.entries());
         let mut builder = DocumentTextModelBuilder::default();
-        let flow = DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), map);
-        let tatechuyoko = native_tatechuyoko_candidates(&flow);
-
-        for element in payload.parsed_text().elements() {
+        let tatechuyoko = flow
+            .as_ref()
+            .map(native_tatechuyoko_candidates)
+            .unwrap_or_default();
+        for (element, entry) in elements {
             match element {
-                DocumentTextElement::TextRun(text) => builder
-                    .push_text_run_with_span(text, spans.next(DocumentTextMapKind::TextRun, text)),
-                DocumentTextElement::InlineText(segment) => builder.push_inline_text_with_span(
-                    segment,
-                    spans.next(DocumentTextMapKind::InlineText, segment.text()),
-                ),
+                DocumentTextElement::TextRun(text) => {
+                    builder
+                        .push_text_run(text, entry.map(TextSourceSpan::from_document_text_entry));
+                }
+                DocumentTextElement::InlineText(segment) => {
+                    builder.push_inline_text(
+                        segment,
+                        entry
+                            .filter(|_| segment.is_terminated())
+                            .and_then(TextSourceSpan::inline_value_span),
+                    );
+                }
                 DocumentTextElement::SkippedInlineText(segment) => {
-                    let span = spans.next(DocumentTextMapKind::SkippedInlineText, segment.text());
-                    builder.push_skipped_inline_with_span(segment, span.clone());
-                    if let Some(candidate) = tatechuyoko.iter().find(|c| {
-                        span.as_ref().is_some_and(|span| {
-                            c.value_span().unit_start() == span.unit_start() + 1
-                                && c.value_span().unit_end() + 1 == span.unit_end()
-                        }) && c.text() == segment.text()
+                    builder.push_skipped_inline(segment);
+                    if let Some(candidate) = entry.and_then(|entry| {
+                        DocumentTatechuyokoCandidate::for_skipped_inline(&tatechuyoko, entry)
                     }) {
                         builder.push_text(
                             candidate.text(),
@@ -311,7 +293,10 @@ impl Document {
                     }
                 }
                 DocumentTextElement::ControlBoundary(control) => {
-                    builder.push_control_boundary(control, spans.next_control(control.code()));
+                    builder.push_control_boundary(
+                        control,
+                        entry.map(TextSourceSpan::from_document_text_entry),
+                    );
                 }
             }
         }
@@ -324,7 +309,7 @@ impl Document {
         for boundary in text_control_boundaries {
             document.push_text_control_boundary(boundary);
         }
-        document.document_text_flow = Some(flow);
+        document.document_text_flow = flow;
         document
     }
 
@@ -334,6 +319,19 @@ impl Document {
 
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// Visible model text with one newline after each paragraph, including
+    /// empty paragraphs. Extracting source text directly retains its own breaks.
+    pub fn plain_text(&self) -> String {
+        let mut output = String::new();
+        for block in self.blocks() {
+            if let Block::Paragraph(paragraph) = block {
+                output.extend(paragraph.visible_text_fragments());
+                output.push('\n');
+            }
+        }
+        output
     }
 
     pub fn raw_streams(&self) -> &[RawStream] {
@@ -493,10 +491,25 @@ impl IchitaroParser {
         if payload.decompressed_container().is_some() {
             reserve_and_verify_cfb_streams(source_container, budget)?;
         }
-        let map = map_document_text(payload.bytes());
-        let mut document = Document::from_document_text_payload_with_map(&payload, &map);
-        for entry in document_text_toc_entries(map.entries()) {
-            document.push_toc_entry(entry);
+        let map = payload.text_map();
+        let mut document = Document::from_document_text_payload(&payload);
+        let nested_sheet =
+            rjtd_core::document_text::document_sheet_suffix(payload.source_name()).is_some();
+        if !nested_sheet
+            && let Ok(summary) = read_cfb_stream(
+                source_container,
+                rjtd_core::summary_information::SUMMARY_INFORMATION_PATH,
+            )
+        {
+            document.metadata.saved_logical_pages =
+                rjtd_core::summary_information::logical_page_count_candidate(&summary);
+        }
+        // A physical scan cannot assign one reliable source span to a title
+        // whose visible tokens are split across non-adjacent storage.
+        if map.has_linear_source_order() {
+            for entry in document_text_toc_entries(map.entries()) {
+                document.push_toc_entry(entry);
+            }
         }
         document.push_raw_stream(RawStream::new(
             payload.source_name(),
@@ -510,6 +523,12 @@ impl IchitaroParser {
                 rjtd_core::document_text::COMPRESSED_DOCUMENT_PATH,
                 stream,
             ));
+        }
+        // Root layout, positions, styles and objects have no established
+        // scope in a nested sheet. Keep the archives for explicit inspection.
+        if nested_sheet {
+            document.retain_original_containers(data, payload.into_decompressed_container());
+            return Ok(document);
         }
         if document.toc_entries().is_empty() {
             for entry in native_toc_cached_entries(&document) {
@@ -535,7 +554,7 @@ impl IchitaroParser {
             "/FigureData/main_data/FDMVector",
             "/FigureData/main_data/FDMIndex",
             "/FigureData/main_data/AlphaBlend",
-            "/EmbedItems/EmbeddingInfo",
+            EMBEDDING_INFO_PATH,
             "/EmbedItems/Embedding 1/JSEQ3Contents",
             "/EmbedItems/Embedding 1/\x03EmbeddedPress",
         ] {
@@ -582,15 +601,34 @@ impl IchitaroParser {
                 &paper_mark,
             ));
         }
-        for candidate in object_stream_candidates_from_cfb(source_container, budget)? {
+        let mut info = match raw_stream_bytes(&document, EMBEDDING_INFO_PATH) {
+            Some(bytes) => object_embedding_frames_from_stream(EMBEDDING_INFO_PATH, bytes, budget)?,
+            None => EmbeddingInfo::default(),
+        };
+        for candidate in
+            object_stream_candidates_from_cfb(source_container, budget, &mut info.snapshots)?
+        {
             document.push_object_stream_candidate(candidate);
         }
         let object_frame_records = object_frame_records_from_cfb(source_container, budget)?;
+        // Keep only a complete fixed-width set of embedded frame styles.
+        // It is indexed by the subsequence of type-1 frames, not by ID.
+        let embed_count = object_frame_records
+            .iter()
+            .filter(|f| read_be16_at(f.raw_bytes(), 8) == Some(1))
+            .count();
+        if embed_count > 0
+            && let Ok(bytes) = read_cfb_stream(source_container, "/EmbedFrame")
+            && bytes.len() == 8 + 100 * embed_count
+            && bytes.starts_with(&[0, 1, 0, 4, 0, 1, 0, 1])
+        {
+            document.push_raw_stream(RawStream::new("/EmbedFrame", bytes));
+        }
+        info.resolve_zero_picture(&object_frame_records);
         for record in object_frame_records {
             document.push_object_frame_record(record);
         }
-        let object_embedding_frames = object_embedding_frames_from_cfb(source_container, budget)?;
-        for frame in object_embedding_frames {
+        for frame in info.named {
             document.push_object_embedding_frame(frame);
         }
         if let Ok(position_tables) = read_document_text_position_tables(source_container) {
@@ -629,12 +667,19 @@ impl IchitaroParser {
                 document.push_table_candidate(candidate);
             }
         }
-        document.source_containers.push(SourceContainer::new(
+        document.retain_original_containers(data, payload.into_decompressed_container());
+        Ok(document)
+    }
+}
+
+impl Document {
+    fn retain_original_containers(&mut self, data: &[u8], inner: Option<Vec<u8>>) {
+        self.source_containers.push(SourceContainer::new(
             SourceContainerOrigin::Input,
             data.to_vec(),
         ));
-        if let Some(inner) = payload.into_decompressed_container() {
-            document.source_containers.push(SourceContainer::new(
+        if let Some(inner) = inner {
+            self.source_containers.push(SourceContainer::new(
                 SourceContainerOrigin::Decompressed {
                     parent_container_index: 0,
                     stream_path: rjtd_core::document_text::COMPRESSED_DOCUMENT_PATH.into(),
@@ -642,7 +687,6 @@ impl IchitaroParser {
                 inner,
             ));
         }
-        Ok(document)
     }
 }
 
@@ -660,7 +704,9 @@ mod tests;
 pub use document_text_text_style::{DocumentSourceCharacterStyleCandidate, DocumentSourceFontSize};
 
 #[cfg(feature = "rendering")]
-use rjtd_core::document_text::{DocumentTextStyleResolver, parse_document_text_row_headers};
+use rjtd_core::document_text::DocumentTextStyleResolver;
+#[cfg(all(test, feature = "rendering"))]
+use rjtd_core::document_text::parse_document_text_row_headers;
 #[cfg(feature = "rendering")]
 use rjtd_core::style_stream::{
     DOCUMENT_VIEW_STYLES_PATH, StyleStreamRecordSummary, StyleStreamSubrecordSummary,

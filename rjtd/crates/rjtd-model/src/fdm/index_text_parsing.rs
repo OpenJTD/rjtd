@@ -1,5 +1,8 @@
 use super::*;
 use crate::*;
+use rjtd_core::fdm_index::{
+    FdmIndexEntry, fdm_index_declared_count, fdm_vector_segment, parse_fdm_index_entries,
+};
 
 pub(crate) fn attach_object_stream_fdm_index_entries(
     candidates: &mut [ObjectStreamCandidate],
@@ -32,7 +35,7 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
         let vector_hits = image_signature_hits(vector_stream, budget)?;
         let mut fdm_entries = Vec::new();
         for entry in entries {
-            let segment = fdm_vector_segment(entry.vector_offset, entries, vector_stream);
+            let segment = fdm_vector_segment(entry, entries, vector_stream);
             let segment_hits =
                 fdm_segment_signature_hits(&vector_hits, segment.start, segment.end, budget)?;
             let relative_hits = fdm_relative_signature_hits(&segment_hits, segment.start, budget)?;
@@ -42,16 +45,19 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
             let vector_commands = fdm_vector_command_candidates(vector_prefix, segment.start);
             let connector_candidates = fdm_connector_candidates(&vector_commands);
 
+            let bbox = ObjectFdmIndexBbox::new(entry.left, entry.top, entry.right, entry.bottom);
             fdm_entries.push(ObjectFdmIndexEntryCandidate {
+                marker_fill: marker_fill(vector_prefix, bbox),
                 index_path: actual_index_path.clone(),
                 vector_path: candidate.path().to_string(),
                 row_index: entry.row_index,
+                group_slot: entry.group_slot,
                 index_offset: entry.index_offset,
                 vector_offset: entry.vector_offset,
                 next_vector_offset: segment.end,
                 vector_len: segment.end.saturating_sub(segment.start),
                 kind: entry.kind,
-                bbox: ObjectFdmIndexBbox::new(entry.left, entry.top, entry.right, entry.bottom),
+                bbox,
                 valid_vector_offset: entry.valid_vector_offset,
                 vector_prefix: vector_prefix
                     [..vector_prefix.len().min(OBJECT_STREAM_PREFIX_PREVIEW_BYTES)]
@@ -131,31 +137,12 @@ pub(crate) fn fdm_text_record_marker_at(stream: &[u8], offset: usize) -> Option<
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FdmIndexEntry {
-    pub(crate) row_index: usize,
-    pub(crate) index_offset: usize,
-    pub(crate) vector_offset: usize,
-    pub(crate) kind: u16,
-    pub(crate) left: i32,
-    pub(crate) top: i32,
-    pub(crate) right: i32,
-    pub(crate) bottom: i32,
-    pub(crate) valid_vector_offset: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FdmTextIndexEntry {
     pub(crate) row_index: usize,
     pub(crate) index_offset: usize,
     pub(crate) text_record_offset: usize,
     pub(crate) kind: u16,
     pub(crate) bbox: ObjectFdmIndexBbox,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FdmVectorSegment {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -283,8 +270,7 @@ pub(crate) fn fdm_index_declared_entries<'a>(
         return &[];
     }
 
-    let Some(count) = read_be16_at(index_stream, FDM_INDEX_DECLARED_COUNT_OFFSET).map(usize::from)
-    else {
+    let Some(count) = fdm_index_declared_count(index_stream) else {
         return &[];
     };
     if count > entries.len() {
@@ -292,53 +278,6 @@ pub(crate) fn fdm_index_declared_entries<'a>(
     }
 
     &entries[..count]
-}
-
-pub(crate) fn parse_fdm_index_entries(
-    index_stream: &[u8],
-    vector_len: usize,
-) -> Vec<FdmIndexEntry> {
-    if index_stream.len() < FDM_INDEX_HEADER_BYTES {
-        return Vec::new();
-    }
-
-    let entry_bytes = index_stream.len() - FDM_INDEX_HEADER_BYTES;
-    let entry_count = entry_bytes / FDM_INDEX_ENTRY_BYTES;
-    let mut entries = Vec::with_capacity(entry_count);
-    for row_index in 0..entry_count {
-        let index_offset = FDM_INDEX_HEADER_BYTES + row_index * FDM_INDEX_ENTRY_BYTES;
-        let Some(vector_offset) = read_be32_at(index_stream, index_offset) else {
-            continue;
-        };
-        let Some(kind) = read_be16_at(index_stream, index_offset + 4) else {
-            continue;
-        };
-        let Some(left) = read_i32_be_at(index_stream, index_offset + 6) else {
-            continue;
-        };
-        let Some(top) = read_i32_be_at(index_stream, index_offset + 10) else {
-            continue;
-        };
-        let Some(right) = read_i32_be_at(index_stream, index_offset + 14) else {
-            continue;
-        };
-        let Some(bottom) = read_i32_be_at(index_stream, index_offset + 18) else {
-            continue;
-        };
-        let vector_offset = vector_offset as usize;
-        entries.push(FdmIndexEntry {
-            row_index,
-            index_offset,
-            vector_offset,
-            kind,
-            left,
-            top,
-            right,
-            bottom,
-            valid_vector_offset: vector_offset < vector_len,
-        });
-    }
-    entries
 }
 
 pub(crate) fn parse_fdm_text_index_entries(
@@ -390,23 +329,6 @@ pub(crate) fn parse_fdm_text_index_entries(
         offset += FDM_INDEX_ENTRY_BYTES;
     }
     entries
-}
-
-pub(crate) fn fdm_vector_segment(
-    vector_offset: usize,
-    entries: &[FdmIndexEntry],
-    vector_stream: &[u8],
-) -> FdmVectorSegment {
-    let start = vector_offset.min(vector_stream.len());
-    let end = entries
-        .iter()
-        .filter_map(|entry| {
-            (entry.vector_offset > vector_offset && entry.vector_offset <= vector_stream.len())
-                .then_some(entry.vector_offset)
-        })
-        .min()
-        .unwrap_or(vector_stream.len());
-    FdmVectorSegment { start, end }
 }
 
 pub(crate) fn fdm_segment_signature_hits(
@@ -760,4 +682,58 @@ pub(crate) fn project_fdm_single_page_diagram(
         pages.truncate(1);
     }
     true
+}
+
+// Inspect the complete bounded shape before reducing it to a diagnostic
+// prefix. Nested figure storages need not be retained as raw streams.
+fn marker_fill(r: &[u8], b: ObjectFdmIndexBbox) -> Option<u32> {
+    if r.len() != 80
+        || r.get(..20)?
+            != [
+                1, 0, 10, 96, 0, 80, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0,
+            ]
+        || r.get(44..62)? != [0, 46, 255, 0, 4, 96, 0, 34, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]
+        || r.get(74..)? != [0, 0, 90, 0, 0, 0]
+    {
+        return None;
+    }
+    let color = read_be32_at(r, 36)?;
+    if color != read_be32_at(r, 40)? || color > 0xffffff {
+        return None;
+    }
+
+    for (offset, expected) in [
+        (20, b.left()),
+        (24, b.right()),
+        (28, b.top()),
+        (32, b.bottom()),
+    ] {
+        if read_i32_be_at(r, offset)? != expected {
+            return None;
+        }
+    }
+
+    Some(color)
+}
+
+#[test]
+fn recorded_marker_requires_a_complete_fill_and_matching_axis_pairs() {
+    let mut raw = [0u8; 80];
+    raw[..8].copy_from_slice(&[1, 0, 10, 96, 0, 80, 0, 1]);
+    raw[16] = 8;
+    raw[31] = 42;
+    raw[35] = 42;
+    raw[39] = 255;
+    raw[43] = 255;
+    raw[44..56].copy_from_slice(&[0, 46, 255, 0, 4, 96, 0, 34, 0, 0, 0, 8]);
+    raw[76] = 90;
+    let b = ObjectFdmIndexBbox::new(0, 42, 0, 42);
+    assert_eq!(marker_fill(&raw, b), Some(255));
+    assert_eq!(marker_fill(&raw[..79], b), None);
+    assert_eq!(
+        marker_fill(&raw, ObjectFdmIndexBbox::new(0, 41, 0, 42)),
+        None
+    );
+    raw[39] = 0;
+    assert_eq!(marker_fill(&raw, b), None);
 }

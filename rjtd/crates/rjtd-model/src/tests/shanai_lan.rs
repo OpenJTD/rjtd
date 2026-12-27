@@ -38,6 +38,50 @@ fn cell_header_requires_matching_twelve_word_record_lengths() {
 }
 
 #[test]
+fn header_evidence_respects_whole_records_and_excludes_the_style_tail() {
+    // A value contains a text marker, another group marker and an entire
+    // twelve-word cell lookalike. Neither nested opener starts a new record.
+    let cell = [28, 48, 12, 0, 2, 999, 255, 0, 12, 0, 48, 31];
+    let mut body = vec![28, 16, 27, 0, 0x22, 15, 31, 28, 16];
+    body.extend(cell);
+    body.extend([65535, 0, 27, 0, 16, 31, 65]);
+    let mut bytes = b"SsmgV.01".to_vec();
+    bytes.resize(20, 0);
+    bytes.extend(b"TextV.01");
+    bytes.extend((body.len() as u32).to_be_bytes());
+    extend_units(&mut bytes, &body);
+    let tail = bytes.len();
+    extend_units(&mut bytes, &cell);
+    extend_units(&mut bytes, &body);
+    let map = map_document_text(&bytes);
+    let headers = ShanaiLanTextHeaders::from_map(&bytes, &map);
+    assert_eq!(headers.group_offsets, [32]);
+    assert!(headers.lines.is_empty());
+    assert!(headers.max_extent.is_none());
+    assert!(shanai_lan_line_header_at(&bytes, tail).is_none());
+    assert!(shanai_lan_line_header_at(&bytes, 33).is_none());
+    let entry = map.entries().last().unwrap();
+    let evidence = shanai_lan_document_text_group_header_candidate(&bytes, 32, entry).unwrap();
+    assert_eq!(evidence.raw_words, body[..27]);
+    assert_eq!(evidence.distance_to_text_units, 0);
+}
+
+#[test]
+fn malformed_group_marker_preserves_numbering_without_supplying_fields() {
+    let mut bytes = Vec::new();
+    extend_units(
+        &mut bytes,
+        &[31, 28, 16, 13, 0, 65535, 0, 13, 0, 16, 31, 65, 66, 67],
+    );
+    let map = map_document_text(&bytes);
+    let headers = ShanaiLanTextHeaders::from_map(&bytes, &map);
+    assert_eq!(headers.group_offsets, [2]);
+    assert!(map.records().is_empty());
+    let entry = map.entries().last().unwrap();
+    assert!(shanai_lan_document_text_group_header_candidate(&bytes, 2, entry).is_none());
+}
+
+#[test]
 fn document_core_projects_shanai_lan_fdm_frame_diagnostics() {
     let jpeg_payload = minimal_jpeg_payload();
     let mut vector_payload = Vec::new();

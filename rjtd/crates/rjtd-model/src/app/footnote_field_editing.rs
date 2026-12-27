@@ -669,6 +669,7 @@ impl DocumentCore {
         self.file_name = snapshot.file_name;
         self.dpi = snapshot.dpi;
         self.page_layout = snapshot.page_layout;
+        self.recorded_layout = snapshot.recorded_layout;
         self.show_paragraph_marks = snapshot.show_paragraph_marks;
         self.show_control_codes = snapshot.show_control_codes;
         self.show_transparent_borders = snapshot.show_transparent_borders;

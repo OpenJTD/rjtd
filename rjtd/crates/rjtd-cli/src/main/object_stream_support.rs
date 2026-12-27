@@ -737,25 +737,7 @@ pub(crate) struct ObjectFrameCoordinatePair {
     pub(crate) y: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FdmIndexEntry {
-    pub(crate) row_index: usize,
-    pub(crate) index_offset: usize,
-    pub(crate) row: Vec<u8>,
-    pub(crate) vector_offset: usize,
-    pub(crate) kind: u16,
-    pub(crate) left: i32,
-    pub(crate) top: i32,
-    pub(crate) right: i32,
-    pub(crate) bottom: i32,
-    pub(crate) valid_vector_offset: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FdmVectorSegment {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-}
+pub(crate) use rjtd_core::fdm_index::FdmIndexEntry;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ObjectReferenceFieldKey {

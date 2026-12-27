@@ -18,12 +18,15 @@ pub struct NativeSectionSource {
 }
 
 pub(crate) fn native_section_marker(event: &DocumentTextFlowEvent) -> Option<u16> {
+    section_style_number(event).filter(|n| *n <= 1)
+}
+
+pub(crate) fn section_style_number(event: &DocumentTextFlowEvent) -> Option<u16> {
     let words = event.raw_words();
     if event.kind() != DocumentTextFlowKind::Record
         || words.len() != 12
         || words[..5] != [0x1c, 0x20, 12, 0, 0x10]
         || words[6..] != [0, 1, 12, 0, 0x20, 0x1f]
-        || words[5] > 1
     {
         return None;
     }

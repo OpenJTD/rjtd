@@ -14,12 +14,17 @@ rjtd と Tika JTD+ は独立した実装を維持する。共同 RFC review は
 
 プロジェクト全体の憲章とエコシステム計画は、上位の [docs/CHARTER.ja.md](../docs/CHARTER.ja.md) に従う。
 
-## 0.0.2 Developer Preview
+## 0.0.3 Developer Preview
 
-日付付き 0.0.2 release は experimental developer preview である。公開 package は `rjtd-core`、`rjtd-model`、`rjtd-export`、`rjtd-cli`、
-`rjtd-wasm` で、`rjtd-testkit` は内部専用である。現在の checkout は後続の未 release 開発を含み得る。
-release scope は [CHANGELOG.md](CHANGELOG.md)、必須の公開順序は
-[RELEASING.md](RELEASING.ja.md) を参照する。
+この開発者向け試験版では、索引付きの長い文書で本文の復元範囲が広がった。
+本文の境界をまたぐルビの親文字と補助文字も読み取れる。長い文書では改ページが
+原本と異なる場合があり、PDF では行をまたぐルビの読みが欠ける場合がある。
+変換結果は原本と照合してほしい。
+
+公開対象は `rjtd-core`、`rjtd-model`、`rjtd-export`、`rjtd-cli`、
+`rjtd-wasm` の 5 パッケージで、`rjtd-testkit` は内部専用である。
+0.0.2 ではタグの作成とビューアの更新のみを行った。履歴は
+[変更履歴](CHANGELOG.md)、公開順序は [公開手順](RELEASING.ja.md) を参照する。
 
 観察済み `.jtd`、`.jtt`、`.jttc` files は異なる範囲で対応しているが、
 実装は完全な Ichitaro format specification ではない。`Candidate`、

@@ -1,5 +1,7 @@
+mod recorded;
 use super::*;
 use crate::*;
+pub(crate) use recorded::{FrameAnchor, recorded_box_text};
 
 pub(crate) fn layout_box_text_projection(
     document: &Document,
@@ -167,6 +169,7 @@ pub(crate) fn layout_box_text_projection(
         position_table_present: raw_stream_bytes(document, LAYOUT_BOX_TEXT_POSITION_TABLES_PATH)
             .is_some(),
         page_assignment_decoded: false,
+        decorations: Vec::new(),
         slots,
     })
 }
@@ -529,8 +532,10 @@ fn frame_linked_layout_box_text_projection(
             inferred_origin_pt: None,
             placement_basis: "frame-mm100-relative-to-text-anchor",
             frame_source: Some(LayoutBoxFrameSource {
+                color: None,
+                advance_mm100: None,
                 frame_id: frame.object_id(),
-                parent_frame_id: root_id,
+                parent_frame_id: Some(root_id),
                 raw_word6: frame.object_type(),
                 record_start: frame.row_start(),
                 x_mm100,
@@ -567,6 +572,7 @@ fn frame_linked_layout_box_text_projection(
         position_table_present: raw_stream_bytes(document, LAYOUT_BOX_TEXT_POSITION_TABLES_PATH)
             .is_some(),
         page_assignment_decoded: false,
+        decorations: Vec::new(),
         slots,
     })
 }
@@ -652,6 +658,83 @@ mod frame_link_tests {
         doc.push_object_frame_record(frame(5, 3, [1000, 0, 1000, 500]));
         doc.push_object_frame_record(frame(3, 2, [0, 0, 1000, 500]));
         doc
+    }
+
+    fn recorded_document(child: u16, directory_id: u32) -> Document {
+        let mut doc = Document::new(Metadata::default(), Vec::new());
+        let mut properties = vec![0; 8];
+        let mut bytes = vec![0; 20 + 512];
+        bytes[..8].copy_from_slice(b"SsmgV.01");
+        bytes[8..20].copy_from_slice(&[0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0, 2]);
+        let mut reference = reference(child);
+        reference[5] = 0xffff;
+        let chars = "A😀B".encode_utf16().collect::<Vec<_>>();
+        for (index, (id, words)) in [(5, reference), (directory_id, chars)]
+            .into_iter()
+            .enumerate()
+        {
+            let block = text_block(&words);
+            let payload = &block[20..];
+            let start = 20 + 256 * index;
+            bytes[start..start + payload.len()].copy_from_slice(payload);
+            for v in [id, 0, payload.len() as u32, 1, 1, index as u32] {
+                bytes.extend(v.to_be_bytes());
+            }
+            let fields = [
+                0x60, 4, 0, 7, 3, 0, 255, 0, 0, 1, 144, 0x60, 9, 0, 4, 255, 1, 0, 40, 255, 255, 0,
+                0,
+            ];
+            properties.extend([
+                2, 1, 0, 8, 255, 255, 255, 255, 255, 255, 255, 255, 0x66, 0x68,
+            ]);
+            properties.extend((fields.len() as u32).to_be_bytes());
+            properties.extend(fields);
+            properties.extend([4, 1, 0, 84]);
+            properties.extend([0; 84]);
+            properties.extend([4, 3, 0, 8]);
+            properties.extend([0; 8]);
+        }
+        bytes.extend([0; 4]);
+        doc.push_raw_stream(RawStream::new(LAYOUT_BOX_TEXT_PATH, bytes));
+        doc.push_raw_stream(RawStream::new(LAYOUT_BOX_PATH, properties));
+        doc.push_object_frame_record(frame(5, 7, [200, 300, 3000, 3000]));
+        doc.push_object_frame_record(frame(9, 1, [100, 200, 600, 2000]));
+        doc
+    }
+
+    #[test]
+    fn recorded_child_follows_its_parent_page_and_keeps_utf16_offsets() {
+        let anchor = FrameAnchor {
+            parent: None,
+            id: 5,
+            page: 2,
+            x: 1000,
+            y: 1500,
+        };
+        let layout = PageLayout::default();
+        let doc = recorded_document(9, 9);
+        let pages = recorded_box_text(&doc, layout, &[anchor]).unwrap().pages;
+        assert_eq!(pages.len(), 1);
+        let slots = &pages[&2].slots;
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].text, "A😀");
+        assert_eq!(slots[1].text, "B");
+        assert_eq!(slots[0].source_span.unit_start(), 144);
+        assert_eq!(slots[0].source_span.unit_end(), 147);
+        assert_eq!(slots[1].source_span.unit_start(), 147);
+        assert!(slots[0].y < slots[1].y);
+        let evidence = slots[0].frame_source.as_ref().unwrap();
+        assert_eq!(evidence.parent_frame_id, Some(5));
+        assert_eq!((evidence.x_mm100, evidence.y_mm100), (1300, 2000));
+        assert!(recorded_box_text(&doc, layout, &[anchor, anchor]).is_none());
+        assert!(recorded_box_text(&doc, layout, &[FrameAnchor { x: 60000, ..anchor }]).is_none());
+        for bad in [
+            recorded_document(5, 9),
+            recorded_document(8, 9),
+            recorded_document(9, 10),
+        ] {
+            assert!(recorded_box_text(&bad, layout, &[anchor]).is_none());
+        }
     }
 
     #[test]

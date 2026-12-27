@@ -60,67 +60,65 @@ pub(crate) fn text_paragraph_boundary_candidates_from_layout(
     paragraph_candidates
 }
 
-#[cfg(feature = "rendering")]
 pub(crate) fn range_visible_text_for_basis(
     entries: &[DocumentTextMapEntry],
     start: usize,
     end: usize,
     basis: TextCountRangeOverlapBasis,
 ) -> String {
-    entries
+    let Some(range) = basis.unit_range(start, end) else {
+        return String::new();
+    };
+    let first = entries.partition_point(|entry| entry.unit_end() <= range.start);
+    entries[first..]
         .iter()
-        .filter(|entry| range_overlaps_entry_for_basis(entry, start, end, basis))
-        .map(|entry| range_text_overlap_for_basis(entry, start, end, basis))
+        .take_while(|entry| entry.unit_start() < range.end)
+        .map(|entry| range_text_overlap(entry, range.start, range.end))
         .collect()
 }
 
-#[cfg(feature = "rendering")]
-pub(crate) fn range_text_overlap_for_basis(
-    entry: &DocumentTextMapEntry,
-    start: usize,
-    end: usize,
-    basis: TextCountRangeOverlapBasis,
-) -> String {
-    if entry.kind() == DocumentTextMapKind::ControlBoundary || start >= end {
-        return String::new();
-    }
-
-    let (entry_start, entry_end) = entry_range_for_basis(entry, basis);
-    let overlap_start = entry_start.max(start);
-    let overlap_end = entry_end.min(end);
-    if overlap_start >= overlap_end {
-        return String::new();
-    }
-
-    let (relative_start, relative_end) = match basis {
-        TextCountRangeOverlapBasis::Byte => (
-            overlap_start.saturating_sub(entry.byte_start()) / 2,
-            overlap_end
-                .saturating_sub(entry.byte_start())
-                .saturating_add(1)
-                / 2,
-        ),
-        TextCountRangeOverlapBasis::Unit => (
-            overlap_start.saturating_sub(entry.unit_start()),
-            overlap_end.saturating_sub(entry.unit_start()),
-        ),
+pub(crate) fn range_text_overlap(entry: &DocumentTextMapEntry, start: usize, end: usize) -> String {
+    let inline = match entry.kind() {
+        DocumentTextMapKind::TextRun => false,
+        DocumentTextMapKind::InlineText => true,
+        DocumentTextMapKind::SkippedInlineText | DocumentTextMapKind::ControlBoundary => {
+            return String::new();
+        }
     };
-    text_by_utf16_units(entry.text(), relative_start, relative_end)
+    visible_text_overlap(
+        entry.text(),
+        entry.unit_start()..entry.unit_end(),
+        inline,
+        start..end,
+    )
 }
 
-pub(crate) fn range_text_overlap(entry: &DocumentTextMapEntry, start: usize, end: usize) -> String {
-    if entry.kind() == DocumentTextMapKind::ControlBoundary || start >= end {
+/// Both the source map and the flow preserve inline delimiters. Only their
+/// contents are visible. If decoding removed words, preserve the whole value
+/// but do not guess a partial UTF-16 offset in it.
+pub(super) fn visible_text_overlap(
+    text: &str,
+    mut span: std::ops::Range<usize>,
+    inline: bool,
+    range: std::ops::Range<usize>,
+) -> String {
+    if range.is_empty() || range.end <= span.start || range.start >= span.end {
         return String::new();
     }
-    let overlap_start = entry.unit_start().max(start);
-    let overlap_end = entry.unit_end().min(end);
-    if overlap_start >= overlap_end {
-        return String::new();
+    if range.start <= span.start && range.end >= span.end {
+        return text.to_owned();
+    }
+    if inline {
+        if span.len() != text.encode_utf16().count() + 2 {
+            return String::new();
+        }
+        span.start += 1;
+        span.end -= 1;
     }
     text_by_utf16_units(
-        entry.text(),
-        overlap_start - entry.unit_start(),
-        overlap_end - entry.unit_start(),
+        text,
+        range.start.saturating_sub(span.start),
+        range.end.min(span.end).saturating_sub(span.start),
     )
 }
 
@@ -311,28 +309,24 @@ pub(crate) fn text_for_source_overlap(
     overlap_start: usize,
     overlap_end: usize,
 ) -> String {
-    let (relative_start, relative_end) = match basis {
-        TextCountRangeOverlapBasis::Byte => (
-            overlap_start.saturating_sub(span.byte_start()) / 2,
-            overlap_end
-                .saturating_sub(span.byte_start())
-                .saturating_add(1)
-                / 2,
-        ),
-        TextCountRangeOverlapBasis::Unit => (
-            overlap_start.saturating_sub(span.unit_start()),
-            overlap_end.saturating_sub(span.unit_start()),
-        ),
+    let Some(range) = basis.unit_range(overlap_start, overlap_end) else {
+        return String::new();
     };
-    text_by_utf16_units(text, relative_start, relative_end)
+    visible_text_overlap(text, span.unit_start()..span.unit_end(), false, range)
 }
 
 pub(crate) fn text_by_utf16_units(text: &str, start: usize, end: usize) -> String {
+    if start >= end {
+        return String::new();
+    }
     let mut output = String::new();
     let mut current = 0usize;
     for character in text.chars() {
+        if current >= end {
+            break;
+        }
         let next = current + character.len_utf16();
-        if next > start && current < end {
+        if next > start {
             output.push(character);
         }
         current = next;
@@ -393,25 +387,22 @@ pub(crate) fn paragraph_source_text_spans(document: &Document) -> Vec<ParagraphS
 
         let mut char_offset = 0usize;
         for inline in paragraph.inlines() {
-            match inline {
-                Inline::Text(run) => {
-                    let char_count = run.text().chars().count();
-                    if let Some(source_span) = run.source_span() {
-                        spans.push(ParagraphSourceTextSpan {
-                            paragraph_index,
-                            char_start: char_offset,
-                            char_end: char_offset + char_count,
-                            unit_start: source_span.unit_start(),
-                            unit_end: source_span.unit_end(),
-                        });
-                    }
-                    char_offset += char_count;
-                }
-                Inline::Ruby(ruby) => {
-                    char_offset += ruby.base_text().chars().count();
-                }
-                Inline::Unknown(_) => {}
+            let (text, span) = match inline {
+                Inline::Text(run) => (run.text(), run.source_span()),
+                Inline::Ruby(ruby) => (ruby.base_text(), ruby.base_source_span()),
+                Inline::Unknown(_) => continue,
+            };
+            let char_end = char_offset + text.chars().count();
+            if let Some(span) = span {
+                spans.push(ParagraphSourceTextSpan {
+                    paragraph_index,
+                    char_start: char_offset,
+                    char_end,
+                    unit_start: span.unit_start(),
+                    unit_end: span.unit_end(),
+                });
             }
+            char_offset = char_end;
         }
         paragraph_index += 1;
     }
@@ -454,6 +445,35 @@ pub(crate) fn native_visible_text_span(
     None
 }
 
+#[cfg(feature = "rendering")]
+pub(crate) fn grouped_ruby_events(g: &[DocumentTextFlowEvent]) -> bool {
+    if g.len() != 9 {
+        return false;
+    }
+    let annotation = g[7].text();
+    if annotation.is_empty()
+        || !annotation
+            .chars()
+            .all(|c| matches!(c as u32,0x3041..=0x3096|0x30a1..=0x30fa))
+    {
+        return false;
+    }
+    g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
+        && g[0].raw_words() == [0x1c, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 0x1f]
+        && g[1].kind() == DocumentTextFlowKind::Control
+        && g[1].code() == Some(0x1c)
+        && g[2].raw_words() == [1, 7, 0, 0, 3]
+        && g[3].kind() == DocumentTextFlowKind::Inline
+        && g[3].selector() == Some(3)
+        && g[4].raw_words() == [5, 0, 1, 0x1f]
+        && g[5].kind() == DocumentTextFlowKind::Control
+        && g[5].code() == Some(0x1c)
+        && g[6].raw_words() == [1, 7, 0, 1, 0x82]
+        && g[7].kind() == DocumentTextFlowKind::SkippedInline
+        && g[7].selector() == Some(0x82)
+        && g[8].raw_words() == [5, 0, 1, 0x1f]
+}
+
 /// Controlled grouped kana ruby; its raw grouping record and both caches must
 /// agree. This does not decode general ruby placement or annotation font changes.
 #[cfg(feature = "rendering")]
@@ -462,44 +482,36 @@ pub(crate) fn source_group_ruby_candidate(
     span: &TextSourceSpan,
     annotation: &str,
 ) -> bool {
-    if annotation.is_empty()
-        || !annotation
-            .chars()
-            .all(|c| matches!(c as u32,0x3041..=0x3096|0x30a1..=0x30fa))
-    {
-        return false;
-    }
     let Some(flow) = document.document_text_flow() else {
         return false;
     };
-    flow.events().windows(9).any(|g| {
-        g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
-            && g[0].raw_words() == [0x1c, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 0x1f]
-            && g[1].kind() == DocumentTextFlowKind::Control
-            && g[1].code() == Some(0x1c)
-            && g[2].raw_words() == [1, 7, 0, 0, 3]
-            && g[3].kind() == DocumentTextFlowKind::Inline
-            && g[3].selector() == Some(3)
+    let events = flow.events();
+    let start = events.partition_point(|e| e.unit_end() <= span.unit_start());
+    let Some(base) = start.checked_sub(3) else {
+        return false;
+    };
+    events.get(base..base + 9).is_some_and(|g| {
+        grouped_ruby_events(g)
             && native_visible_text_span(document, g[3].text(), g[3].source_span()).as_ref()
                 == Some(span)
-            && g[4].raw_words() == [5, 0, 1, 0x1f]
-            && g[5].kind() == DocumentTextFlowKind::Control
-            && g[5].code() == Some(0x1c)
-            && g[6].raw_words() == [1, 7, 0, 1, 0x82]
-            && g[7].kind() == DocumentTextFlowKind::SkippedInline
-            && g[7].selector() == Some(0x82)
             && g[7].text() == annotation
-            && g[8].raw_words() == [5, 0, 1, 0x1f]
-            && document_text_style_resolver(document).is_some_and(|r| {
-                [2, 3, 4, 5].into_iter().all(|id| {
-                    r.uniform_optional_value_in_range(
-                        g[7].unit_start() + 1,
-                        g[7].unit_end() - 1,
-                        id,
-                    ) == Some(None)
-                })
-            })
+            && document_text_style_resolver(document).is_some_and(|r| plain_ruby_reading(&r, &g[7]))
     })
+}
+
+#[cfg(feature = "rendering")]
+pub(crate) fn plain_ruby_reading(
+    resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
+    reading: &DocumentTextFlowEvent,
+) -> bool {
+    reading.unit_end() - reading.unit_start() == reading.text().encode_utf16().count() + 2
+        && [2, 3, 4, 5].into_iter().all(|id| {
+            resolver.uniform_optional_value_in_range(
+                reading.unit_start() + 1,
+                reading.unit_end() - 1,
+                id,
+            ) == Some(None)
+        })
 }
 
 pub(crate) fn paragraph_by_index(
@@ -518,18 +530,9 @@ pub(crate) fn paragraph_by_index(
 
 #[cfg(feature = "rendering")]
 pub(crate) fn paragraph_text(paragraph: &Paragraph) -> String {
-    let mut text = String::new();
-
-    for inline in paragraph.inlines() {
-        match inline {
-            Inline::Text(run) => text.push_str(run.text()),
-            Inline::Ruby(ruby) => text.push_str(ruby.base_text()),
-            Inline::Unknown(_) => {}
-        }
-    }
-
-    text
+    paragraph.visible_text_fragments().collect()
 }
+
 pub(crate) fn document_text_raw_stream(document: &Document) -> Option<&[u8]> {
     raw_stream_bytes(document, DOCUMENT_TEXT_PATH)
 }

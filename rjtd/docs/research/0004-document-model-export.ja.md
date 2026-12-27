@@ -12,6 +12,19 @@ Document・DocumentCore・export API・診断 JSON は rjtd の契約。元記�
 Rust type、candidate 条件、JSON、CLI、paint 近似、test、資源方針は実装動作であり、
 native semantics の証明ではない。
 
+`Document::plain_text`、`DocumentCore::plain_text`、WASM の `plainText()`、
+TXT 出力はモデルの各段落の末尾に改行を 1 つ付ける。改ページ処理や Markdown 出力と
+`Paragraph::visible_text_fragments` を共有し、ルビは親文字だけを 1 回出力する。
+未知のオブジェクトは表示文字を補わずモデルに保持する。CLI の `cat` は原文ストリームを
+直接読み、元の改行を保持する。
+
+HTML は[観測した組](0003-document-text.ja.md)を `ruby` と `rt` で出力し、
+親文字の下に置く形式には下側の配置を指定する。リンク付き脚注が 1 件の場合、
+印と原本範囲がともに一致する表示文字列が現在の本文内に 1 つだけあれば、
+その印から本文の後に置いたエスケープ済みの脚注へリンクする。
+この読み順から印刷ページ、下部領域、区切り線は確定できない。
+対応が確定しなかった脚注は原本の情報として保持する。
+
 ## 再現の入口
 
 repository root で `cargo build --manifest-path rjtd/Cargo.toml -p rjtd-cli` を実行する。
@@ -148,7 +161,71 @@ app-core navigation では、source-spanned text runs との隣接関係が安�
 
 app-core `getPageLayerTree` は fallback `pageBackground` paint op、fallback `textRun` paint ops、rhwp-shaped top-level `textSources` および per-op `source` spans を出力する。parsed `/DocumentText` spans が分かる場合、text entries は JTD byte/unit source ranges も含む。layer envelope は schema/resource table versions、output options、empty font resources、feature lists、fallback `textV2` diagnostics も含む。geometry はまだ rjtd の fallback text paginator によるもので、decoded Ichitaro page layout ではない。
 
-`getCanvasKitReplayPlan` は同じ fallback projection を使う。rhwp-compatible `default` と `compat` modes を受け付け、unsupported mode を reject し、fallback `pageBackground`/`textRun` operations を direct `replayPlane:"background"`/`replayPlane:"flow"` items として report することで app render policy diagnostics が empty page のように見えないようにする。
+旧形式の横書き罫線文書では、`/LineMark` が `0x0908` または `0x0909` の場合に限り、
+1 ページに配置する候補を検討する。全行の対応と段の開始フラグが、ページ番号 0 の
+`/PageMark` の範囲（1 段なら 1 区間、4 段なら連続する 2 区間）と一致する必要がある。
+物理行の終端は `0x000e` とし、`0x0030` セル内の段落区切りでは行を進めない。
+`0x008f` のグリッドを 1/4 em 単位と仮定した幅が収まり、行送りが既定の文字サイズと
+整合する場合にのみ、現在のビューの `0x00f8` の余白を使う。対応しない改ページ、
+本文との不一致、レコードの矛盾があればこの候補を棄却する。配置は近似値
+（`decoded:false`）である。罫線を描画する際はグリッドの各区間をセルの範囲と
+行の全幅に照らして確認する。塗りつぶしの意味は未確定である。
+
+用紙番号 0 の連続する 2 区間には論理改ページを含む場合がある。4 段組みでは、
+区切りの前後のセクション終端と再開、単独の `0x000c`、行フラグ `0x0082`、
+第 3 段の開始が第 2 区間の境界と整合する場合に限る。用紙番号 1 の区間を
+最初の用紙にまとめない。罫線行の外では単独の `0x0010` が物理行末に現れる。
+
+### 旧形式の横書き文書の物理行
+
+行の対応が完全な `0x0906`、`0x0908`、`0x0909` 形式では、ビュー、用紙、行、
+ページの記録を表示本文全体と照合する。行フラグの最下位ビットと各ページ範囲の開始位置が
+一致する必要がある。本文の末尾を 1 単位だけ超える終端値ではページを増やさない。
+実際の空段落を含む範囲は末尾の白紙ページを生成し得る。見開きの 2 区間を
+1 枚にまとめる場合は、同一用紙番号と区間境界の改ページも確認する。
+オブジェクトのアンカーとルビの読みは本文行を増やさない。
+
+負の差分で累積位置が -1 に戻る場合、汎用の読み取りはそこで停止する。
+ページ配置では次の 2 通りに限って復元を試みる。
+
+- リセット位置にページ範囲があり、次の差分がゼロで、残りがすべて段落区切りの場合。
+- 同じ間隔で第 3 ページが始まり、区切り後の最初の 2 行が空でなく、本文末尾の
+  終端値までの記録と次のリセットが一致する場合。裏付けのない末尾の記録から
+  ページを作らない。
+
+別の `0x0909` 形式の報告書には、259 バイトのビュー設定（`0x1001` のペイロード）と QLST 索引付きの
+本文がある。リセットまでの保存済み部分を行、ページ、用紙の各記録と照合する。
+残りの行は段落の寸法、セルの範囲、明示的な改ページに基づいて再配置する。
+報告書 16 件の計 208 ページのうち、保存済みの行範囲に対応するのは 41 ページ分で、残りの
+167 ページ分の境界は推定である。保存された論理ページ数と合わなければ配置案を
+棄却する。ページ数だけでは欠けている改ページの位置は決まらない。
+
+ここで確認するのは本文行の所属ページである。固定行送りの座標と文字サイズは
+近似値であり、浮動枠やオブジェクトの配置には別の根拠が必要となる。
+
+SVG と `getPageLayerTree` は表の配置判定を共有する。後続ページの本文を重複させる
+グリッドは 1 ページ目の診断表示にとどめる。描画する `tableProjection` のセルには
+`textSources` を参照する `sourceIds` を 1 件以上付けられる。原文の範囲と注釈を保持し、
+同じ断片の代替 `textRun` は重ねて描画しない。描画するセルの外の断片は通常の本文に残す。
+診断用グリッドは本文を抑止しない。
+
+SVG ではストリーム名に含まれる XML 禁止文字を `\u{3}` などの読める表記にする。
+モデルと JSON には元のコードポイントを保持する。
+
+1 行のセルで推定文字送り幅が表示可能な幅を超える場合、SVG とレイヤーツリーは
+全文を残して `textLength` と `lengthAdjust="spacingAndGlyphs"` を出力する。
+この調整は描画用の推定であり、セル幅の解読を示すものではない。
+
+PDF の横書きの通常テキストでは、半角カナに続く半角濁点・半濁点（U+FF9E、U+FF9F）
+を同じベースライン上の新しいチャンクの先頭にする。計測と描画の両方でこの処理を行い、
+PDF の文字マッピングで両方のコードポイントを保持する。アンカー指定、入れ子、縦書き、
+幅指定のあるテキストはこの処理の対象外とする。
+
+`getCanvasKitReplayPlan` は `default` と `compat` を受け付け、ページレイヤーの
+背景と代替テキスト描画だけを報告する。`root/leaf/N` は `root.ops` の実際の添字を示し、
+原文 ID は別に `textSources` を参照する。診断項目は原文 ID を持たずにパスを使う場合があり、
+表のセルは代替描画を行わずに原文 ID を保持できる。表の描画やネイティブのテキスト枠は
+代替テキストの直接再生項目に含めない。
 
 current style stream summaries は neutral observation labels を意図的に使う。
 
@@ -212,7 +289,7 @@ PDF regression coverage のため、`rjtd-export` には conditional local-sampl
 
 - Paragraphs は decoded JTD paragraph records ではなく extracted newlines から derive される。
 - Style streams は raw named `UnknownStyle` data として保存されるが、style IDs は paragraphs や text runs にはまだ attach されていない。
-- observed ruby base/phonetic annotation pair だけは structured `Inline::Ruby` model data として表現する。より広い ruby/style semantics はまだ decoded されていない。
+- 観測した完全な組を `Inline::Ruby` として扱う。その他のルビや書式の意味は未解明。
 - JTTC `JustCompressedDocument` support は observed single-member `-lh5-` profile に限定される。
 - Embedded document text source boundaries は heuristic である。
 
@@ -220,7 +297,7 @@ PDF regression coverage のため、`rjtd-export` には conditional local-sampl
 
 - `/DocumentText` の paragraph and inline record boundaries を decode する。
 - preserved style streams を decode し、paragraphs と text runs に style references を attach する。
-- 現在 observed している base/phonetic pair 以外の ruby/style controls を decode する。
+- 観測した組以外のルビや書式の制御を解明する。
 - `.jttc` template/control-heavy `DocumentText` を blank paragraphs としてではなく model content として解釈する。
 - embedded `/EmbeddedDocumentText` synthesis を proper object/stream ownership に置き換える。
 - redistributable samples が利用可能になったら stable expected JSON fixtures を追加する。

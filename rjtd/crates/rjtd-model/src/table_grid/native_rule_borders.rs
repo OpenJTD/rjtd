@@ -14,15 +14,33 @@ pub(crate) struct NativeRuleBorderSegment {
     pub(crate) stroke: String,
     pub(crate) width: f32,
     pub(crate) dashed: bool,
+    pub(crate) reference_backed: bool,
 }
 
+/// A matched grid with unsupported paint must not acquire a solid black
+/// border merely because its text was placed by the control-table renderer.
+pub(crate) enum NativeRulePaint {
+    Unverified,
+    Projected(Vec<NativeRuleBorderSegment>),
+}
+
+impl NativeRulePaint {
+    pub(crate) fn into_segments(self) -> Option<Vec<NativeRuleBorderSegment>> {
+        match self {
+            Self::Unverified => None,
+            Self::Projected(segments) => Some(segments),
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn native_rule_border_projection(
     document: &Document,
     layout: PageLayout,
     page_number: usize,
     writing_mode: WritingMode,
 ) -> Option<Vec<NativeRuleBorderSegment>> {
-    native_rule_border_projection_inner(document, layout, Some(page_number), writing_mode)
+    native_rule_paint(document, layout, Some(page_number), writing_mode)?.into_segments()
 }
 
 pub(crate) fn native_rule_grid_admitted(
@@ -30,15 +48,18 @@ pub(crate) fn native_rule_grid_admitted(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> bool {
-    native_rule_border_projection_inner(document, layout, None, writing_mode).is_some()
+    matches!(
+        native_rule_paint(document, layout, None, writing_mode),
+        Some(NativeRulePaint::Projected(_))
+    )
 }
 
-fn native_rule_border_projection_inner(
+pub(crate) fn native_rule_paint(
     document: &Document,
     layout: PageLayout,
     page_number: Option<usize>,
     writing_mode: WritingMode,
-) -> Option<Vec<NativeRuleBorderSegment>> {
+) -> Option<NativeRulePaint> {
     if writing_mode.is_vertical() || !layout.has_source_margins() {
         return None;
     }
@@ -99,15 +120,16 @@ fn native_rule_border_projection_inner(
         return None;
     }
     let resolver = document_text_style_resolver(document)?;
-    if resolver.truncated() || !resolver.diagnostics().is_empty() {
-        return None;
-    }
     let font = document_default_font_size_px(document)?;
     let unit_px = layout.body_width_px() / f32::from(grid_extent);
     if !unit_px.is_finite() || unit_px <= 0.0 {
         return None;
     }
-    let mut segments = Vec::new();
+    let mut paint = if resolver.truncated() || !resolver.diagnostics().is_empty() {
+        NativeRulePaint::Unverified
+    } else {
+        NativeRulePaint::Projected(Vec::new())
+    };
     let mut previous_record = None;
     let mut previous_pitch = None;
     for (row_index, row) in rows.iter().enumerate() {
@@ -224,19 +246,25 @@ fn native_rule_border_projection_inner(
                     ],
                 ),
             ] {
-                if state & bit != 0 {
+                if state & bit != 0
+                    && let NativeRulePaint::Projected(segments) = &mut paint
+                {
                     let property = match bit {
                         1 => 1,
                         2 => 2,
                         _ => 3,
                     };
-                    let segment = native_rule_border_segment(
+                    let Some(segment) = native_rule_border_segment(
                         &resolver,
                         source_unit,
                         property,
                         direction,
                         points,
-                    )?;
+                    ) else {
+                        // Validate the remaining geometry, but never emit a partial grid.
+                        paint = NativeRulePaint::Unverified;
+                        continue;
+                    };
                     if page_number == Some(page) {
                         segments.push(segment);
                     }
@@ -244,7 +272,7 @@ fn native_rule_border_projection_inner(
             }
         }
     }
-    Some(segments)
+    Some(paint)
 }
 
 fn native_rule_border_segment(
@@ -254,6 +282,45 @@ fn native_rule_border_segment(
     direction: &'static str,
     points: [f32; 4],
 ) -> Option<NativeRuleBorderSegment> {
+    border_segment(resolver, source_unit, property, direction, points, None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordedRuleProfile {
+    Compact,
+    Landscape,
+    Form,
+    Paired,
+    Indexed,
+    Report,
+}
+
+pub(crate) fn recorded_rule_border_segment(
+    resolver: &DocumentTextStyleResolver,
+    source_unit: usize,
+    property: u8,
+    direction: &'static str,
+    points: [f32; 4],
+    profile: RecordedRuleProfile,
+) -> Option<NativeRuleBorderSegment> {
+    border_segment(
+        resolver,
+        source_unit,
+        property,
+        direction,
+        points,
+        Some(profile),
+    )
+}
+
+fn border_segment(
+    resolver: &DocumentTextStyleResolver,
+    source_unit: usize,
+    property: u8,
+    direction: &'static str,
+    points: [f32; 4],
+    profile: Option<RecordedRuleProfile>,
+) -> Option<NativeRuleBorderSegment> {
     let value = |id| resolver.uniform_optional_value_in_range(source_unit, source_unit + 1, id);
     let preset = match value(property)? {
         None => None,
@@ -261,18 +328,48 @@ fn native_rule_border_segment(
         _ => return None,
     };
     // Preset paint sizes are bounded renderer approximations, not decoded source units.
-    let (width, dashed) = match preset {
-        None | Some(0 | 0xffff) => (0.8, false),
-        Some(3) => (2.56, false),
-        Some(4) => (0.8, true),
+    let (width, dashed) = match (profile, preset) {
+        (
+            None | Some(RecordedRuleProfile::Form | RecordedRuleProfile::Paired),
+            None | Some(0 | 0xffff),
+        ) => (0.8, false),
+        (None, Some(3)) => (2.56, false),
+        (None | Some(RecordedRuleProfile::Form | RecordedRuleProfile::Paired), Some(4)) => {
+            (0.8, true)
+        }
+        // Report widths are nominal. The visibility bits remain separate
+        // from the preset, including on ruled cells with hidden sides.
+        (Some(RecordedRuleProfile::Report), None | Some(0 | 1 | 0xffff)) => (0.64, false),
+        (Some(RecordedRuleProfile::Report), Some(2)) => (0.96, false),
+        // Retain unresolved report styles in the layer tree, without
+        // synthesizing a solid stroke or discarding unrelated sides.
+        (Some(RecordedRuleProfile::Report), Some(7 | 15)) => (0.0, false),
+        // Approximate legacy strokes from the local print profiles.
+        // Unknown presets leave the entire legacy grid unpainted.
+        (Some(RecordedRuleProfile::Compact), Some(0 | 0xffff)) => (0.32, false),
+        (Some(RecordedRuleProfile::Compact | RecordedRuleProfile::Paired), Some(2)) => (0.8, false),
+        (Some(RecordedRuleProfile::Compact | RecordedRuleProfile::Paired), Some(3)) => {
+            (1.28, false)
+        }
+        (Some(RecordedRuleProfile::Compact), Some(4)) => (0.32, true),
+        (Some(RecordedRuleProfile::Landscape), None | Some(0 | 0xffff)) => (0.64, false),
+        (Some(RecordedRuleProfile::Landscape), Some(2)) => (1.28, false),
+        (Some(RecordedRuleProfile::Indexed), None | Some(0 | 0xffff)) => (0.96, false),
+        (Some(RecordedRuleProfile::Indexed), Some(4)) if property == 8 => (0.96, true),
         _ => return None,
     };
-    let transparency = match value(property + 3)? {
+    let (visibility_id, color_id) = if property == 8 {
+        (12, 20)
+    } else {
+        (property + 3, property + 14)
+    };
+    let transparency = match value(visibility_id)? {
         None => None,
         Some(DocumentTextStyleTypedValue::U8(value @ (0 | 1))) => Some(value),
+        Some(DocumentTextStyleTypedValue::U8(255)) if property == 8 => Some(255),
         _ => return None,
     };
-    let color = match value(property + 14)? {
+    let color = match value(color_id)? {
         None => None,
         Some(DocumentTextStyleTypedValue::U32(value)) => Some(value),
         _ => return None,
@@ -283,13 +380,14 @@ fn native_rule_border_segment(
         _ => return None,
     };
     Some(NativeRuleBorderSegment {
+        reference_backed: profile.is_some_and(|p| p != RecordedRuleProfile::Report),
         points,
         source_unit,
         direction,
         preset,
         transparency,
         color,
-        visible: transparency != Some(1),
+        visible: width > 0.0 && transparency != Some(1),
         stroke: format!(
             "#{:02x}{:02x}{:02x}",
             bgr & 0xff,
@@ -302,13 +400,15 @@ fn native_rule_border_segment(
 }
 
 pub(crate) fn push_native_rule_borders_svg(svg: &mut String, segments: &[NativeRuleBorderSegment]) {
-    svg.push_str("<g class=\"rjtd-native-rule-borders\" data-projection-kind=\"nativeRuleBorderProjection\" data-source-backed=\"true\" data-reference-backed=\"false\" data-decoded=\"false\" data-geometry-decoded=\"false\" data-paint-decoded=\"false\">");
+    let reference = segments.iter().any(|s| s.reference_backed);
+    svg.push_str(&format!("<g class=\"rjtd-native-rule-borders\" data-projection-kind=\"nativeRuleBorderProjection\" data-source-backed=\"true\" data-reference-backed=\"{reference}\" data-decoded=\"false\" data-geometry-decoded=\"false\" data-paint-decoded=\"false\">"));
     for segment in segments.iter().filter(|segment| segment.visible) {
         let [x0, y0, x1, y1] = segment.points;
         let dash = if segment.dashed {
-            " stroke-dasharray=\"3.2 3.2\""
+            let length = segment.width * 4.0;
+            format!(r#" stroke-dasharray="{length} {length}""#)
         } else {
-            ""
+            String::new()
         };
         svg.push_str(&format!("<line data-source-unit=\"{}\" data-direction=\"{}\" x1=\"{x0:.3}\" y1=\"{y0:.3}\" x2=\"{x1:.3}\" y2=\"{y1:.3}\" stroke=\"{}\" stroke-width=\"{:.3}\"{dash}/>", segment.source_unit, segment.direction, segment.stroke, segment.width));
     }
@@ -317,8 +417,14 @@ pub(crate) fn push_native_rule_borders_svg(svg: &mut String, segments: &[NativeR
 
 pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -> String {
     let [x0, y0, x1, y1] = segment.points;
+    let blocked = if segment.width == 0.0 {
+        r#","paintBlockedReason":"unsupported-rule-preset""#
+    } else {
+        ""
+    };
     format!(
-        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":false,\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false,\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
+        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":{},\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false{blocked},\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
+        segment.reference_backed,
         segment.source_unit,
         segment.direction,
         segment
@@ -333,7 +439,12 @@ pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -
         segment.visible,
         segment.stroke,
         segment.width,
-        if segment.dashed { "[3.2,3.2]" } else { "[]" }
+        if segment.dashed {
+            let length = segment.width * 4.0;
+            format!("[{length},{length}]")
+        } else {
+            "[]".into()
+        }
     )
 }
 

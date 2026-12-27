@@ -58,6 +58,12 @@ pub(crate) fn modern_view_writing_mode(styles: &[UnknownStyle]) -> Option<Writin
     let payload = view
         .payload()
         .get(offset..offset.checked_add(margin.payload_len())?)?;
+    view_margin_writing_mode(payload)
+}
+
+/// Direction evidence in the margin payload alone. This does not establish
+/// the full modern view profile, which also requires a valid paper record.
+pub(crate) fn view_margin_writing_mode(payload: &[u8]) -> Option<WritingMode> {
     if payload.get(..2) != Some(&[0, 0xd8]) {
         return None;
     }
@@ -101,6 +107,21 @@ pub struct DocumentTatechuyokoCandidate {
 }
 
 impl DocumentTatechuyokoCandidate {
+    /// Candidates follow source order. Identical digits in different caches
+    /// still require distinct, exact spans inside the inline delimiters.
+    pub(crate) fn for_skipped_inline<'a>(
+        candidates: &'a [Self],
+        entry: &crate::DocumentTextMapEntry,
+    ) -> Option<&'a Self> {
+        let index = candidates
+            .binary_search_by_key(&(entry.unit_start() + 1), |c| c.value_span.unit_start())
+            .ok()?;
+        let candidate = &candidates[index];
+        (candidate.value_span.unit_end() + 1 == entry.unit_end()
+            && candidate.text() == entry.text())
+        .then_some(candidate)
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -183,8 +204,8 @@ pub(crate) fn native_tatechuyoko_end(
     candidates: &[DocumentTatechuyokoCandidate],
     unit: usize,
 ) -> Option<usize> {
-    candidates
-        .iter()
-        .find(|c| c.record_span.unit_start() == unit)
-        .map(|c| c.end)
+    let index = candidates
+        .binary_search_by_key(&unit, |candidate| candidate.record_span.unit_start())
+        .ok()?;
+    Some(candidates[index].end)
 }

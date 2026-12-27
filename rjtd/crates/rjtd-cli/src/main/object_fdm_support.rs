@@ -6,9 +6,10 @@ use super::object_stream_support::*;
 use super::support::*;
 use super::text_position_count_support::{format_be16_hex_fields, read_be16_fields};
 
-pub(crate) const FDM_INDEX_HEADER_BYTES: usize = 20;
-pub(crate) const FDM_INDEX_ENTRY_BYTES: usize = 22;
-pub(crate) const FDM_INDEX_DECLARED_COUNT_OFFSET: usize = 18;
+pub(crate) use rjtd_core::fdm_index::{
+    FDM_INDEX_ENTRY_BYTES, fdm_index_declared_count, fdm_index_header_bytes, fdm_vector_segment,
+    parse_fdm_index_entries,
+};
 pub(crate) const FDM_INDEX_HEADER_V1: &str = "fdm-index-v1";
 
 pub(crate) fn fdm_vector_path_for_index(index_path: &str) -> Option<String> {
@@ -17,12 +18,11 @@ pub(crate) fn fdm_vector_path_for_index(index_path: &str) -> Option<String> {
         .map(|prefix| format!("{prefix}/FDMVector"))
 }
 
-pub(crate) fn fdm_index_declared_count(index_stream: &[u8]) -> Option<usize> {
-    read_be16_candidate(index_stream, FDM_INDEX_DECLARED_COUNT_OFFSET).map(usize::from)
-}
-
 pub(crate) fn fdm_index_trailing_bytes(index_stream: &[u8]) -> usize {
-    index_stream.len().saturating_sub(FDM_INDEX_HEADER_BYTES) % FDM_INDEX_ENTRY_BYTES
+    index_stream
+        .len()
+        .saturating_sub(fdm_index_header_bytes(index_stream))
+        % FDM_INDEX_ENTRY_BYTES
 }
 
 pub(crate) fn fdm_index_header_family(index_stream: &[u8]) -> &'static str {
@@ -34,56 +34,9 @@ pub(crate) fn fdm_index_header_family(index_stream: &[u8]) -> &'static str {
 }
 
 pub(crate) fn format_fdm_index_header_u16(index_stream: &[u8]) -> String {
-    format_be16_hex_fields(&index_stream[..index_stream.len().min(FDM_INDEX_HEADER_BYTES)])
-}
-
-pub(crate) fn parse_fdm_index_entries(
-    index_stream: &[u8],
-    vector_len: usize,
-) -> Vec<FdmIndexEntry> {
-    if index_stream.len() < FDM_INDEX_HEADER_BYTES {
-        return Vec::new();
-    }
-
-    let entry_bytes = index_stream.len() - FDM_INDEX_HEADER_BYTES;
-    let entry_count = entry_bytes / FDM_INDEX_ENTRY_BYTES;
-    let mut entries = Vec::with_capacity(entry_count);
-    for row_index in 0..entry_count {
-        let index_offset = FDM_INDEX_HEADER_BYTES + row_index * FDM_INDEX_ENTRY_BYTES;
-        let Some(vector_offset) = read_be32_at(index_stream, index_offset) else {
-            continue;
-        };
-        let Some(kind) = read_be16_candidate(index_stream, index_offset + 4) else {
-            continue;
-        };
-        let Some(left) = read_i32_be_at(index_stream, index_offset + 6) else {
-            continue;
-        };
-        let Some(top) = read_i32_be_at(index_stream, index_offset + 10) else {
-            continue;
-        };
-        let Some(right) = read_i32_be_at(index_stream, index_offset + 14) else {
-            continue;
-        };
-        let Some(bottom) = read_i32_be_at(index_stream, index_offset + 18) else {
-            continue;
-        };
-        let vector_offset = vector_offset as usize;
-        let row = index_stream[index_offset..index_offset + FDM_INDEX_ENTRY_BYTES].to_vec();
-        entries.push(FdmIndexEntry {
-            row_index,
-            index_offset,
-            row,
-            vector_offset,
-            kind,
-            left,
-            top,
-            right,
-            bottom,
-            valid_vector_offset: vector_offset < vector_len,
-        });
-    }
-    entries
+    format_be16_hex_fields(
+        &index_stream[..index_stream.len().min(fdm_index_header_bytes(index_stream))],
+    )
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -118,7 +71,7 @@ pub(crate) fn fdm_index_entry_stats(
             }
         }
 
-        let segment = fdm_vector_segment(entry.vector_offset, entries, vector_stream);
+        let segment = fdm_vector_segment(entry, entries, vector_stream);
         let segment_hits = fdm_segment_signature_hits(vector_hits, segment.start, segment.end);
         if !segment_hits.is_empty() {
             stats.image_rows += 1;
@@ -194,23 +147,6 @@ pub(crate) fn fdm_index_row_is_coordinate_like(row: &[u8]) -> bool {
         .count();
 
     negative_like_words >= 3 && strongly_negative_words >= 2 && small_positive_words >= 1
-}
-
-pub(crate) fn fdm_vector_segment(
-    vector_offset: usize,
-    entries: &[FdmIndexEntry],
-    vector_stream: &[u8],
-) -> FdmVectorSegment {
-    let start = vector_offset.min(vector_stream.len());
-    let end = entries
-        .iter()
-        .filter_map(|entry| {
-            (entry.vector_offset > vector_offset && entry.vector_offset <= vector_stream.len())
-                .then_some(entry.vector_offset)
-        })
-        .min()
-        .unwrap_or(vector_stream.len());
-    FdmVectorSegment { start, end }
 }
 
 pub(crate) fn fdm_segment_signature_hits(
@@ -382,11 +318,6 @@ pub(crate) fn read_le32_candidate(bytes: &[u8], offset: usize) -> Option<u32> {
 pub(crate) fn read_be32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     let bytes = bytes.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-}
-
-pub(crate) fn read_i32_be_at(bytes: &[u8], offset: usize) -> Option<i32> {
-    let bytes = bytes.get(offset..offset.checked_add(4)?)?;
-    Some(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
 pub(crate) fn format_usize_set(values: &BTreeSet<usize>) -> String {

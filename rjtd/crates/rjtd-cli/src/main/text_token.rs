@@ -1,6 +1,4 @@
-use rjtd_core::document_text::{
-    DocumentTextElement, map_document_text, read_document_text_payload,
-};
+use rjtd_core::document_text::{DocumentTextElement, read_document_text_payload};
 
 use crate::input::read_file;
 
@@ -20,14 +18,19 @@ pub(crate) fn run_text_tokens(mut args: impl Iterator<Item = String>) -> Result<
     let path = required_path(args.next(), "text-tokens")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    for element in payload.parsed_text().elements() {
+    for (element, _) in payload.elements_with_source() {
         match element {
             DocumentTextElement::TextRun(text) => {
                 write_stdout_line(&format!("text\t{}", escaped_text(text)))?;
             }
             DocumentTextElement::InlineText(segment) => {
                 write_stdout_line(&format!(
-                    "inline\t0x{:04x}\t{}",
+                    "{}\t0x{:04x}\t{}",
+                    if segment.is_terminated() {
+                        "inline"
+                    } else {
+                        "truncated-inline"
+                    },
                     segment.selector(),
                     escaped_text(segment.text())
                 ))?;
@@ -62,7 +65,7 @@ pub(crate) fn run_text_control_context(
         .transpose()?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let control_indexes = map
         .entries()
         .iter()
@@ -104,7 +107,7 @@ pub(crate) fn run_text_control_clusters(
         .transpose()?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let entries = map.entries();
     let mut index = 0usize;
 
@@ -154,7 +157,7 @@ pub(crate) fn run_text_control_ranges(
         .transpose()?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    let map = map_document_text(payload.bytes());
+    let map = payload.text_map();
     let entries = map.entries();
     let ranges = build_control_delimited_ranges(entries, filter);
 

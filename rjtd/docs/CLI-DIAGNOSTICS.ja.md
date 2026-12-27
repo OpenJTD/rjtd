@@ -18,6 +18,17 @@
 ルート名と DocItemInfo2 の元パスの対応関係は原本のまま保持する。名前の候補には、
 ハイレベルの解釈に先立ち、ネストされた DocItemInfo のレコード境界を検査する。
 
+ルート本文がない場合、`/ObjectSheets/DocSheet/DOCS_0002/DocumentText` のように
+規定の十進表記の ID を持ち、完全な `TextV.01` 本文が 1 件だけあれば
+`cat` が読み取り、`info` がそのパスを示す。対応する圧縮コンテナの内部も同様。
+ルートの書式・レイアウト・脚注は流用しない。候補が複数ある場合や ID が
+この表記に合わない場合は、`sheets` の一覧から `sheets --text` で選択する。
+モデルでは `Document::open_sheet_archive_with_limits` の後に `document_sheets`
+を使う。宣言した本文範囲が欠けていれば読み取り時にエラーを返す。
+物理断片の復元で複数のシートを連結しない。
+
+`text-tokens` の `truncated-inline` は、表示する値に終端がないことを示す。
+原本マップの範囲は次の区切り語の手前で終わる。
 
 ```sh
 cargo run -p rjtd-cli -- streams path/to/document.jtd

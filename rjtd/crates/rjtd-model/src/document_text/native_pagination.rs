@@ -1,6 +1,10 @@
 #[cfg(feature = "rendering")]
+mod legacy;
+#[cfg(feature = "rendering")]
 mod render;
 mod source;
+#[cfg(feature = "rendering")]
+pub(crate) use legacy::{RecordedColumn, RecordedLayout, RecordedSlot, legacy_pages};
 
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;

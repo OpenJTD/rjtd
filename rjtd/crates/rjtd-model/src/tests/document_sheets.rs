@@ -29,6 +29,73 @@ fn items(records: &[(u32, &str)]) -> Vec<u8> {
 }
 
 #[test]
+fn rootless_single_sheet_uses_its_declared_extent_and_never_borrows_root_layout() {
+    let mut body = named_text("原稿𠮷");
+    body.extend([0, 31, 0, 88]);
+    let stale = named_text("STALE");
+    let bytes = cfb_with_streams(&[
+        (FIRST_SHEET, &body),
+        ("/LineMark", &stale),
+        ("/JSSlipObject1", &stale),
+    ]);
+    let payload = rjtd_core::document_text::read_document_text_payload(&bytes).unwrap();
+    assert_eq!(payload.source_name(), FIRST_SHEET);
+    assert_eq!(payload.bytes(), body);
+    assert_eq!(payload.text(), "原稿𠮷");
+    let document = parse_document(&bytes).unwrap();
+    assert_eq!(document.plain_text(), "原稿𠮷\n");
+    assert_eq!(document.document_text_flow().unwrap().source(), FIRST_SHEET);
+    assert_eq!(document.raw_streams().len(), 1);
+    assert_eq!(document.raw_streams()[0].name(), FIRST_SHEET);
+    assert_eq!(document.source_containers()[0].bytes(), bytes);
+    assert!(matches!(
+        rjtd_core::document_text::read_document_text_payload_with_limits(
+            &bytes,
+            ParseLimits::DEFAULT.with_max_stream_bytes(body.len() - 1)
+        ),
+        Err(Error::ResourceLimit { .. })
+    ));
+}
+
+#[test]
+fn rootless_ambiguous_or_damaged_sheets_still_allow_explicit_inspection() {
+    let stale = named_text("STALE");
+    let first = named_text("First");
+    let second = named_text("Second");
+    for body in [named_text(""), first.clone(), second.clone()] {
+        let data = cfb_with_streams(&[
+            (SECOND_SHEET, &second),
+            (FIRST_SHEET, &body),
+            ("/Other", &stale),
+        ]);
+        assert!(matches!(parse_document(&data), Err(Error::Unsupported(_))));
+        let archive =
+            crate::Document::open_sheet_archive_with_limits(&data, ParseLimits::DEFAULT).unwrap();
+        let inventory = archive.document_sheets().unwrap();
+        assert_eq!(inventory.sheets.len(), 2);
+        assert_eq!(inventory.sheets[1].plain_text().unwrap(), "Second");
+        assert_eq!(inventory.sheets[0].body().path(), Some(FIRST_SHEET));
+    }
+    let data = cfb_with_streams(&[(FIRST_SHEET, &first[..first.len() - 1]), ("/Other", &stale)]);
+    assert!(matches!(parse_document(&data), Err(Error::InvalidData(_))));
+    let archive =
+        crate::Document::open_sheet_archive_with_limits(&data, ParseLimits::DEFAULT).unwrap();
+    assert!(matches!(
+        archive.document_sheets().unwrap().sheets[0].plain_text(),
+        Err(Error::InvalidData(_))
+    ));
+    let data = cfb_with_streams(&[("/ObjectSheets/DocSheet/DOCS_x/DocumentText", &second)]);
+    assert!(matches!(parse_document(&data), Err(Error::Unsupported(_))));
+    assert!(matches!(
+        crate::Document::open_sheet_archive_with_limits(
+            &data,
+            ParseLimits::DEFAULT.with_max_streams(0)
+        ),
+        Err(Error::ResourceLimit { .. })
+    ));
+}
+
+#[test]
 fn associates_sheet_name_candidates_by_id_and_reads_each_body_in_its_own_storage() {
     let root = named_text("Root");
     let first = named_text("First 𠮷");

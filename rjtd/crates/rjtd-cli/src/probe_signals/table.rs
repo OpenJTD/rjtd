@@ -1,7 +1,6 @@
 use rjtd_model::parse_document;
 
 use super::TableLineHeaderRowSignal;
-use super::document_text_headers::document_text_table_line_header_rows;
 
 pub(super) struct TableSignal {
     pub(super) signature: String,
@@ -23,7 +22,7 @@ pub(super) fn table_signal(bytes: &[u8]) -> TableSignal {
             line_header_rows: Vec::new(),
         };
     };
-    let line_header_rows = document_text_table_line_header_rows(bytes, document.table_candidates());
+    let line_header_rows = document.table_line_header_rows();
     let line_header_signature = table_line_header_signature(&line_header_rows);
     let candidate_count = document.table_candidates().len();
     let sparse_candidate_count = document
@@ -73,23 +72,20 @@ fn table_line_header_signature(rows: &[TableLineHeaderRowSignal]) -> String {
                 "{}:{}:{}-{}:{}:{}",
                 row.candidate_index,
                 row.row_index,
-                row.source_start,
-                row.source_end,
-                format_u16_values(&row.cell_offsets),
-                format_u16_values(&row.cell_extents)
+                row.source_units.start,
+                row.source_units.end,
+                format_u16_values(row.cells.iter().map(|cell| cell.offset_units)),
+                format_u16_values(row.cells.iter().map(|cell| cell.extent_units))
             )
         })
         .collect::<Vec<_>>()
         .join("|")
 }
 
-fn format_u16_values(values: &[u16]) -> String {
+fn format_u16_values(values: impl Iterator<Item = u16>) -> String {
+    let values = values.map(|value| value.to_string()).collect::<Vec<_>>();
     if values.is_empty() {
         return "-".to_string();
     }
-    values
-        .iter()
-        .map(u16::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
+    values.join(",")
 }

@@ -5,10 +5,6 @@ pub(crate) const DOCUMENT_TEXT_INLINE_START_TAG: u32 = 0x001d;
 #[cfg(feature = "rendering")]
 pub(crate) const DOCUMENT_TEXT_TEXT_RUN_MARKER: u16 = 0x001f;
 
-pub(crate) const DOCUMENT_TEXT_RUBY_BASE_SELECTOR: u16 = 0x0003;
-
-pub(crate) const DOCUMENT_TEXT_RUBY_TEXT_SELECTOR: u16 = 0x0082;
-
 pub(crate) const DOCUMENT_TEXT_TOC_PAGE_SELECTOR: u16 = 0x0101;
 
 #[cfg(feature = "rendering")]
@@ -166,6 +162,16 @@ impl Paragraph {
         &self.inlines
     }
 
+    /// Visible text in model order. Ruby contributes its base once. Unknown
+    /// objects remain in the paragraph without inventing display characters.
+    pub fn visible_text_fragments(&self) -> impl Iterator<Item = &str> {
+        self.inlines.iter().filter_map(|inline| match inline {
+            Inline::Text(run) => Some(run.text()),
+            Inline::Ruby(ruby) => Some(ruby.base_text()),
+            Inline::Unknown(_) => None,
+        })
+    }
+
     pub fn style(&self) -> Option<&StyleRef> {
         self.style.as_ref()
     }
@@ -219,6 +225,11 @@ impl RubyAnnotation {
 
     pub fn annotation_selector(&self) -> u16 {
         self.annotation_selector
+    }
+
+    /// Observed below-base variants. Exact placement and font remain unknown.
+    pub fn below_base_candidate(&self) -> bool {
+        matches!(self.annotation_selector, 0x880 | 0x882 | 0x888 | 0x890)
     }
 
     pub fn annotation_source(&self) -> &UnknownObject {
