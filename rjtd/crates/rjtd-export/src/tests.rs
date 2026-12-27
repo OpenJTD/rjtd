@@ -393,6 +393,92 @@ fn exports_markdown_from_document_model() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn has_direct_pdf_pages(pdf: &[u8]) -> bool {
+    let pages = pdf_page_object_count(pdf);
+    let encoded = pdf_byte_pattern_count(pdf, b"  /Filter /LZWDecode\n");
+    pages > 0
+        && pdf_byte_pattern_count(pdf, b"  /Contents ") == pages
+        && pdf_byte_pattern_count(pdf, b"  /Resources <<") >= pages
+        && pdf_byte_pattern_count(pdf, b"stream\nq\n1 1 1 rg\n") + encoded == pages
+        && pdf_byte_pattern_count(pdf, b" re\nW\nn\nq\n") + encoded >= pages
+        && pdf_byte_pattern_count(pdf, b"\nQ\nendstream") + encoded >= pages
+        && find_subslice(pdf, b"/S1 Do").is_none()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pdf_page_contents_resolve_to_each_pages_own_selectable_text() {
+    let svg = |text: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><text x="12" y="24" font-family="sans-serif" font-size="14">{text}</text></svg>"#
+        )
+    };
+    let pdf = svgs_to_pdf(&[svg("A"), svg("BC")], None).unwrap();
+    // Follow the generated xref and page references. Merely finding text
+    // somewhere in the file would also pass for an uninvoked Form.
+    let start = crate::pdf::safety::find_last_subslice(&pdf, b"startxref\n").unwrap();
+    let offset: usize = std::str::from_utf8(&pdf[start..])
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let xref = std::str::from_utf8(&pdf[offset..]).unwrap();
+    assert!(xref.starts_with("xref\n0 "));
+    let object = |id: usize| {
+        let row = xref.lines().nth(id + 2).unwrap();
+        let offset = row[..10].parse::<usize>().unwrap();
+        let object = &pdf[offset..];
+        assert!(object.starts_with(format!("{id} 0 obj\n").as_bytes()));
+        &object[..find_subslice(object, b"\nendobj").unwrap()]
+    };
+    let reference = |dict: &[u8], key: &str| {
+        let rest = &dict[find_subslice(dict, key.as_bytes()).unwrap() + key.len()..];
+        let id =
+            std::str::from_utf8(&rest[..rest.iter().position(|&b| b == b' ').unwrap()]).unwrap();
+        id.parse::<usize>().unwrap()
+    };
+    let tree = object(reference(object(1), "/Pages "));
+    let tree = std::str::from_utf8(tree).unwrap();
+    let kids = tree
+        .split_once("/Kids [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let mut fonts = BTreeSet::new();
+    let mut counts = Vec::new();
+    for id in kids.split_ascii_whitespace().step_by(3) {
+        let page = object(id.parse().unwrap());
+        let font = reference(page, "/fo0 ");
+        assert!(fonts.insert(font));
+        let cmap = object(reference(object(font), "/ToUnicode "));
+        assert!(find_subslice(cmap, b"begincmap").is_some());
+        let contents = object(reference(page, "/Contents "));
+        let stream = &contents[find_subslice(contents, b"\nstream\n").unwrap() + 8..];
+        let body = stream.strip_suffix(b"\nendstream").unwrap();
+        let length =
+            std::str::from_utf8(&contents[..find_subslice(contents, b"\nstream\n").unwrap()])
+                .unwrap();
+        assert!(length.contains(&format!("/Length {}\n", body.len())));
+        assert!(body.starts_with(b"q\n1 1 1 rg\n"));
+        assert!(body.ends_with(b"\nQ"));
+        assert!(find_subslice(body, b" Do").is_none());
+        assert!(find_subslice(body, b"3 Tr").is_none());
+        let glyphs = pdf_byte_pattern_count(body, b" Tj");
+        assert_eq!(pdf_byte_pattern_count(body, b"/fo0 14 Tf"), glyphs);
+        assert_eq!(
+            pdf_byte_pattern_count(body, b"0.75 0 0 -0.75 0 0 Tm"),
+            glyphs
+        );
+        counts.push(glyphs);
+    }
+    assert_eq!(counts, [1, 2]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn exports_pdf_from_document_model() {
     let document = Document::from_plain_text("銀河鉄道\n午后の授業");
@@ -404,9 +490,11 @@ fn exports_pdf_from_document_model() {
     assert!(pdf_text.contains("/MediaBox [0 0 "));
     assert!(pdf_text.contains("1 1 1 rg\n0 0 "));
     assert!(pdf_text.contains(" re\nf\nQ\nq\n"));
-    assert!(pdf_text.contains("/S1 Do"));
-    assert!(pdf_text.contains("/Subtype /Form"));
-    assert!(pdf_text.contains("/FormType 1"));
+    assert!(has_direct_pdf_pages(&pdf));
+    assert!(pdf_text.contains("/Resources <<\n    /Font <<"));
+    assert!(pdf_text.contains("/ToUnicode "));
+    assert!(pdf_text.contains("/CIDFontType"));
+    assert!(pdf_text.contains(" Tj\n"));
     assert!(pdf_text.contains("/Producer (rjtd)"));
     assert!(!pdf_text.contains("/SMask"));
     assert!(pdf_preview_safety_issues(&pdf).is_empty());
@@ -441,11 +529,9 @@ fn exports_pdf_does_not_apply_layout_hints_from_filename_only() {
 
     assert!(pdf.starts_with(b"%PDF-1.4"));
     assert!(pdf_text.contains("/MediaBox [0 0 595.5 842.25]"));
-    assert!(pdf_text.contains("1 1 1 rg\n0 0 595.5 842.25"));
-    assert!(pdf_text.contains(" re\nf\nQ\nq\n"));
-    assert!(pdf_text.contains("q\n595.5 0 0 842.25 0 0 cm"));
-    assert!(pdf_text.contains("/S1 Do\nQ"));
-    assert!(pdf_text.contains("/FormType 1"));
+    assert!(pdf_text.contains("/Filter /LZWDecode"));
+    assert!(has_direct_pdf_pages(&pdf));
+    assert!(pdf_page_object_count(&pdf) > 1);
     assert!(!pdf_text.contains("/Group <<"));
     assert!(!pdf_text.contains("/S /Transparency"));
     assert!(!pdf_text.contains("/SMask"));
@@ -464,17 +550,41 @@ fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
     assert!(pdf.starts_with(b"%PDF-1.4"));
     assert!(pdf_text.contains("/MediaBox [0 0 90 60]"));
     assert!(pdf_text.contains("1 1 1 rg\n0 0 90 60 re\nf\nQ\nq\n"));
-    assert!(pdf_text.contains("90 0 0 60 0 0 cm\n/S1 Do\nQ"));
-    assert!(pdf_text.contains("/Subtype /Form"));
-    assert!(pdf_text.contains("/FormType 1"));
-    assert!(pdf_text.contains("/BBox [0 0 120 80]"));
-    assert!(pdf_text.contains("/Matrix [0.008333334 0 0 0.0125 0 0]"));
+    assert!(has_direct_pdf_pages(&pdf));
+    assert!(
+        pdf_text
+            .contains("90 0 0 60 0 0 cm\n0.008333334 0 0 0.0125 0 0 cm\n0 0 120 80 re\nW\nn\nq\n")
+    );
+    assert!(pdf_text.contains("/ColorSpace <<"));
+    assert!(pdf_text.contains("/cs0 cs"));
+    assert!(!pdf_text.contains(" Tj"));
     assert!(!pdf_text.contains("/Group <<"));
     assert!(!pdf_text.contains("/S /Transparency"));
     assert!(!pdf_text.contains("/SMask"));
     assert!(pdf_preview_safety_issues(&pdf).is_empty());
     assert_eq!(count_pdf_eof_markers(&pdf), 1);
     assert!(pdf.ends_with(b"%%EOF"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn direct_pdf_page_preserves_clipped_image_and_its_alpha_mask() {
+    // Two pixels, one translucent red and one opaque green.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="80">
+      <defs><clipPath id="crop"><rect width="30" height="20"/></clipPath></defs>
+      <g transform="translate(8 12)" clip-path="url(#crop)">
+        <image width="80" height="40" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DQwPCf4T8ADn0Dfur2k8AAAAAASUVORK5CYII="/>
+      </g>
+    </svg>"##;
+    let pdf = svgs_to_pdf(&[svg.to_owned()], None).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(has_direct_pdf_pages(&pdf));
+    assert!(text.contains("/Resources <<\n    /XObject <<\n      /xo0 "));
+    assert_eq!(text.matches("/xo0 Do").count(), 1);
+    assert_eq!(text.matches("/Subtype /Image").count(), 2);
+    assert!(text.contains("1 0 0 1 8 12 cm"));
+    assert!(text.matches("\nW\nn\n").count() >= 2);
+    assert_eq!(pdf_preview_safety_issues(&pdf), ["soft-mask"]);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1286,8 +1396,11 @@ fn local_samples_export_to_valid_pdf_when_available() {
                 }
                 let form_xobject_count = pdf_byte_pattern_count(&pdf, b"/Subtype /Form");
                 let form_type_count = pdf_byte_pattern_count(&pdf, b"/FormType 1");
-                if form_xobject_count == 0 {
-                    failures.push(format!("{}: missing Form XObject wrapper", path.display()));
+                if !has_direct_pdf_pages(&pdf) {
+                    failures.push(format!(
+                        "{}: missing direct PDF page content",
+                        path.display()
+                    ));
                 }
                 if form_type_count != form_xobject_count {
                     failures.push(format!(
@@ -1410,9 +1523,9 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
         }
         let form_xobject_count = pdf_byte_pattern_count(&pdf, b"/Subtype /Form");
         let form_type_count = pdf_byte_pattern_count(&pdf, b"/FormType 1");
-        if form_xobject_count == 0 {
+        if !has_direct_pdf_pages(&pdf) {
             failures.push(format!(
-                "{}: missing Form XObject wrapper",
+                "{}: missing direct PDF page content",
                 pdf_path.display()
             ));
         }

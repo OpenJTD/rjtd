@@ -1,4 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
+mod borders;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod convert;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod fonts;
