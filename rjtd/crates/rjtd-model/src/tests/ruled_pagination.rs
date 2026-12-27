@@ -1,7 +1,10 @@
 use super::support::{cfb_with_streams, extend_units};
 use crate::*;
 
-fn sheet(columns: usize, edit: impl FnOnce(&mut [u16], &mut [u16], &mut [u16])) -> Document {
+fn sheet(
+    columns: usize,
+    edit: impl FnOnce(&mut Vec<u16>, &mut Vec<u16>, &mut Vec<u16>),
+) -> Document {
     let multi = columns == 4;
     let mut view = vec![0; 10];
     let mut record = |code: u16, payload: &[u8]| {
@@ -133,9 +136,45 @@ fn ruled_sheets_require_consistent_ranges_cells_and_paper() {
         sheet(1, |_, _, page| page[27] = 0),
         sheet(4, |_, lines, _| lines[14] = 2),
         sheet(4, |_, _, page| page[49] = 1),
-        sheet(4, |_, _, page| *page.last_mut().unwrap() += 1),
+        sheet(4, |_, _, page| *page.last_mut().unwrap() += 3),
     ] {
         assert!(ruled_page(&doc, WritingMode::Horizontal).is_none());
     }
     assert!(ruled_page(&sheet(1, |_, _, _| {}), WritingMode::VerticalRl).is_none());
+}
+
+#[test]
+fn logical_break_requires_paired_ranges_on_one_sheet() {
+    for (page_index, control, flag, accepted) in [
+        (0, 12, 0x82, true),
+        (1, 12, 0x82, false),
+        (0, 11, 0x82, false),
+        (0, 12, 2, false),
+    ] {
+        let doc = sheet(4, |words, lines, page| {
+            // End the section, break, then reopen it on the same paper.
+            let at: usize = lines[9..17].iter().step_by(2).map(|v| *v as usize).sum();
+            words.splice(
+                at..at,
+                [
+                    28, 32, 12, 0, 1, 0, 0, 0, 12, 0, 32, 31, 10, control, 28, 32, 12, 0, 0, 1, 0,
+                    0, 12, 0, 32, 31, 10,
+                ],
+            );
+            lines.splice(17..17, [13, 11, 1, flag, 13, 11]);
+            lines[24] = 2;
+            lines[4] += 3;
+            lines[6] += 2;
+            lines[8] += 3;
+            page[13] += 2;
+            page[49] = page_index;
+            page[51] = 0;
+            page[53] += 2;
+            page[55] += 3;
+        });
+        assert_eq!(
+            ruled_page(&doc, WritingMode::Horizontal).is_some(),
+            accepted
+        );
+    }
 }

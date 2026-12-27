@@ -278,46 +278,69 @@ fn column_starts(
     if !matches!((columns, intervals.first()?.flag_word), (1, 3) | (4, 11)) {
         return None;
     }
-    let mut starts = vec![0];
-    for interval in intervals.iter().skip(1) {
-        if !matches!(interval.flag_word, 0 | 2 | 3 | 0x42) {
-            return None;
-        }
-        if interval.flag_word == 3 && interval.unit_start < content_end {
-            starts.push(interval.record_index);
-        }
-    }
     let split = (first.line_end as usize).checked_add(1)?;
     if split != usize::from(read_be16_at(line, 12)?) {
         return None;
     }
-    // A PageMark range can span two columns. The second range belongs
-    // to the same paper only when its index stays zero and its start
-    // coincides with the third column. Never continue into page index 1.
-    match starts.as_slice() {
-        [0] if columns == 1
-            && split.checked_add(1)? == intervals.len()
-            && intervals[split].delta() == 1 => {}
-        [0, _, mid, _] if columns == 4 && *mid == split => {
-            let next = marks.get(1)?;
-            // Only the exact extent and the observed one-extra-per-column
-            // extent are supported. Other trailing counts remain unexplained.
-            let extent = (next.line_end as usize).checked_add(1)?;
-            if next.index != 0
-                || next.flags != 0x30001
-                || next.line_start as usize != split
-                || (extent != intervals.len() && extent != intervals.len() + columns)
-            {
-                return None;
-            }
+    let mut starts = vec![0];
+    if columns == 1 {
+        if split.checked_add(1)? != intervals.len()
+            || intervals[split].delta() != 1
+            || intervals[1..].iter().any(|r| {
+                !(matches!(r.flag_word, 0 | 2) || r.flag_word == 3 && r.unit_start == content_end)
+            })
+        {
+            return None;
         }
-        _ => return None,
+        return Some(starts);
+    }
+
+    // Two logical pages can share paper index zero. Require independent
+    // evidence from the ranges, the boundary controls and the column starts.
+    let second = marks.get(1)?;
+    let extent = (second.line_end as usize).checked_add(1)?;
+    if second.index != 0 || second.line_start as usize != split || split >= intervals.len() {
+        return None;
+    }
+    let explicit = second.flags == 0x30000;
+    // Saved ranges may include trailing slots. Do not invent lines to
+    // fill them. Require the next paper to corroborate any excess.
+    if !matches!(second.flags, 0x30000 | 0x30001)
+        || extent.checked_sub(intervals.len())? > columns
+        || (extent > intervals.len()
+            && !marks
+                .get(2)
+                .is_some_and(|next| next.index == 1 && next.line_start as usize == extent))
+    {
+        return None;
+    }
+    if explicit
+        && (split < 2
+            || intervals[split - 2].flag_word != 11
+            || intervals[split - 1].flag_word != 0x82
+            || intervals[split].flag_word != 11)
+    {
+        return None;
+    }
+    for interval in intervals.iter().skip(1) {
+        let i = interval.record_index;
+        match interval.flag_word {
+            0 | 2 | 0x42 => {}
+            3 if interval.unit_start < content_end => starts.push(i),
+            11 if explicit && i + 2 == split => {}
+            0x82 if explicit && i + 1 == split && interval.delta() == 1 => {}
+            11 if explicit && i == split => starts.push(i),
+            _ => return None,
+        }
+    }
+    if starts.len() != columns || starts[2] != split {
+        return None;
     }
     Some(starts)
 }
 
 /// Validate all frames, including empty cells. A row ending (000e) and
-/// a column advance (000b) are distinct from a physical page break (000c).
+/// a column advance (000b) are distinct from a logical page break (000c).
 fn check_row(
     events: &[DocumentTextFlowEvent],
     interval: &ShanaiLanLineMarkInterval,
@@ -343,17 +366,22 @@ fn check_row(
                         }
                         in_table = true;
                     } else if starts.len() == 1
-                        || !matches!(
-                            event.verified_row_words()?,
-                            [_, _, _, _, 0, 1, 6..=8, 0xffff, 0, _, _, _, _]
-                        )
+                        || !(matches!(
+                            event.verified_row_words(),
+                            Some([_, _, _, _, 0, 1, 6..=8, 0xffff, 0, _, _, _, _])
+                        ) || event.raw_words() == [28, 16, 10, 0, 0xffff, 0, 10, 0, 16, 31])
                     {
                         return None;
                     }
                 }
-                0x20 if i == 0
-                    && starts.len() > 1
-                    && event.raw_words()[4..] == [0, 1, 0, 0, 12, 0, 32, 31] => {}
+                0x20 if interval.flag_word == 11
+                    && event.unit_start() == interval.unit_start
+                    && starts.len() == 4
+                    && interval.delta() == 13
+                    && ((starts.contains(&i)
+                        && event.raw_words()[4..] == [0, 1, 0, 0, 12, 0, 32, 31])
+                        || (i + 2 == starts[2]
+                            && event.raw_words()[4..] == [1, 0, 0, 0, 12, 0, 32, 31])) => {}
                 0x30 if in_table => {
                     let [_, _, _, _, left, right, 255, 0 | 2, _, _, _, _] = event.raw_words()
                     else {
@@ -371,6 +399,9 @@ fn check_row(
                 14 if in_table && prev_end > 0 && event.unit_end() == interval.unit_end => {
                     closed = true
                 }
+                0x10 if !in_table && starts.len() == 4 && event.unit_end() == interval.unit_end => {
+                }
+                0x0c if interval.flag_word == 0x82 && starts.get(2) == Some(&(i + 1)) => {}
                 11 if starts.len() > 1
                     && interval.flag_word == 0x42
                     && starts.contains(&(i + 1)) => {}
@@ -383,6 +414,12 @@ fn check_row(
             }
             _ => return None,
         }
+    }
+    if matches!(interval.flag_word, 0x42 | 0x82)
+        && !matches!(events, [event] if event.kind() == DocumentTextFlowKind::Control
+            && matches!((interval.flag_word,event.code()), (0x42,Some(11)) | (0x82,Some(12))))
+    {
+        return None;
     }
     if in_table != closed {
         return None;

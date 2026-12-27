@@ -424,6 +424,14 @@ fn local_ruled_sheets_keep_all_text_on_their_original_page_when_available() {
             false,
         ),
         (
+            "ichitaro-20041103142937-seminar2004-part2_1-img-shortcutkey1.jtd",
+            true,
+        ),
+        (
+            "ichitaro-20041103143104-seminar2004-part2_2-img-shortcutkey2.jtd",
+            true,
+        ),
+        (
             "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3.jtd",
             true,
         ),

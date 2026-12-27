@@ -1739,22 +1739,6 @@ fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnown
             LocalReferencePdfKnownDivergence::pagination(1, 2),
         ),
         (
-            "ichitaro-20041103142937-seminar2004-part2_1-img-shortcutkey1",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                4,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
-            "ichitaro-20041103143104-seminar2004-part2_2-img-shortcutkey2",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                4,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
             "ichitaro-20050214114830-seminar2004-part2_3-img-toolbox",
             LocalReferencePdfKnownDivergence::pagination_with_media_box(
                 1,

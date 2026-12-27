@@ -171,9 +171,16 @@ at page index zero for one or four columns respectively. A `0x000e`
 closes a physical row. Paragraph breaks within its `0x0030` cells do
 not advance the row. The active view's `0x00f8` margins are used only
 when the `0x008f` grid fits at the candidate quarter-em scale and the
-page pitch agrees with the default font. Explicit page breaks, stale
+page pitch agrees with the default font. Unpaired page breaks, stale
 text or inconsistent records reject this plan. Placement remains
 approximate (`decoded:false`). Borders and fills are unresolved.
+
+Two consecutive ranges on paper index zero can contain an explicit
+logical page break. For the four-column case, the section end, standalone
+`0x000c`, line flag `0x0082`, section restart and the third column must
+agree at the second range. A range starting on paper index one cannot be
+folded onto the first sheet. A standalone `0x0010` may end a prose line
+outside the ruled rows.
 
 SVG and `getPageLayerTree` share the table placement decision. A grid that
 would repeat text on a later page stays diagnostic on page one. A rendered
