@@ -544,8 +544,20 @@ existing candidate/fallback limits.
 
 `/LayoutBoxText` also contains length-delimited `TextV.01` blocks. Their bounded
 content is mapped in text mode from its beginning, including leading text and
-UTF-16 surrogate pairs. Only visible text/inline entries are projected;
-skipped inline annotations remain in the preserved raw stream.
+UTF-16 surrogate pairs. Only visible text and inline entries enter the
+body. Preserve skipped annotations in the raw stream. A complete grouped ruby
+record with both matching caches can paint the reading separately.
+
+For older physical rows, match complete references within each row against
+type-2 `/Frame` IDs, the `/LayoutBoxText` directory IDs and the `/LayoutBox`
+record count. A zero-length entry still owns its ID. Children inherit the
+parent page. Duplicate ownership, cycles, nesting beyond one level or
+inconsistent extents prevent this projection. Within `0x6668`, the
+`0x6004`, `0x6006` and `0x6009` properties supply candidate default size,
+insets and line gap respectively. Keep physical UTF-16 offsets into the
+original stream. Six local documents exercise per-page frame text counts
+and exact source slices. Wrapping, alignment, glyph metrics and exact
+positions remain provisional.
 
 A control-only block must not fall back to treating every printable control
 payload word as text. The first block of `054_font_size_paragraph_plus` contains

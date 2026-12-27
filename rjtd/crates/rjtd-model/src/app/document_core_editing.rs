@@ -66,6 +66,7 @@ impl DocumentCore {
             print_date: None,
             dpi: APP_DEFAULT_DPI,
             page_layout,
+            recorded_layout: None,
             show_paragraph_marks: false,
             show_control_codes: false,
             show_transparent_borders: false,

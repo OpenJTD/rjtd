@@ -444,7 +444,18 @@ geometry/font metrics は既存 candidate/fallback の制限を維持する。
 
 `/LayoutBoxText` にも長さで区切られた `TextV.01` block がある。区切られた content は
 先頭から text mode で map し、先頭テキストと UTF-16 surrogate pair も保持する。
-可視 text/inline だけを投影し、skipped inline annotation は raw stream に保持する。
+本文には可視 text/inline だけを使う。注記は raw stream に保持する。
+グループルビのレコード、親文字、読みの両キャッシュが完全に一致する場合に限り、
+読みを独立した注記として描画する。
+
+旧形式では、物理行内で完結する参照と、型 2 の `/Frame` ID、
+`/LayoutBoxText` のディレクトリ ID、`/LayoutBox` のレコード数を照合する。
+長さゼロの項目も一つの ID を占める。子は親のページを引き継ぐ。参照の重複、
+循環、二段以上の入れ子、不完全な範囲ではこの投影を使わない。
+`0x6668` 内の `0x6004`、`0x6006`、`0x6009` はそれぞれ基準文字サイズ、
+内側余白、行間の候補を与える。保存位置はストリームの UTF-16 単位で保持する。
+ローカル 6 文書でフレーム文字のページ別内訳と元の文字列を照合した。
+折り返し、端揃え、文字の実寸、厳密な座標は未確定。
 
 制御だけの block で printable な payload word をすべて文字として読む fallback は
 使わない。`054_font_size_paragraph_plus` の最初の block はタイトルではなく object

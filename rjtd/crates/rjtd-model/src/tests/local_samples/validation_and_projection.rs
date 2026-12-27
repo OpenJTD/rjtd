@@ -3,6 +3,82 @@ use crate::*;
 use std::fs;
 
 #[test]
+fn recorded_text_frames_follow_body_pages_when_available() {
+    for (name, expected) in [
+        (
+            "ichitaro-20030422210439-success-002-success_data-natsu.jtd",
+            &[945, 0][..],
+        ),
+        (
+            "ichitaro-20030415170937-success-001-success_data-fujimoto_file.jtd",
+            &[14, 64, 0],
+        ),
+        (
+            "ichitaro-20030316043238-success-001-success_data-iwata_file.jtd",
+            &[0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "ichitaro-20030315133825-success-001-success_data-kazoku_ryoko.jtd",
+            &[153],
+        ),
+        (
+            "ichitaro-20030326021145-success-002-success_data-tounyou.jtd",
+            &[99],
+        ),
+        (
+            "ichitaro-20030422200204-success-002-success_data-kafun.jtd",
+            &[258],
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert!(core.has_recorded_boxes(), "{name}");
+        assert_eq!(core.page_count() as usize, expected.len());
+        let bytes = raw_stream_bytes(core.document(), LAYOUT_BOX_TEXT_PATH).unwrap();
+        for (page, &count) in expected.iter().enumerate() {
+            let projection = core.page_box_text(core.page_layout(), page + 1);
+            let slots = projection.as_ref().map_or(&[][..], |p| p.slots.as_slice());
+            assert_eq!(
+                slots
+                    .iter()
+                    .flat_map(|s| s.text.chars())
+                    .filter(|c| !c.is_whitespace())
+                    .count(),
+                count,
+                "{name} page {}",
+                page + 1
+            );
+            for slot in slots {
+                let span = &slot.source_span;
+                let raw = &bytes[span.byte_start()..span.byte_end()];
+                assert!(
+                    raw.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|u| u16::from_be_bytes(*u))
+                        .eq(slot.text.encode_utf16())
+                );
+                assert!(slot.frame_source.is_some());
+                assert!(slot.y >= 0.0 && slot.y + slot.font_size <= core.page_layout().height_px());
+            }
+        }
+        if name.ends_with("-natsu.jtd") {
+            let snapshot = core.save_snapshot();
+            let layout = core.page_layout();
+            core.insert_text(0, 0, 0, "A").unwrap();
+            assert!(!core.has_recorded_boxes());
+            core.restore_snapshot(snapshot).unwrap();
+            assert_eq!(core.page_layout(), layout);
+            assert!(core.has_recorded_boxes());
+            assert!(core.page_box_text(layout, 2).is_none());
+        }
+    }
+}
+
+#[test]
 fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
     let path =
         local_samples_dir().join("ichitaro-20030316043238-success-001-success_data-iwata_file.jtd");

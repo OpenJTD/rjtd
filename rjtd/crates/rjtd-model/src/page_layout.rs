@@ -459,8 +459,9 @@ pub(super) fn page_layer_projection_json(
             layers.push(|output| push_page_layer_page_frame_shape_json(output, projection, shape));
         }
     }
-    if let Some(separator) =
-        page_mark_section_separator_projection(&core.document, layout, page_num as usize + 1)
+    if !core.has_recorded_boxes()
+        && let Some(separator) =
+            page_mark_section_separator_projection(&core.document, layout, page_num as usize + 1)
     {
         layers.push(|output| push_page_layer_page_mark_separator_json(output, &separator));
     }
@@ -740,8 +741,7 @@ pub(super) fn page_layer_projection_json(
         }
     }
     let vertical_placement = vertical_page_text_placement(layout, lines);
-    let layout_box_text_projection =
-        layout_box_text_projection(&core.document, layout, page_num as usize + 1);
+    let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
     let mut table_projection = PageTableProjection::new(
         core,
         page_num as usize + 1,
@@ -853,7 +853,7 @@ pub(super) fn page_layer_projection_json(
             layers.push(|output| output.push_str(&summary));
         }
     }
-    if let Some(projection) = &layout_box_text_projection {
+    let add_box_text = |layers: &mut PageLayerOutput, projection: &LayoutBoxTextProjection| {
         for slot in &projection.slots {
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),
@@ -874,6 +874,11 @@ pub(super) fn page_layer_projection_json(
                 )
             });
         }
+    };
+    if !core.has_recorded_boxes()
+        && let Some(projection) = &layout_box_text_projection
+    {
+        add_box_text(&mut layers, projection);
     }
     for projection in [
         table_projection.control_flow.as_ref(),
@@ -1181,6 +1186,13 @@ pub(super) fn page_layer_projection_json(
         }
     }
 
+    // Match the SVG paint order for anchored text above the body. Preserve
+    // the established replay paths for the older diagnostic projection.
+    if core.has_recorded_boxes()
+        && let Some(projection) = &layout_box_text_projection
+    {
+        add_box_text(&mut layers, projection);
+    }
     // Native page projections replace the fallback flow. No subsequent
     // operation can add a fallback text leaf.
     let (mut output, mut text_sources) = match layers {

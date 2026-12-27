@@ -68,7 +68,42 @@ struct Slice {
     slot: RecordedSlot,
 }
 
+type PageBoxes = BTreeMap<usize, LayoutBoxTextProjection>;
+
+#[derive(Debug, Clone)]
+pub(crate) struct RecordedLayout {
+    original: PageLayout,
+    boxes: Option<PageBoxes>,
+}
+
+impl DocumentCore {
+    pub(crate) fn clear_recorded_layout(&mut self) {
+        if let Some(recorded) = self.recorded_layout.take() {
+            self.page_layout = recorded.original;
+        }
+    }
+
+    pub(crate) fn has_recorded_boxes(&self) -> bool {
+        self.recorded_layout
+            .as_ref()
+            .is_some_and(|r| r.boxes.is_some())
+    }
+
+    pub(crate) fn page_box_text(
+        &self,
+        layout: PageLayout,
+        page: usize,
+    ) -> Option<std::borrow::Cow<'_, LayoutBoxTextProjection>> {
+        if let Some(boxes) = self.recorded_layout.as_ref().and_then(|r| r.boxes.as_ref()) {
+            // No entry means no text boxes on this page, including blank pages.
+            return boxes.get(&page).map(std::borrow::Cow::Borrowed);
+        }
+        layout_box_text_projection(&self.document, layout, page).map(std::borrow::Cow::Owned)
+    }
+}
+
 pub(crate) struct RecordedPages {
+    boxes: Option<PageBoxes>,
     layout: PageLayout,
     pages: Vec<Vec<Slice>>,
 }
@@ -79,7 +114,14 @@ impl RecordedPages {
     }
 
     pub(crate) fn line_count(&self) -> usize {
-        self.pages.iter().map(Vec::len).sum()
+        let text = self.pages.iter().map(Vec::len).sum::<usize>();
+        let boxes = self
+            .boxes
+            .iter()
+            .flat_map(|b| b.values())
+            .map(|b| b.slots.len())
+            .sum::<usize>();
+        text.saturating_add(boxes)
     }
 
     pub(crate) fn apply(self, core: &mut DocumentCore) {
@@ -104,6 +146,11 @@ impl RecordedPages {
                     .collect()
             })
             .collect();
+        core.clear_recorded_layout();
+        core.recorded_layout = Some(RecordedLayout {
+            original: core.page_layout,
+            boxes: self.boxes,
+        });
         core.page_layout = self.layout;
     }
 }

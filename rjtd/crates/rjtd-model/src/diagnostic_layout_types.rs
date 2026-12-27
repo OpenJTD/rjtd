@@ -202,7 +202,7 @@ pub(crate) struct LayoutBoxTextSlot {
 #[cfg(feature = "rendering")]
 pub(crate) struct LayoutBoxFrameSource {
     pub(crate) frame_id: u16,
-    pub(crate) parent_frame_id: u16,
+    pub(crate) parent_frame_id: Option<u16>,
     pub(crate) raw_word6: u16,
     pub(crate) record_start: usize,
     pub(crate) x_mm100: u32,

@@ -34,6 +34,16 @@ pub(crate) fn text_style_candidates(styles: &[UnknownStyle]) -> Vec<StyleCandida
     candidates
 }
 
+fn recorded_text_positions(text: &str, font_size: f32) -> Vec<f64> {
+    let mut units = 0;
+    std::iter::once(0.0)
+        .chain(text.chars().map(|ch| {
+            units += display_column_width(ch);
+            units as f64 * f64::from(font_size) * 0.5
+        }))
+        .collect::<Vec<_>>()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_page_layer_text_run_json(
     output: &mut String,
@@ -122,13 +132,7 @@ pub(crate) fn push_page_layer_text_run_json(
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
     let positions = if recorded {
-        let mut units = 0;
-        std::iter::once(0.0)
-            .chain(fragment.text.chars().map(|ch| {
-                units += display_column_width(ch);
-                units as f64 * f64::from(font_size) * 0.5
-            }))
-            .collect::<Vec<_>>()
+        recorded_text_positions(&fragment.text, font_size)
     } else {
         text_positions_px_for_mode(layout, writing_mode, &fragment.text)
             .into_iter()
@@ -416,8 +420,16 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
         source_span: Some(slot.source_span.clone()),
         ruby_annotation: None,
     };
-    let text_width =
-        text_width_px_for_font_size(slot.font_size, &slot.text).max(f64::from(slot.font_size));
+    let (positions, text_width) = if projection.projection_kind == "recorded-frame-text-candidate" {
+        let positions = recorded_text_positions(&slot.text, slot.font_size);
+        let width = positions.last().copied().unwrap_or(0.0);
+        (positions, width)
+    } else {
+        (
+            text_positions_px_for_font_size(slot.font_size, &slot.text),
+            text_width_px_for_font_size(slot.font_size, &slot.text).max(f64::from(slot.font_size)),
+        )
+    };
     output.push_str("{\"type\":\"textRun\",\"bbox\":");
     output.push_str(&format!(
         "{{\"x\":{:.3},\"y\":{:.3},\"width\":{:.3},\"height\":{:.3}}}",
@@ -429,7 +441,7 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
     if let Some(frame) = &slot.frame_source {
         output.push_str(&format!(
             ",\"frameSource\":{{\"source\":\"/Frame\",\"frameId\":{},\"parentFrameId\":{},\"rawWord6\":{},\"recordByteRange\":{{\"start\":{},\"end\":{}}},\"xMm100\":{},\"yMm100\":{},\"decoded\":false}}",
-            frame.frame_id, frame.parent_frame_id, frame.raw_word6,
+            frame.frame_id, frame.parent_frame_id.map_or_else(|| "null".to_owned(), |v| v.to_string()), frame.raw_word6,
             frame.record_start, frame.record_start + FRAME_RECORD_BYTES,
             frame.x_mm100, frame.y_mm100,
         ));
@@ -443,10 +455,7 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
     ));
     push_page_layer_source_span_json(output, source_id, &fragment);
     output.push_str(",\"positions\":");
-    push_f64_array_json(
-        output,
-        &text_positions_px_for_font_size(slot.font_size, &slot.text),
-    );
+    push_f64_array_json(output, &positions);
     output.push_str(",\"sourceStream\":");
     output.push_str(&json_string(projection.source));
     output.push_str(",\"role\":");

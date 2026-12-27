@@ -962,6 +962,7 @@ impl DocumentCore {
             plan.apply(self);
             return;
         }
+        self.clear_recorded_layout();
         self.refresh_flow_pages();
     }
 
@@ -986,6 +987,7 @@ impl DocumentCore {
             plan.apply(self);
             return Ok(());
         }
+        self.clear_recorded_layout();
         let shape = page_construction_shape(&self.document, self.page_layout, self.writing_mode)?;
         budget.reserve_page_output(shape.pages, shape.lines)?;
         self.refresh_flow_pages();

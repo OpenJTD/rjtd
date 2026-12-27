@@ -90,17 +90,28 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     }
     // Do not take over the existing one-page object and table projectors
     // without an independent reason to use a physical line plan.
-    if starts.len() == 1
+    let require_frames = starts.len() == 1
         && read_be16_at(line, 0)? != 0x0906
         && !rows.iter().any(|r| r.flag_word & 0x1000 != 0)
         && !matches!(
             document_view_style_payload(doc, 0x1002)?.get(..2)?,
             [0, 0xb8 | 0xd8]
-        )
-    {
-        return None;
+        );
+    if require_frames {
+        let [3, 0, a, b] = document_view_style_payload(doc, 0x100d)? else {
+            return None;
+        };
+        let capacity = u32::from(u16::from_be_bytes([*a, *b]));
+        let extent = first.line_end.checked_add(1)?;
+        if raw_stream_bytes(doc, LAYOUT_BOX_TEXT_PATH).is_none()
+            || read_be16_at(line, 0)? != 0x0908
+            || (extent as usize != rows.len() && capacity != extent)
+        {
+            return None;
+        }
     }
     let mut pages = vec![];
+    let mut anchors = Vec::new();
     for (j, &start) in starts.iter().enumerate() {
         let stop = starts.get(j + 1).copied().unwrap_or(rows.len());
         if j % sheet.columns == 0 {
@@ -129,6 +140,18 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             if row.flag_word == 0x82 {
                 return None;
             }
+            if sheet.columns == 1 {
+                for event in flow.events_overlapping(row.unit_start..row.unit_end) {
+                    if let Some(id) = event.frame_anchor_id() {
+                        anchors.push(FrameAnchor {
+                            id,
+                            page: pages.len(),
+                            x: sheet.left,
+                            y: sheet.top.checked_add(sheet.pitch.checked_mul(i as u32)?)?,
+                        });
+                    }
+                }
+            }
             project_row(
                 pages.last_mut()?,
                 &runs,
@@ -140,7 +163,12 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             )?;
         }
     }
+    let boxes = recorded_box_text(doc, sheet.layout, &anchors);
+    if require_frames && boxes.is_none() {
+        return None;
+    }
     Some(RecordedPages {
+        boxes,
         layout: sheet.layout,
         pages,
     })
