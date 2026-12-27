@@ -213,10 +213,22 @@ impl DocumentCore {
                     cursor_rect_from_line(self.page_layout, page_index, line_index, line, start);
                 let end_rect =
                     cursor_rect_from_line(self.page_layout, page_index, line_index, line, end);
-                let width = (end_rect.x - start_rect.x).max(2.0);
+                let (x, width, height) = if let Some(column) = line.recorded_column {
+                    (
+                        column.x() - column.em() / 2.0,
+                        column.em(),
+                        (end_rect.y - start_rect.y).max(2.0),
+                    )
+                } else {
+                    (
+                        start_rect.x,
+                        (end_rect.x - start_rect.x).max(2.0),
+                        start_rect.height,
+                    )
+                };
                 rects.push(format!(
                     "{{\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1},\"width\":{:.1},\"height\":{:.1}}}",
-                    page_index, start_rect.x, start_rect.y, width, start_rect.height
+                    page_index, x, start_rect.y, width, height
                 ));
             }
         }
@@ -554,7 +566,20 @@ impl DocumentCore {
 
     pub fn hit_test(&self, page_num: u32, x: f64, y: f64) -> Result<String> {
         let lines = self.page_lines(page_num)?;
-        let index = if lines
+        let index = if lines.first().is_some_and(|l| l.recorded_column.is_some()) {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.paragraph_index().is_some())
+                .filter_map(|(idx, line)| {
+                    Some((
+                        idx,
+                        (line.recorded_column?.x() - normalize_coordinate(x)).abs(),
+                    ))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(0, |v| v.0)
+        } else if lines
             .first()
             .is_some_and(|line| line.recorded_slot.is_some())
         {
@@ -583,7 +608,8 @@ impl DocumentCore {
             ));
         };
         let paragraph_index = line.paragraph_index().unwrap_or_default();
-        let char_offset = char_offset_for_x(self.page_layout, line, x);
+        let axis = if line.recorded_column.is_some() { y } else { x };
+        let char_offset = char_offset_for_x(self.page_layout, line, axis);
         Ok(format!(
             "{{\"hit\":true,\"sectionIndex\":0,\"paragraphIndex\":{},\"charOffset\":{},\"pageIndex\":{},\"lineIndex\":{},\"x\":{:.1},\"y\":{:.1}}}",
             paragraph_index,
@@ -660,6 +686,8 @@ impl DocumentCore {
         let current_rect = self.cursor_rect_for(paragraph_idx as usize, char_offset as usize)?;
         let target_x = if preferred_x.is_finite() && preferred_x >= 0.0 {
             preferred_x
+        } else if target_line.recorded_column.is_some() {
+            current_rect.y
         } else {
             current_rect.x
         };
@@ -715,7 +743,7 @@ impl DocumentCore {
                 }
 
                 last_line = Some((page_index, line_index, line));
-                if char_offset <= line.char_end() {
+                if line.contains_caret(char_offset) {
                     return Ok(cursor_rect_from_line(
                         self.page_layout,
                         page_index,

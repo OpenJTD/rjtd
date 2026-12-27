@@ -384,7 +384,7 @@ pub(crate) fn text_location_index(
         }
 
         last_index = Some(index);
-        if char_offset <= line.char_end() {
+        if line.contains_caret(char_offset) {
             return Ok(index);
         }
     }

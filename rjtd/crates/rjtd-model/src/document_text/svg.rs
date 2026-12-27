@@ -134,7 +134,10 @@ pub(crate) fn render_text_page_svg(
                 layout.width_px() - layout.margin_right_px() - (index as f32 * APP_LINE_HEIGHT_PX)
                     + placement.x_shift_px;
             let mut y = placement.y_start_px;
-            if is_centered_ginga_title_page(page_number, line) {
+            if let Some(column) = line.recorded_column {
+                x = column.x() as f32;
+                y = column.y() as f32;
+            } else if is_centered_ginga_title_page(page_number, line) {
                 let line_extent = vertical_text_advance_px(line.text()) as f32;
                 x = layout.width_px() / 2.0;
                 y = ((layout.height_px() - line_extent) / 2.0).max(layout.margin_px());
@@ -207,7 +210,11 @@ pub(crate) fn render_text_page_svg(
                         None,
                     );
                 }
-                y += vertical_text_advance_px(&fragment.text) as f32 * font_size / APP_FONT_SIZE_PX;
+                y += if line.recorded_column.is_some() {
+                    RecordedColumn::advance(&fragment.text, font_size) as f32
+                } else {
+                    vertical_text_advance_px(&fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
+                };
             }
         }
         svg.push_str("</g>");

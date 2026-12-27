@@ -189,6 +189,16 @@ pub(super) fn layout_box_parts(bytes: &[u8], frame_count: usize) -> Option<Vec<B
 /// and one by style number. Neither storage order nor an offset scan alone
 /// establishes the number used in a paragraph header.
 pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<(u16, usize)>> {
+    style_offsets(bytes, 0x5555)
+}
+
+/// Page layout styles have the same two indexes as text layout styles,
+/// with a distinct record class and an independent number space.
+pub fn page_layout_style_offsets(bytes: &[u8]) -> Option<Vec<(u16, usize)>> {
+    style_offsets(bytes, 0x4444)
+}
+
+fn style_offsets(bytes: &[u8], class: usize) -> Option<Vec<(u16, usize)>> {
     fn take16(cursor: &mut &[u8]) -> Option<usize> {
         let (head, tail) = cursor.split_first_chunk::<2>()?;
         *cursor = tail;
@@ -227,7 +237,7 @@ pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<(u16, usize)>> {
             return None;
         }
         let mut record = data(entry)?;
-        if take16(&mut record)? != 0x5555
+        if take16(&mut record)? != class
             || take16(&mut record)? != record.len()
             || take16(&mut record)? != n
             || !record.starts_with(name)
@@ -352,6 +362,11 @@ mod tests {
         }
         b.extend([0; 4]);
         assert_eq!(text_layout_style_offsets(&b), Some(vec![(1, record)]));
+        assert!(page_layout_style_offsets(&b).is_none());
+        let mut page = b.clone();
+        page[record..record + 2].copy_from_slice(&0x4444_u16.to_be_bytes());
+        assert_eq!(page_layout_style_offsets(&page), Some(vec![(1, record)]));
+        assert!(text_layout_style_offsets(&page).is_none());
         let mut reserved = b.clone();
         reserved[numbers + 8..numbers + 10].copy_from_slice(&0xfffd_u16.to_be_bytes());
         assert_eq!(

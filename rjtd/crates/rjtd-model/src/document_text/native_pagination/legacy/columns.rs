@@ -1,7 +1,10 @@
 //! Older vertical books store one LineMark record per column. A trailing
 //! page-shaped record and unused capacity do not identify printed pages.
+mod geometry;
 use super::super::source::{NativeSourceLineRange, native_page_source_line_range};
 use super::*;
+use geometry::Geometry;
+pub(crate) use geometry::RecordedColumn;
 use rjtd_core::layout_mark::line_mark::{BASE_UNIT, LineMarkDeltas};
 
 pub(crate) struct ColumnPages {
@@ -12,6 +15,7 @@ pub(crate) struct ColumnPages {
 pub(super) struct Column {
     range: NativeSourceLineRange,
     toc: Option<usize>,
+    position: Option<RecordedColumn>,
 }
 
 impl ColumnPages {
@@ -19,15 +23,21 @@ impl ColumnPages {
         core.clear_recorded_layout();
         let paragraphs = document_paragraph_texts(&core.document);
         let entries = core.document.toc_entries();
+        let resolver = document_text_style_resolver(&core.document);
+        let default_font_size = document_default_font_size_px(&core.document);
+        let height = core.page_layout.height_px();
         core.pages = self
             .pages
             .into_iter()
-            .map(|page| {
+            .enumerate()
+            .map(|(index, page)| {
                 page.into_iter()
                     .map(|column| {
                         let r = column.range;
                         let Some(i) = r.paragraph else {
-                            return blank_page_text_line();
+                            let mut line = blank_page_text_line();
+                            line.recorded_column = column.position;
+                            return line;
                         };
                         let (text, end) = if let Some(toc) = column.toc {
                             let entry = &entries[toc];
@@ -38,7 +48,27 @@ impl ColumnPages {
                         } else {
                             (text_by_char_range(&paragraphs[i].1, r.start, r.end), r.end)
                         };
-                        PageTextLine::new(text, Some(i), r.start, end)
+                        let mut line = PageTextLine::new(text, Some(i), r.start, end);
+                        if let Some(mut pos) = column.position {
+                            let fragments = page_text_line_style_fragments(
+                                &core.document,
+                                &line,
+                                resolver.as_ref(),
+                            );
+                            let size = text_line_font_size(
+                                resolver.as_ref(),
+                                &fragments,
+                                default_font_size,
+                            );
+                            pos.fit(
+                                &line,
+                                height,
+                                is_centered_ginga_title_page(index + 1, &line),
+                                size,
+                            );
+                            line.recorded_column = Some(pos);
+                        }
+                        line
                     })
                     .collect()
             })
@@ -99,9 +129,11 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
     let paragraphs = document_paragraph_texts(doc);
     let mut labels = doc.toc_entries().iter().enumerate().peekable();
     let mut output = Vec::with_capacity(pages.len());
-    for range in pages {
+    let geometry =
+        Geometry::read(doc).filter(|_| section_numbers_agree(flow, &rows, &pages, mark).is_some());
+    for (page_index, range) in pages.into_iter().enumerate() {
         let mut page = Vec::new();
-        for row in &rows[range] {
+        for row in &rows[range.clone()] {
             let last = read_be16_at(data, row.unit_end * 2 - 2)?;
             if (row.flag_word & 0x80 != 0) != (last == 0x0c)
                 || flow
@@ -134,7 +166,20 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
             } else {
                 None
             };
-            page.push(Column { range, toc });
+            page.push(Column {
+                range,
+                toc,
+                position: None,
+            });
+        }
+        let off = 12 + 84 * page_index;
+        if let Some(positions) = geometry
+            .as_ref()
+            .and_then(|g| g.page(&mark[off..off + 84], &rows[range], &page))
+        {
+            for (c, pos) in page.iter_mut().zip(positions) {
+                c.position = Some(pos);
+            }
         }
         output.push(page);
     }
@@ -145,6 +190,50 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
         pages: output,
         grid,
     })
+}
+
+// A section can continue from the previous page. A closing marker at
+// the end of this page changes only the next page's style.
+fn section_numbers_agree(
+    flow: &DocumentTextFlow,
+    rows: &[ShanaiLanLineMarkInterval],
+    pages: &[std::ops::Range<usize>],
+    mark: &[u8],
+) -> Option<()> {
+    let mut active = 0;
+    for (index, range) in pages.iter().enumerate() {
+        let number = read_be16_at(mark, 12 + 84 * index + 6)? >> 8;
+        let mut toc = false;
+        for row in &rows[range.clone()] {
+            if row.flag_word & 8 == 0 {
+                if active != number {
+                    return None;
+                }
+                continue;
+            }
+            let mut events = flow.events_overlapping(row.unit_start..row.unit_end);
+            let marker = events.next()?;
+            if marker.unit_start() != row.unit_start
+                || marker.unit_end() + 1 != row.unit_end
+                || marker.record_class() != Some(0x20)
+            {
+                return None;
+            }
+            if let Some(id) = section_style_number(marker) {
+                active = id;
+            } else {
+                match marker.raw_words() {
+                    [0x1c, 0x20, 12, 0, 0x30, 0, 0, 0, 12, 0, 0x20, 0x1f] if !toc => toc = true,
+                    [0x1c, 0x20, 12, 0, 0x31, 0, 0, 0, 12, 0, 0x20, 0x1f] if toc => toc = false,
+                    _ => return None,
+                }
+            }
+        }
+        if toc {
+            return None;
+        }
+    }
+    (active == 0).then_some(())
 }
 
 fn current_text(doc: &Document, runs: &[NativeSourceTextRun<'_>]) -> bool {

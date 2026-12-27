@@ -43,15 +43,29 @@ impl Paragraph {
 pub(super) fn indexed_styles(
     doc: &Document,
 ) -> Option<BTreeMap<u16, rjtd_core::style_stream::StyleStreamRecordSummary>> {
+    style_records(doc, TEXT_LAYOUT_STYLE_PATH)
+}
+
+pub(super) fn style_records(
+    doc: &Document,
+    path: &str,
+) -> Option<BTreeMap<u16, rjtd_core::style_stream::StyleStreamRecordSummary>> {
     let mut styles = doc
         .unknown_styles()
         .iter()
-        .filter(|s| s.name() == Some(TEXT_LAYOUT_STYLE_PATH));
+        .filter(|s| s.name() == Some(path));
     let bytes = styles.next()?.payload();
     if styles.next().is_some() {
         return None;
     }
-    let offsets = text_layout_style_offsets(bytes)?;
+    let (offsets, class) = match path {
+        TEXT_LAYOUT_STYLE_PATH => (text_layout_style_offsets(bytes)?, 0x5555),
+        PAGE_LAYOUT_STYLE_PATH => (
+            rjtd_core::document_text::page_layout_style_offsets(bytes)?,
+            PAGE_LAYOUT_STYLE_RECORD_CODE,
+        ),
+        _ => return None,
+    };
     let summary = summarize_style_stream(bytes);
     if summary.record_layout() != StyleStreamRecordLayout::SsmgSlots
         || offsets.len() != summary.records().len()
@@ -62,7 +76,7 @@ pub(super) fn indexed_styles(
         .into_iter()
         .zip(summary.records())
         .map(|((number, offset), record)| {
-            (offset == record.offset() && record.code() == 0x5555).then(|| (number, record.clone()))
+            (offset == record.offset() && record.code() == class).then(|| (number, record.clone()))
         })
         .collect()
 }

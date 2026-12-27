@@ -281,6 +281,7 @@ pub struct PageTextLine {
     pub(crate) char_end: usize,
     pub(crate) native_line_mark_index: Option<usize>,
     pub(crate) recorded_slot: Option<RecordedSlot>,
+    pub(crate) recorded_column: Option<RecordedColumn>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,11 +369,18 @@ impl PageTextLine {
             char_end,
             native_line_mark_index: None,
             recorded_slot: None,
+            recorded_column: None,
         }
     }
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    // At a wrap, the first character of the following source column
+    // belongs to that column. Both callers keep the final end as a fallback.
+    pub(crate) fn contains_caret(&self, offset: usize) -> bool {
+        offset < self.char_end || (offset == self.char_end && self.recorded_column.is_none())
     }
 
     pub fn paragraph_index(&self) -> Option<usize> {

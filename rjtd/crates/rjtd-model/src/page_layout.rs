@@ -1000,7 +1000,9 @@ pub(super) fn page_layer_projection_json(
                     line,
                 )
             };
-            let mut x = if core.writing_mode.is_vertical() {
+            let mut x = if let Some(column) = line.recorded_column {
+                column.x()
+            } else if core.writing_mode.is_vertical() {
                 layout.width_px() as f64
                     - layout.margin_right_px() as f64
                     - ((line_index + 1) as f64 * APP_LINE_HEIGHT_PX as f64)
@@ -1016,7 +1018,9 @@ pub(super) fn page_layer_projection_json(
                     })
                     .unwrap_or(layout.margin_left_px() as f64)
             };
-            let mut y = if core.writing_mode.is_vertical() {
+            let mut y = if let Some(column) = line.recorded_column {
+                column.y()
+            } else if core.writing_mode.is_vertical() {
                 vertical_placement.y_start_px as f64
             } else {
                 frame_text_placement
@@ -1160,10 +1164,9 @@ pub(super) fn page_layer_projection_json(
                     run_font_family,
                     fill_color,
                     &fragment,
-                    line.native_line_mark_index,
+                    line,
                     &character_style,
                     field,
-                    line.recorded_slot,
                     if line.recorded_slot.is_some() || core.writing_mode.is_vertical() {
                         None
                     } else {
@@ -1176,7 +1179,12 @@ pub(super) fn page_layer_projection_json(
                         .map(|_| "linked-footnote-literal-rows")
                     },
                 );
-                if core.writing_mode.is_vertical() {
+                if line.recorded_column.is_some() {
+                    y += RecordedColumn::advance(
+                        &fragment.text,
+                        font_size.map_or(APP_FONT_SIZE_PX, |size| size.px),
+                    );
+                } else if core.writing_mode.is_vertical() {
                     y += vertical_text_advance_px(&fragment.text) * font_scale;
                 } else if let Some((slot, size)) = line.recorded_slot.zip(fit) {
                     x += text_display_column_width(&fragment.text) as f64

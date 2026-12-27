@@ -2,6 +2,7 @@
 //! These older layout profiles do not establish decoded geometry.
 mod borders;
 mod columns;
+pub(crate) use columns::RecordedColumn;
 mod figures;
 mod flow;
 mod headers;

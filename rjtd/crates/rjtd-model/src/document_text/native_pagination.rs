@@ -4,7 +4,7 @@ mod legacy;
 mod render;
 mod source;
 #[cfg(feature = "rendering")]
-pub(crate) use legacy::{RecordedLayout, RecordedSlot, legacy_pages};
+pub(crate) use legacy::{RecordedColumn, RecordedLayout, RecordedSlot, legacy_pages};
 
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;

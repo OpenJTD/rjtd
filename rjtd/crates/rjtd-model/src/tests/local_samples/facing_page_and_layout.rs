@@ -483,6 +483,13 @@ fn indexed_vertical_page_breaks_agree_with_all_stored_chapter_labels_when_availa
         let plan =
             legacy_pages(doc, WritingMode::VerticalRl).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(plan.line_count(), columns);
+        for (i, page) in core.pages.iter().enumerate() {
+            assert!(
+                page.iter().all(|line| line.recorded_column.is_some()),
+                "{name} page {}",
+                i + 1
+            );
+        }
         assert_eq!(core.page_count(), count, "{name}");
         for i in [1, 3] {
             assert!(
@@ -511,11 +518,43 @@ fn indexed_vertical_page_breaks_agree_with_all_stored_chapter_labels_when_availa
                 entry.title().chars().count()
             );
         }
+        let last = core.page_text_lines(count - 1).unwrap()[1]
+            .recorded_column
+            .unwrap();
+        let top = if name == "a5" { 10000 } else { 8000 };
+        assert!((last.y() - f64::from(hundredth_millimeters_to_css_px(top))).abs() < 0.01);
+        let body = &core.page_text_lines(5).unwrap()[5];
+        let p = body.paragraph_index().unwrap();
+        let first = body.char_start();
+        let a = core.cursor_rect_for(p, first).unwrap();
+        let b = core.cursor_rect_for(p, first + 2).unwrap();
+        assert_eq!(a.page_index, 5);
+        assert_eq!(a.x, b.x);
+        assert!(b.y > a.y);
+        let hit = core.hit_test(5, b.x, b.y).unwrap();
+        assert!(hit.contains(&format!(
+            r#""paragraphIndex":{p},"charOffset":{},"#,
+            first + 2
+        )));
+        let selection = core
+            .get_selection_rects(0, p as u32, first as u32, p as u32, (first + 2) as u32)
+            .unwrap();
+        assert!(selection.contains(&format!(r#""height":{:.1}"#, b.y - a.y)));
+        let layer = core.get_page_layer_tree(5).unwrap();
+        assert!(layer.contains("indexed-vertical-column-candidate"));
+        assert!(layer.contains(r#""geometryDecoded":false"#));
         assert!(
             core.page_text_lines(count - 1)
                 .unwrap()
                 .iter()
                 .any(|l| l.text() == "銀河鉄道の夜")
+        );
+        core.insert_text(0, p as u32, first as u32, "X").unwrap();
+        assert!(
+            core.pages
+                .iter()
+                .flatten()
+                .all(|l| l.recorded_column.is_none())
         );
     }
 }

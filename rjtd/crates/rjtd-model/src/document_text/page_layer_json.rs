@@ -55,17 +55,32 @@ pub(crate) fn push_page_layer_text_run_json(
     font_family: &str,
     fill_color: &str,
     fragment: &PageLayerTextFragment,
-    native_line_mark_index: Option<usize>,
+    line: &PageTextLine,
     character_style: &DocumentTextCharacterStyle,
     field: Option<&DocumentTextFieldCandidate>,
-    recorded_slot: Option<RecordedSlot>,
+
     source_line_basis: Option<&str>,
 ) {
+    let recorded_slot = line.recorded_slot;
     let font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
+    let placement = if let Some(column) = line.recorded_column {
+        PageLayerTextPlacement {
+            x: column.x() - f64::from(font_size) / 2.0,
+            y: placement.y,
+            baseline: column.x(),
+        }
+    } else {
+        placement
+    };
     let font_scale = f64::from(font_size / APP_FONT_SIZE_PX);
     let source_line_basis = recorded_slot.map(RecordedSlot::basis).or(source_line_basis);
     let advance = recorded_slot.map_or(font_size, |s| s.advance_px(font_size));
-    let (width, height) = if recorded_slot.is_some() {
+    let (width, height) = if line.recorded_column.is_some() {
+        (
+            f64::from(font_size),
+            RecordedColumn::advance(&fragment.text, font_size),
+        )
+    } else if recorded_slot.is_some() {
         (
             text_display_column_width(&fragment.text) as f64 * f64::from(advance) * 0.5,
             f64::from(font_size),
@@ -139,7 +154,7 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if recorded_slot.is_some() {
+    let positions = if recorded_slot.is_some() || line.recorded_column.is_some() {
         recorded_text_positions(&fragment.text, advance)
     } else {
         text_positions_px_for_mode(layout, writing_mode, &fragment.text)
@@ -148,7 +163,9 @@ pub(crate) fn push_page_layer_text_run_json(
             .collect::<Vec<_>>()
     };
     push_f64_array_json(output, &positions);
-    if let Some(record) = native_line_mark_index {
+    if let Some(column) = line.recorded_column {
+        output.push_str(&format!(r#","lineMarkRecordIndex":{},"pageAssignmentCandidate":true,"sourceLineBasis":"indexed-vertical-column-candidate","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#,column.record));
+    } else if let Some(record) = line.native_line_mark_index {
         output.push_str(&format!(",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true,\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false"));
     }
     if let Some(basis) = source_line_basis {
