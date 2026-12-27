@@ -46,6 +46,10 @@ rjtd export document.jtd --format html
 rjtd export document.jtd --format pdf -o document.pdf
 ```
 
+`cat` preserves source line breaks and includes two-digit tatechuyoko
+values when the document model verifies the paired inline records.
+Use `text-tokens` to inspect the original skipped inline tokens.
+
 For split tokens, `text-map` prints physical ranges in reading order with
 `fragment=1/2`, `fragment=2/2` and so on. Only the first row previews the
 complete token. A physical range can precede the previous row in storage.

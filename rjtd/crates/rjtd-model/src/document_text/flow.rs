@@ -1,6 +1,47 @@
-use crate::{DocumentTextMap, DocumentTextMapKind, TextCountRangeOverlapBasis, TextSourceSpan};
+use crate::{
+    DocumentTatechuyokoCandidate, DocumentTextElement, DocumentTextMap, DocumentTextMapKind,
+    DocumentTextPayload, TextCountRangeOverlapBasis, TextSourceSpan, native_tatechuyoko_candidates,
+};
+use std::borrow::Cow;
 
 pub use rjtd_core::document_text::{RowHeaderIssue, RowHeaderValidation};
+
+/// Read visible source text without the paragraph model's extra line endings.
+/// Only a verified pair of vertical writing caches can supply otherwise
+/// skipped digits. Keep the underlying token map available for diagnostics.
+pub fn document_text_with_source_breaks(payload: &DocumentTextPayload) -> Cow<'_, str> {
+    if !payload.elements_with_source().any(|(element, entry)| {
+        entry.is_some()
+            && matches!(element, DocumentTextElement::SkippedInlineText(s)
+                if s.selector() == Some(0x101))
+    }) {
+        return Cow::Borrowed(payload.text());
+    }
+    let candidates = native_tatechuyoko_candidates(&DocumentTextFlow::from_map(
+        payload.source_name(),
+        payload.bytes(),
+        payload.text_map(),
+    ));
+    if candidates.is_empty() {
+        return Cow::Borrowed(payload.text());
+    }
+    let mut text = String::with_capacity(payload.text().len());
+    for (element, entry) in payload.elements_with_source() {
+        match element {
+            DocumentTextElement::TextRun(run) => text.push_str(run),
+            DocumentTextElement::InlineText(segment) => text.push_str(segment.text()),
+            DocumentTextElement::SkippedInlineText(_) => {
+                if let Some(number) = entry
+                    .and_then(|e| DocumentTatechuyokoCandidate::for_skipped_inline(&candidates, e))
+                {
+                    text.push_str(number.text());
+                }
+            }
+            DocumentTextElement::ControlBoundary(_) => {}
+        }
+    }
+    Cow::Owned(text)
+}
 
 /// Original payload order and framing, independent of row/cell projections and
 /// edits to the fallback paragraph model. Record fields remain undecoded.

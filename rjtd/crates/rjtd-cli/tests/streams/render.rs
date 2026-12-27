@@ -159,8 +159,52 @@ fn page_svg_command_writes_rendered_svg_page() {
     assert!(stdout.contains(">銀河</text>"));
 }
 
+fn named_text_stream(words: Vec<u16>) -> Vec<u8> {
+    let mut bytes = b"SsmgV.01".to_vec();
+    bytes.extend([0; 12]);
+    bytes.extend(b"TextV.01");
+    bytes.extend((words.len() as u32).to_be_bytes());
+    bytes.extend(words.into_iter().flat_map(u16::to_be_bytes));
+    bytes
+}
+
 #[test]
-fn html_links_only_the_source_bound_note_and_escapes_its_text() {
+fn text_exports_separate_only_exact_control_table_runs() {
+    use std::io::{Cursor, Write};
+    for last in ["B2", ""] {
+        let mut body = "BEFORE\n".encode_utf16().collect::<Vec<_>>();
+        for row in [["A1", "A2"], ["B1", last]] {
+            body.extend([
+                14, 28, 16, 19, 0, 143, 7, 100, 0, 0, 8, 97, 0, 0, 65535, 0, 19, 0, 16, 31,
+            ]);
+            for (x, text) in [4, 54].into_iter().zip(row) {
+                body.extend([28, 48, 12, 0, x, x + 44, 255, 0, 12, 0, 48, 31]);
+                body.extend(text.encode_utf16());
+            }
+            body.push(14);
+        }
+        body.push(14);
+        body.extend("AFTER\n".encode_utf16());
+        let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        cfb.create_stream("/DocumentText")
+            .unwrap()
+            .write_all(&named_text_stream(body))
+            .unwrap();
+        let doc = rjtd_model::parse_document(&cfb.into_inner().into_inner()).unwrap();
+        assert_eq!(doc.plain_text(), format!("BEFORE\nA1A2B1{last}AFTER\n"));
+        let html = rjtd_export::to_html(&doc);
+        let md = rjtd_export::to_markdown(&doc);
+        if last.is_empty() {
+            assert_eq!(md, "BEFORE\n\nA1A2B1AFTER\n\n");
+            assert!(html.contains("<p>A1A2B1AFTER</p>"));
+        } else {
+            assert_eq!(md, "BEFORE\n\nA1 | A2\n\nB1 | B2\n\nAFTER\n\n");
+            assert!(html.contains("<p>A1 | A2</p>\n<p>B1 | B2</p>\n<p>AFTER</p>"));
+        }
+    }
+}
+
+fn footnote_sample(offset: u8, content: &str) -> PathBuf {
     use std::io::{Cursor, Write};
     let marker = [0x1c, 1, 7, 0, 0, 1, 0x1d, 42, 49, 0x1e, 5, 0, 1, 0x1f];
     let mut body = vec![42u16, 49];
@@ -168,32 +212,30 @@ fn html_links_only_the_source_bound_note_and_escapes_its_text() {
     body.extend(marker);
     let mut note = vec![0x1c, 0, 13, 0, 15, 0, 123, 0x30, 0, 13, 0, 0, 0x1f];
     note.extend(marker);
-    note.extend("<注>&\r".encode_utf16());
+    note.extend(content.encode_utf16());
+    note.push(13);
     note.extend([0x1c, 0, 13, 0, 15, 0, 123, 0x30, 0xffff, 13, 0, 0, 0x1f]);
-    let stream = |words: Vec<u16>| {
-        let mut bytes = b"SsmgV.01".to_vec();
-        bytes.extend([0; 12]);
-        bytes.extend(b"TextV.01");
-        bytes.extend((words.len() as u32).to_be_bytes());
-        bytes.extend(words.into_iter().flat_map(u16::to_be_bytes));
-        bytes
-    };
-    let body = stream(body);
-    let note = stream(note);
+    let body = named_text_stream(body);
+    let note = named_text_stream(note);
+    let link = [
+        0, 1, 0, 1, 0, 0, 0, 44, 0, 1, 0, 0, 0, 26, 255, 255, 255, 255, 0, 0, 0, offset, 255, 255,
+        255, 255, 1, 0, 255, 255, 255, 255, 0, 1, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0,
+    ];
+    let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    for (name, bytes) in [
+        ("/DocumentText", body.as_slice()),
+        ("/Footnote", &note),
+        ("/FootnoteLink", &link),
+    ] {
+        cfb.create_stream(name).unwrap().write_all(bytes).unwrap();
+    }
+    write_sample(cfb.into_inner().into_inner())
+}
+
+#[test]
+fn html_links_only_the_source_bound_note_and_escapes_its_text() {
     for offset in [2u8, 3] {
-        let link = [
-            0, 1, 0, 1, 0, 0, 0, 44, 0, 1, 0, 0, 0, 26, 255, 255, 255, 255, 0, 0, 0, offset, 255,
-            255, 255, 255, 1, 0, 255, 255, 255, 255, 0, 1, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0,
-        ];
-        let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
-        for (name, bytes) in [
-            ("/DocumentText", body.as_slice()),
-            ("/Footnote", &note),
-            ("/FootnoteLink", &link),
-        ] {
-            cfb.create_stream(name).unwrap().write_all(bytes).unwrap();
-        }
-        let path = write_sample(cfb.into_inner().into_inner());
+        let path = footnote_sample(offset, "<注>&");
         let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))
             .arg("export")
             .arg(&path)
@@ -209,6 +251,63 @@ fn html_links_only_the_source_bound_note_and_escapes_its_text() {
             assert_eq!(html.matches("*1 &lt;注&gt;&amp;</aside>").count(), 1);
         } else {
             assert!(!html.contains("doc-noteref") && !html.contains("<aside"));
+        }
+    }
+}
+
+#[test]
+fn markdown_keeps_only_the_linked_footnote_as_literal_text() {
+    for offset in [2, 3] {
+        let path = footnote_sample(offset, "**重要** <A> &copy;\r[A-1]: 表1");
+        let export = |format| {
+            let out = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+                .arg("export")
+                .arg(&path)
+                .args(["--format", format])
+                .output()
+                .unwrap();
+            assert!(out.status.success() && out.stderr.is_empty());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(export("text"), "*1*1\n");
+        let expected = if offset == 2 {
+            "\\*1\\*1\n\n\\*1 \\*\\*重要\\*\\* \\<A> \\&copy;\n\\[A-1]: 表1\n\n"
+        } else {
+            "\\*1\\*1\n\n"
+        };
+        assert_eq!(export("md"), expected);
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn pdf_only_warns_for_a_linked_footnote_omitted_from_the_page() {
+    for (offset, width, omitted) in [
+        (2, 10, false),
+        (2, 60, false),
+        (2, 4000, true),
+        (3, 60, false),
+    ] {
+        let path = footnote_sample(offset, &"W".repeat(width));
+        let pdf = path.with_extension("pdf");
+        let out = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+            .arg("export")
+            .arg(&path)
+            .args(["--format", "pdf", "-o"])
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(out.status.success() && out.stdout.is_empty());
+        assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+        fs::remove_file(pdf).unwrap();
+        if omitted {
+            assert_eq!(
+                out.stderr,
+                b"warning: linked footnote omitted from PDF, available in Markdown and HTML\n"
+            );
+        } else {
+            assert!(out.stderr.is_empty());
         }
     }
 }

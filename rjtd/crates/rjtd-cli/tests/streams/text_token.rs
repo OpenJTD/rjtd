@@ -5,6 +5,88 @@ use std::process::Command;
 use super::support::*;
 
 #[test]
+fn cat_recovers_only_paired_vertical_numbers_and_keeps_source_breaks() {
+    let mut words: Vec<u16> = "前\n".encode_utf16().collect();
+    for (kind, digits) in [(0x47, "12"), (0x46, "99"), (0x47, "x1"), (0x47, "34")] {
+        words.extend([0x1c, 0, 12, 0, kind, 0, 5, 0x210, 12, 0, 0, 0x1f]);
+        for (index, selector, text) in [(0, 1, ""), (1, 0x101, digits)] {
+            words.extend([0x1c, 1, 7, 0, index, selector, 0x1d]);
+            words.extend(text.encode_utf16());
+            words.extend([0x1e, 5, 0, 1, 0x1f]);
+        }
+        words.push('。' as u16);
+    }
+    words.extend("後".encode_utf16());
+    let mut bytes = b"SsmgV.01".to_vec();
+    bytes.resize(20, 0);
+    bytes.extend(b"TextV.01");
+    bytes.extend((words.len() as u32).to_be_bytes());
+    bytes.extend(words.into_iter().flat_map(u16::to_be_bytes));
+    let path = document_text_path(&bytes);
+    let run = |cmd| {
+        Command::new(env!("CARGO_BIN_EXE_rjtd"))
+            .arg(cmd)
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let cat = run("cat");
+    let tokens = run("text-tokens");
+    fs::remove_file(path).unwrap();
+    assert!(cat.status.success() && cat.stderr.is_empty());
+    assert_eq!(String::from_utf8(cat.stdout).unwrap(), "前\n12。。。34。後");
+    let tokens = String::from_utf8(tokens.stdout).unwrap();
+    assert_eq!(tokens.matches("skipped-inline\t0x0101").count(), 4);
+}
+
+#[test]
+fn short_named_body_warns_without_changing_recovered_stdout() {
+    use std::io::{Cursor, Write};
+    for (declared, text, short) in [
+        (3u32, "A𠮷", false),
+        (4, "A𠮷", true),
+        (1, "", true),
+        (0, "", false),
+    ] {
+        let mut bytes = b"SsmgV.01".to_vec();
+        bytes.resize(20, 0);
+        bytes.extend(b"TextV.01");
+        bytes.extend(declared.to_be_bytes());
+        bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        cfb.create_stream("/DocumentText")
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        let path = write_sample(cfb.into_inner().into_inner());
+        for cmd in ["cat", "export"] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_rjtd"));
+            command.arg(cmd).arg(&path);
+            if cmd == "export" {
+                command.args(["--format", "text"]);
+            }
+            let out = command.output().unwrap();
+            assert!(out.status.success());
+            let suffix = if cmd == "export" && !text.is_empty() {
+                "\n"
+            } else {
+                ""
+            };
+            assert_eq!(out.stdout, format!("{text}{suffix}").as_bytes());
+            if short {
+                assert_eq!(
+                    out.stderr,
+                    b"warning: truncated TextV.01 body, recovered text may be incomplete\n"
+                );
+            } else {
+                assert!(out.stderr.is_empty());
+            }
+        }
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn indexed_scalar_has_two_physical_ranges_and_no_editable_gap() {
     use rjtd_model::{TextSourceSpan, parse_document};
     use std::io::{Cursor, Write};

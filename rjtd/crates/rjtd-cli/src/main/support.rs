@@ -7,6 +7,68 @@ use crate::BROKEN_PIPE_EXIT;
 pub(crate) const FNV1A64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A64_PRIME: u64 = 0x0000_0100_0000_01b3;
 
+pub(crate) fn warn_text_recovery(
+    stream: &[u8],
+    body: std::ops::Range<usize>,
+    last_opener: Option<usize>,
+) {
+    // Only a mapped named segment has a nonzero content start. Ask the
+    // existing header parser for its declared count without scanning styles.
+    if body.start == 0 {
+        return;
+    }
+    let Some(header) = stream.get(..body.start) else {
+        return;
+    };
+    let declared = rjtd_core::document_text::parse_document_text_style_section(header)
+        .content_unit_count() as usize;
+    if declared > (stream.len() - body.start) / 2 {
+        eprintln!("warning: truncated TextV.01 body, recovered text may be incomplete");
+    } else if let Some(start) = last_opener.filter(|s| body.contains(s))
+        && let Some(tail) = stream.get(start..body.end)
+        && missing_final_marker(tail)
+    {
+        eprintln!("warning: missing record end marker, trailing text may be incomplete");
+    }
+}
+
+// Diagnostic only. Require a final mapped opener, both length and class
+// echoes, a zero in the marker slot, and unread data inside the named body.
+// Never advance the scanner or interpret the remaining words as text.
+fn missing_final_marker(tail: &[u8]) -> bool {
+    let (words, _) = tail.as_chunks::<2>();
+    let [[0, 0x1c], class, len, ..] = words else {
+        return false;
+    };
+    let n = usize::from(u16::from_be_bytes(*len));
+    matches!(u16::from_be_bytes(*class), 0x10 | 0x20 | 0x30)
+        && n >= 7
+        && n < words.len()
+        && words[n - 4..n] == [*len, [0, 0], *class, [0, 0]]
+        && u16::from_be_bytes(words[n]) >= 0x20
+}
+
+#[test]
+fn end_marker_diagnostic_requires_a_matching_non_inline_footer_and_tail() {
+    let check = |words: &[u16]| {
+        missing_final_marker(
+            &words
+                .iter()
+                .copied()
+                .flat_map(u16::to_be_bytes)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let words = [0x1c, 0x20, 7, 7, 0, 0x20, 0, 0x41];
+    assert!(check(&words));
+    assert!(!check(&words[..7]));
+    for (i, value) in [(1, 1), (2, 0xffff), (3, 6), (5, 0x30), (6, 0x1f), (7, 0)] {
+        let mut changed = words;
+        changed[i] = value;
+        assert!(!check(&changed));
+    }
+}
+
 pub(crate) fn required_path(path: Option<String>, command: &str) -> Result<String, String> {
     path.ok_or_else(|| format!("missing path for `{command}`"))
 }

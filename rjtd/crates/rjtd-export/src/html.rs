@@ -1,4 +1,5 @@
-use rjtd_model::{Block, Document, DocumentFootnoteTextCandidate, Inline};
+use super::text::{TableBreaks, linked_note};
+use rjtd_model::{Block, Document, Inline};
 
 pub fn to_html(document: &Document) -> String {
     let mut output = String::new();
@@ -6,17 +7,19 @@ pub fn to_html(document: &Document) -> String {
         "<!DOCTYPE html>\n<html lang=\"ja\">\n<head><meta charset=\"UTF-8\"></head>\n<body>\n",
     );
 
-    let notes = document.footnote_text_candidates();
-    let linked = match notes.as_slice() {
-        [note] => note_location(document, note).map(|position| (position, note)),
-        _ => None,
-    };
+    let linked = linked_note(document);
+    let breaks = TableBreaks::find(document);
     for (b, block) in document.blocks().iter().enumerate() {
         match block {
             Block::Paragraph(paragraph) => {
                 output.push_str("<p>");
                 for (i, inline) in paragraph.inlines().iter().enumerate() {
-                    let marker = linked.is_some_and(|(position, _)| position == (b, i));
+                    if let Some(table) = &breaks {
+                        output.push_str(table.before(b, i, "</p>\n<p>"));
+                    }
+                    let marker = linked
+                        .as_ref()
+                        .is_some_and(|(position, _)| *position == (b, i));
                     if marker {
                         output.push_str("<a role=\"doc-noteref\" href=\"#rjtd-note\">");
                     }
@@ -44,33 +47,6 @@ pub fn to_html(document: &Document) -> String {
     }
     output.push_str("</body>\n</html>\n");
     output
-}
-
-fn note_location(
-    document: &Document,
-    note: &DocumentFootnoteTextCandidate,
-) -> Option<(usize, usize)> {
-    let marker = note.body_marker_span();
-    let mut found = None;
-    for (b, block) in document.blocks().iter().enumerate() {
-        let Block::Paragraph(para) = block else {
-            continue;
-        };
-        for (i, inline) in para.inlines().iter().enumerate() {
-            let Inline::Text(run) = inline else { continue };
-            // The model run omits the two framing words in the source span.
-            if run.text() == note.marker()
-                && run.source_span().is_some_and(|s| {
-                    marker.unit_start().checked_add(1) == Some(s.unit_start())
-                        && s.unit_end().checked_add(1) == Some(marker.unit_end())
-                })
-                && found.replace((b, i)).is_some()
-            {
-                return None;
-            }
-        }
-    }
-    found
 }
 
 fn push_inline_html(output: &mut String, inline: &Inline) {

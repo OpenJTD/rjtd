@@ -73,8 +73,23 @@ pub(crate) fn run_export(mut args: impl Iterator<Item = String>) -> Result<(), S
                         "PDF export requires `-o <output.pdf>` or `--output <output.pdf>`".into(),
                     );
                 };
-                let pdf = to_pdf_with_file_name(&document, &path)?;
-                write_file(output_path, &pdf)?;
+                write_file(output_path, &to_pdf_with_file_name(&document, &path)?)?;
+                // Only inspect the model for a verified link. The layer and
+                // PDF renderers share the note placement decision.
+                if document.footnote_text_candidates().len() == 1 {
+                    let mut core = DocumentCore::from_document(document);
+                    core.set_file_name(&path);
+                    if (0..core.page_count()).all(|page| {
+                        core.get_page_layer_tree(page).is_ok_and(|layers| {
+                            !layers.contains(r#""type":"footnoteTextCandidate""#)
+                        })
+                    }) {
+                        eprintln!(
+                            "warning: linked footnote omitted from PDF, available in Markdown and HTML"
+                        );
+                    }
+                    return Ok(());
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -85,6 +100,34 @@ pub(crate) fn run_export(mut args: impl Iterator<Item = String>) -> Result<(), S
             write_stdout(&to_html(&document))?;
         }
         other => return Err(format!("unsupported export format: {other}")),
+    }
+    if matches!(
+        options.format.as_str(),
+        "txt" | "text" | "md" | "markdown" | "html"
+    ) {
+        if document.blocks().is_empty() && !document.figure_shape_candidates().is_empty() {
+            eprintln!("warning: no body text to export, source contains figure data");
+        }
+        if let Some(flow) = document.document_text_flow()
+            && let Some(stream) = document
+                .raw_streams()
+                .iter()
+                .find(|s| s.name() == flow.source())
+        {
+            use rjtd_model::DocumentTextFlowKind;
+            let span = flow.source_span();
+            let opener = match flow.events() {
+                [.., control, tail]
+                    if tail.kind() == DocumentTextFlowKind::Opaque
+                        && control.kind() == DocumentTextFlowKind::Control
+                        && control.code() == Some(0x1c) =>
+                {
+                    Some(control.source_span().byte_start())
+                }
+                _ => None,
+            };
+            warn_text_recovery(stream.bytes(), span.byte_start()..span.byte_end(), opener);
+        }
     }
     Ok(())
 }

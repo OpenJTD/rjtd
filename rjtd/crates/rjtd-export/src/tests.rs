@@ -350,6 +350,38 @@ fn png_non_white_count_in_ratio_region(
 }
 
 #[test]
+fn markdown_keeps_source_syntax_literal_across_runs() {
+    let para = Paragraph::new(
+        ["[A-", "1]", ": 表1"]
+            .into_iter()
+            .map(|s| Inline::Text(TextRun::new(s, None)))
+            .collect(),
+        None,
+    );
+    let doc = Document::new(Metadata::default(), vec![Block::Paragraph(para)]);
+    assert_eq!(to_markdown(&doc), "\\[A-1]: 表1\n\n");
+    for (source, expected) in [
+        ("価格 <A> と 3 < 5", "価格 \\<A> と 3 < 5"),
+        ("<12@example.com>", "\\<12@example.com>"),
+        ("<+a@x.co>", "\\<+a@x.co>"),
+        ("**重要**", "\\*\\*重要\\*\\*"),
+        ("1. 請求書", "1\\. 請求書"),
+        ("  2) item", "  2\\) item"),
+        ("    item", "&#32;   item"),
+        ("---", "\\---"),
+        ("作業票 &copy; 12", "作業票 \\&copy; 12"),
+        ("# 見出し", "\\# 見出し"),
+        ("[x](url)", "\\[x](url)"),
+        ("A * B * C", "A * B * C"),
+        ("通常の 1,200 円と A-B + C。", "通常の 1,200 円と A-B + C。"),
+        ("A_B & C、注 (1) 1.2", "A_B & C、注 (1) 1.2"),
+    ] {
+        let doc = Document::from_plain_text(source);
+        assert_eq!(to_markdown(&doc), format!("{expected}\n\n"));
+    }
+}
+
+#[test]
 fn exports_markdown_from_document_model() {
     let paragraph = Paragraph::new(vec![Inline::Text(TextRun::new("hello", None))], None);
     let document = Document::new(

@@ -10,7 +10,16 @@ pub(crate) fn run_cat(mut args: impl Iterator<Item = String>) -> Result<(), Stri
     let path = required_path(args.next(), "cat")?;
     let bytes = read_file(path)?;
     let payload = read_document_text_payload(&bytes).map_err(|error| error.to_string())?;
-    write_stdout(payload.text())?;
+    write_stdout(&rjtd_model::document_text_with_source_breaks(&payload))?;
+    if let Some(span) = payload.text_map().content_span() {
+        let opener = payload
+            .text_map()
+            .entries()
+            .last()
+            .filter(|e| e.code() == Some(0x1c))
+            .map(|e| e.byte_start());
+        warn_text_recovery(payload.bytes(), span.byte_start()..span.byte_end(), opener);
+    }
     Ok(())
 }
 
