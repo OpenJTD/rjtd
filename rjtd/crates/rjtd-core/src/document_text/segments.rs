@@ -79,6 +79,17 @@ fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment>> {
 /// A record may straddle two ranges. Callers must not interpret either half
 /// as an independent record.
 pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSpan>> {
+    Some(
+        qlst_parts(bytes)?
+            .into_iter()
+            .map(|(span, _)| span)
+            .collect(),
+    )
+}
+
+// The directory size includes the style tail, but excludes the padding in
+// the final block. Keep both limits for the run parser.
+pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, usize)>> {
     if word(bytes, 8)? < 3 {
         return None;
     }
@@ -108,7 +119,10 @@ pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSp
             return None;
         }
         let start = item.start / 2;
-        spans.push(DocumentTextSourceSpan::new(start, start + units));
+        spans.push((
+            DocumentTextSourceSpan::new(start, start + units),
+            item.start + item.len,
+        ));
     }
     Some(spans)
 }
@@ -251,6 +265,47 @@ mod tests {
             data.extend(v.to_be_bytes());
         }
         data
+    }
+
+    #[test]
+    fn qlst_styles_use_physical_offsets_and_restart_at_each_part() {
+        use crate::document_text::{DocumentTextStyleResolver, DocumentTextStyleTypedValue};
+        let mut b = segmented(&[65], &[66, 67]);
+        let tail = START + 2;
+        let second = START + BLOCK + 4;
+        let directory = START + 3 * BLOCK;
+        b[tail..tail + 7].copy_from_slice(&[0xfe, 2, 2, 1, 167, 0xff, 0]);
+        b[second..second + 5].copy_from_slice(&[0, 0, 0, 0, 2]);
+        for offset in [directory + 32, directory + 56] {
+            b[offset..offset + 4].copy_from_slice(&9u32.to_be_bytes());
+        }
+        let resolve = DocumentTextStyleResolver::from_qlst_bytes;
+        let r = resolve(&b).unwrap();
+        let a = START / 2;
+        let z = (START + BLOCK) / 2;
+        assert_eq!(r.style_start(), tail);
+        assert_eq!(r.content_unit_count(), 3);
+        assert_eq!(r.event_count(), 2);
+        assert_eq!(
+            r.style_at_unit(a).unwrap().value(2),
+            Some(DocumentTextStyleTypedValue::U16(423))
+        );
+        assert_eq!(r.style_at_unit(a + 1), None);
+        assert_eq!(r.uniform_optional_value_in_range(z, z + 2, 2), Some(None));
+        assert_eq!(r.uniform_optional_value_in_range(a, z + 1, 3), None);
+        assert_eq!(r.style_at_unit(z + 2), None);
+        for (offset, value) in [
+            (tail + 5, 0),
+            (second + 4, 1),
+            (second + 4, 3),
+            (directory + 35, 8),
+            (directory + 59, 10),
+        ] {
+            let mut bad = b.clone();
+            bad[offset] = value;
+            assert!(resolve(&bad).is_none());
+            assert!(document_text_qlst_spans(&bad).is_some());
+        }
     }
 
     #[test]

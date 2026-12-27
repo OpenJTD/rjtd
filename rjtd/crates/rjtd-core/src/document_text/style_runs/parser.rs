@@ -33,6 +33,22 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
             data.len()
         }
     };
+    parse_style_body(
+        data,
+        style_start,
+        content_unit_count,
+        CONTENT_START_BYTE / 2,
+        diagnostics,
+    )
+}
+
+pub(super) fn parse_style_body(
+    data: &[u8],
+    style_start: usize,
+    content_unit_count: u32,
+    unit_start: usize,
+    mut diagnostics: Vec<DocumentTextStyleDiagnostic>,
+) -> DocumentTextStyleSection {
     if style_start > data.len() {
         diagnostics.push(DocumentTextStyleDiagnostic::new(
             style_start,
@@ -84,7 +100,7 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
 
     while index < data.len() && cursor < content_unit_limit {
         match data[index] {
-            0x00 => match parse_run_event(data, index, cursor, &mut diagnostics) {
+            0x00 => match parse_run_event(data, index, unit_start + cursor, &mut diagnostics) {
                 Ok((event, next_index, consumed_units)) => {
                     let next_cursor =
                         match checked_cursor_advance(cursor, consumed_units, content_unit_limit) {
@@ -117,7 +133,12 @@ pub fn parse_document_text_style_section(data: &[u8]) -> DocumentTextStyleSectio
                     break;
                 }
             },
-            0xfe => match parse_property_change_event(data, index, cursor, &mut diagnostics) {
+            0xfe => match parse_property_change_event(
+                data,
+                index,
+                unit_start + cursor,
+                &mut diagnostics,
+            ) {
                 Ok((event, next_index)) => {
                     let next_cursor = match checked_cursor_advance(cursor, 1, content_unit_limit) {
                         Ok(next_cursor) => next_cursor,

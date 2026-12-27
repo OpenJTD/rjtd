@@ -62,6 +62,43 @@ impl DocumentTextStyleResolver {
         Self::from_style_section(bytes.len(), &section)
     }
 
+    /// Resolve each contiguous QLST segment against its own style extent.
+    /// Counts cover all segments, style_start is the first tail. No style
+    /// crosses a physical gap, and an incomplete tail rejects the entire map.
+    pub fn from_qlst_bytes(bytes: &[u8]) -> Option<Self> {
+        let parts = crate::document_text::segments::qlst_parts(bytes)?;
+        let mut result: Option<Self> = None;
+        for (span, limit) in parts {
+            let count = u32::try_from(span.unit_end() - span.unit_start()).ok()?;
+            let section = super::parser::parse_style_body(
+                bytes.get(..limit)?,
+                span.byte_end(),
+                count,
+                span.unit_start(),
+                Vec::new(),
+            );
+            if section.truncated()
+                || !section.diagnostics().is_empty()
+                || !section.terminal_bytes().is_empty()
+                || !section.trailing_bytes().is_empty()
+            {
+                return None;
+            }
+            let part = Self::from_style_section(limit, &section);
+            if part.spans.last()?.source_unit_end != span.unit_end() {
+                return None;
+            }
+            if let Some(all) = &mut result {
+                all.content_unit_count = all.content_unit_count.checked_add(count)?;
+                all.event_count += part.event_count;
+                all.spans.extend(part.spans);
+            } else {
+                result = Some(part);
+            }
+        }
+        result
+    }
+
     fn from_style_section(bytes_len: usize, section: &DocumentTextStyleSection) -> Self {
         let mut spans = Vec::with_capacity(section.events().len());
         let mut style = DocumentTextResolvedStyle::default();
