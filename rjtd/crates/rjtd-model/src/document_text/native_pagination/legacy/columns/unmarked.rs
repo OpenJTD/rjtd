@@ -326,6 +326,13 @@ pub(super) fn project(
         }
     }
     pages.push(page);
+    if doc
+        .metadata()
+        .saved_logical_page_count_candidate()
+        .is_some_and(|n| n as usize != pages.len())
+    {
+        return None;
+    }
     Some(ColumnPages {
         pages,
         grid: half_cells,

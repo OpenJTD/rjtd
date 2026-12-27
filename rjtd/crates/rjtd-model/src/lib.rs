@@ -491,6 +491,13 @@ impl IchitaroParser {
         }
         let map = payload.text_map();
         let mut document = Document::from_document_text_payload(&payload);
+        if let Ok(summary) = read_cfb_stream(
+            source_container,
+            rjtd_core::summary_information::SUMMARY_INFORMATION_PATH,
+        ) {
+            document.metadata.saved_logical_pages =
+                rjtd_core::summary_information::logical_page_count_candidate(&summary);
+        }
         for entry in document_text_toc_entries(map.entries()) {
             document.push_toc_entry(entry);
         }

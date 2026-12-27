@@ -699,6 +699,15 @@ fn vertical_pitch_reflow_matches_every_cached_chapter_when_available() {
                 .unwrap()
                 .contains(&format!(r#""paragraphIndex":{p},"charOffset":{at},"#))
         );
+        assert_eq!(
+            doc.metadata().saved_logical_page_count_candidate(),
+            Some(count)
+        );
+        let mut wrong_count = doc.clone();
+        wrong_count.metadata.saved_logical_pages = Some(count - 1);
+        assert!(legacy_pages(&wrong_count, WritingMode::VerticalRl).is_none());
+        wrong_count.metadata.saved_logical_pages = None;
+        assert!(legacy_pages(&wrong_count, WritingMode::VerticalRl).is_some());
         let mut stale = doc.clone();
         // The first page label has no visible cache in the model text.
         // Its mismatch must reject the plan even with all source rows intact.

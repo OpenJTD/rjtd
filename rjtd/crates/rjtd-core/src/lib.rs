@@ -16,6 +16,7 @@ pub mod mark_tag_stream;
 pub mod record;
 pub mod stream;
 pub mod style_stream;
+pub mod summary_information;
 
 pub use error::{Error, Result};
 pub use limits::{DecompressionBudget, ParseLimits, ResourceBudget, ResourceKind};

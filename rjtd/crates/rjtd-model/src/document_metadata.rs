@@ -3,11 +3,20 @@ use super::*;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub(crate) title: Option<String>,
+    pub(crate) saved_logical_pages: Option<u32>,
 }
 
 impl Metadata {
     pub fn new(title: Option<String>) -> Self {
-        Self { title }
+        Self {
+            title,
+            saved_logical_pages: None,
+        }
+    }
+
+    /// Cached at save time. A single sheet can hold several logical pages.
+    pub fn saved_logical_page_count_candidate(&self) -> Option<u32> {
+        self.saved_logical_pages
     }
 
     pub fn title(&self) -> Option<&str> {
