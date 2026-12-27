@@ -70,7 +70,10 @@ pub(super) fn scan(
             emit(base + start, base + i, DocumentTextElement::TextRun(run));
         } else {
             emit(base + i, base + i + 1, control(code));
-            reading_text = code == TEXT_ROW_DELIMITER || (code == 0x000c && named);
+            // In bounded text, both a page break and the standalone 0010
+            // at a physical line end can be followed directly by more text.
+            // Framed class 0010 was handled above and remains opaque here.
+            reading_text = code == TEXT_ROW_DELIMITER || (named && matches!(code, 0x000c | 0x0010));
             i += 1;
         }
     }

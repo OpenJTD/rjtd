@@ -458,6 +458,12 @@ reading inside a validated named `TextV.01` segment. Both the token parser and
 source map retain the following pages. Unbounded marker-only input keeps its
 previous conservative stop behavior.
 
+A standalone `0x0010` between visible runs also preserves text mode within
+this extent. In two landscape documents the control occurs at eight physical
+line ends. Resuming there recovers 100 and 88 non-whitespace characters in
+reference PDF order. It remains a control in the map. This does not assign a
+break type or alter the boundaries of framed class `0x0010` records.
+
 Core inline map ranges include `0x001d`/`0x001e`. Model text ranges now exclude
 those wrappers when their length equals the complete visible UTF-16 string
 plus two units; malformed or non-contiguous inline strings have no guessed

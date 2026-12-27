@@ -1518,6 +1518,23 @@ mod tests {
         assert_eq!(extract_document_text(&unnamed), "PAGE-A");
     }
 
+    #[test]
+    fn preserves_unframed_continuations_only_inside_bounded_text() {
+        let units = [65, 0x10, 0xd83d, 0xde00, 0x10, 66];
+        let mut data = text_segment_fixture(&units, 1);
+        extend_units(&mut data, &[0x10, 67]);
+        assert_eq!(extract_document_text(&data), "A😀B");
+        let map = map_document_text(&data);
+        assert_eq!(map.entries().len(), 5);
+        assert_eq!(map.entries()[1].code(), Some(0x10));
+        let run = &map.entries()[2];
+        assert_eq!((run.unit_start(), run.unit_end()), (18, 20));
+        assert_eq!(map.entries()[3].code(), Some(0x10));
+        let mut raw = vec![0, 0x1f];
+        extend_units(&mut raw, &units);
+        assert_eq!(extract_document_text(&raw), "A");
+    }
+
     fn text_segment_fixture(content: &[u16], segment_count: u16) -> Vec<u8> {
         let mut bytes = b"SsmgV.01".to_vec();
         extend_units(&mut bytes, &[0, 1, 0, 0x0100, 0, segment_count]);
