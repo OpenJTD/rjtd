@@ -1,5 +1,5 @@
 pub(crate) use rjtd_core::fdm_index::FDM_INDEX_ENTRY_BYTES;
-#[cfg(test)]
+#[cfg(all(test, feature = "rendering"))]
 pub(crate) use rjtd_core::fdm_index::FDM_INDEX_HEADER_BYTES;
 
 pub(crate) const FDM_VECTOR_SEGMENT_MAGIC: &[u8; 4] = b"\x01\x00\x0b\x60";
