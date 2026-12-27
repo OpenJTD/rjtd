@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0002-ichitaro-openoffice-filter.ja.md](0002-ichitaro-openoffice-filter.ja.md)
-
 ## Implementation Scope
 
 Package inspection commands, local artifact storage, application automation, and research priorities are implementation-local. Consult the current project research rules before additional artifact analysis. This record does not change those rules.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0002-ichitaro-openoffice-filter.ja.md](0002-ichitaro-openoffice-filter.ja.md)
 
 ## Summary
 

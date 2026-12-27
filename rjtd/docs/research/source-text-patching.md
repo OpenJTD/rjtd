@@ -1,7 +1,7 @@
 # Experimental original-source text patches
 
-This records a narrow implementation profile, not general JTD editing or a
-native-compatible Save operation. [日本語](source-text-patching.ja.md)
+This page describes one experimental source patch. General editing and
+saving for use in Ichitaro remain unverified.
 
 ## Supported local operation
 

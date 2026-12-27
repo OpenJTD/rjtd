@@ -1,7 +1,11 @@
 # rjtd
 
-Independent Rust JTD rendering engine and editor project for Ichitaro documents
-(`.jtd`, `.jtt`, and `.jttc`).
+Read Ichitaro documents (`.jtd`, `.jtt`, and `.jttc`) in Rust, extract text,
+or export pages to PDF. [Open the browser viewer](https://openjtd.github.io/rjtd/)
+or [try the CLI](#rjtd-quick-start).
+
+一太郎の文書は[ブラウザ版](https://openjtd.github.io/rjtd/)にドラッグ＆ドロップして開けます。
+本文を取り出すには、[CLI](#rjtd-quick-start) をインストールして `rjtd cat 文書.jtd` を実行してください。
 
 `rjtd` is an independent implementation within the OpenJTD research ecosystem.
 OpenJTD is the shared umbrella for JTD research, specifications, and validation
@@ -50,24 +54,34 @@ complete renderer or editor; see [Project Status](#project-status) and the
 
 ## rjtd Quick Start
 
+To install the published **0.0.3 developer preview**, run
+`cargo install rjtd-cli --version 0.0.3 --locked`. This installs the `rjtd`
+command. For the [changes since 0.0.3](rjtd/CHANGELOG.md#unreleased),
+run the CLI from a `dev` checkout. Both Cargo manifests specify `0.0.3`.
+Include the commit ID from `git rev-parse HEAD` when reporting results
+from a source build.
+
+From the repository root, use Rust 1.88 or later and replace the sample path
+with a document you can read.
+
 ```sh
 cd rjtd
-cargo test --workspace
-
-cargo run -p rjtd-cli -- info path/to/document.jtd
-cargo run -p rjtd-cli -- cat path/to/document.jtd
-cargo run -p rjtd-cli -- export path/to/document.jtd --format md
-cargo run -p rjtd-cli -- export path/to/document.jtd --format html
-cargo run -p rjtd-cli -- export path/to/document.jtd --format json
-cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
+cargo run --locked -p rjtd-cli -- info path/to/document.jtd
+cargo run --locked -p rjtd-cli -- cat path/to/document.jtd
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format text
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format md
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format html
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format json
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 ```
 
-To refresh the local sample PDFs in `rjtd-testdata/pdf-output/`, run this from
-the repository root:
+Use `cat` for source line breaks, `--format text` for body paragraphs and
+Markdown or HTML to include a supported linked note. Text formats write to
+standard output. PDF requires a file path. Check standard error for
+[recovery and omission warnings](rjtd/docs/CLI-DIAGNOSTICS.md#choosing-an-output).
 
-```sh
-scripts/regenerate-pdf-output.sh
-```
+If rjtd helped you open an old Ichitaro file, we’d appreciate a
+[star on GitHub](https://github.com/OpenJTD/rjtd).
 
 ## Repository Layout
 
@@ -79,13 +93,15 @@ scripts/regenerate-pdf-output.sh
 
 ## Documentation
 
-Start with feature status, the latest validation checkpoint, and TODO. Each
-document below owns one kind of information; link to that owner when updating
-another page instead of copying its task list or results.
+We maintain the implementation guides and research records in English.
+Update the relevant document below and link to it from other pages.
+Local Korean working copies (`*.ko.md`) remain ignored by Git.
 
 | Question | Maintained document |
 | --- | --- |
 | What works, and within which limits? | [Feature status](docs/FEATURE-STATUS.md) |
+| What changed since the release? | [Changelog](rjtd/CHANGELOG.md#unreleased) and [release guide](rjtd/RELEASING.md) |
+| How do I open a file in the browser? | [Viewer guide](openjtd.github.io/README.md) |
 | What was actually checked? | [Validation](docs/VALIDATION.md) |
 | What should be done next? | [TODO](TODO.md); [roadmap](docs/ROADMAP.md) owns sequence and acceptance criteria |
 | What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
@@ -93,10 +109,16 @@ another page instead of copying its task list or results.
 | How are interpretation checks reproduced? | [Fixture guide](rjtd-testdata/README.md); [minimum interpretation set](rjtd-testdata/INTERPRETATION.md) |
 | Where are format claims and implementation evidence? | [Shared RFCs](https://github.com/OpenJTD/spec#shared-rfcs) and [rjtd research records](rjtd/docs/research/README.md) |
 
-Keep current capability statements and task status in their owners. Dated
-validation checkpoints and preserved research/backlog records retain their
-original evidence, counts, unresolved hypotheses, and counterexamples; their
-historical claims are not refreshed by a move or a newer successful check.
+To refresh the PDFs in `rjtd-testdata/pdf-output/` from local samples, run
+the following command from the repository root.
+
+```sh
+scripts/regenerate-pdf-output.sh
+```
+
+Keep dated results, sample counts, open hypotheses and counterexamples in
+their original context. Record new checks separately.
+
 The [research index](rjtd/docs/research/README.md) distinguishes active profiles
 from historical records.
 
@@ -116,23 +138,16 @@ rendering, and application boundaries.
 
 ## Project Status
 
-The development tree provides bounded reading/rendering profiles and basic
-body editing; general layout fidelity and structure-preserving editing/save
-remain unfinished. The dated registry release and the current development
-checkout may differ. See [feature status](docs/FEATURE-STATUS.md) for capability
-scope and [validation](docs/VALIDATION.md) for experiments and divergences.
+The development tree reads and renders [supported document profiles](docs/FEATURE-STATUS.md#changes-since-003)
+and allows basic body edits. Full layout fidelity and structure-preserving
+editing and saving remain open. See the [validation record](docs/VALIDATION.md)
+for the inputs tested and known differences.
 
 Interpretation/rendering separation is complete within the current model
 features. A [portable minimum interpretation set](rjtd-testdata/INTERPRETATION.md)
 now runs without private inputs. Next work expands native/version evidence,
 resolves remaining source rules, and builds structure-preserving editing/save.
 See the [roadmap](docs/ROADMAP.md).
-
-## Translations
-
-English is the default documentation language. Japanese translations use
-`*.ja.md`. Korean working translations use `*.ko.md` and remain ignored local
-files under the current repository policy; local updates do not publish them.
 
 ## Contributing and Security
 

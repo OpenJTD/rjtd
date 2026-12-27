@@ -103,8 +103,11 @@ request. DCO sign-off does not replace permission from a sample's rights holder.
 
 ## RFC and Documentation Changes
 
-This file governs contributions to this implementation repository. Shared
-policy review and document migration are outside a local implementation edit.
+Write implementation documentation in English. The short Japanese introduction
+in the root README points readers to the viewer and CLI. Update it if those
+entry points change. Shared policy review and migration of documents to
+other repositories are separate from local implementation changes.
+
 Use [ROADMAP](docs/ROADMAP.md) for future sequence,
 [feature status](docs/FEATURE-STATUS.md) for current scope,
 [validation](docs/VALIDATION.md) for executed evidence, and
@@ -113,10 +116,10 @@ Keep source claims distinct from parser output and rendering approximations.
 
 Submit shared JTD format findings to [OpenJTD/spec](https://github.com/OpenJTD/spec).
 Follow its [contribution guide](https://github.com/OpenJTD/spec/blob/main/CONTRIBUTING.md)
-and record sources, sample provenance, observations, hypotheses, and unresolved
-fields. Keep rjtd-specific API and output behavior, regressions, and local
-research evidence in the implementation records. Local Korean working
-translations are ignored by Git.
+for RFCs and their translations. Record sources, sample provenance,
+observations, hypotheses and unresolved fields. Keep rjtd-specific API and
+output behavior, regressions and local research evidence in this repository.
+Git ignores local Korean working translations.
 
 ## Security Reports
 

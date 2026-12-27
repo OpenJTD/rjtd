@@ -12,12 +12,16 @@ Version 0.0.3 is an experimental developer preview. The implementation is
 based on observed files and is not a complete specification of the JTD family.
 All public APIs may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.3
-release. See [feature status](../../../docs/FEATURE-STATUS.md) and
-[validation](../../../docs/VALIDATION.md) for current scope, and the
-[changelog](../../CHANGELOG.md) for the release record. The
-[architecture](../../../docs/ARCHITECTURE.md) describes planned interpretation/
-rendering separation; this documentation does not implement that migration.
+For the difference between the published 0.0.3 packages and `dev`, see
+the [changelog](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/CHANGELOG.md).
+The [feature status](https://github.com/OpenJTD/rjtd/blob/dev/docs/FEATURE-STATUS.md)
+and [validation record](https://github.com/OpenJTD/rjtd/blob/dev/docs/VALIDATION.md)
+describe the development branch.
+
+The [architecture](https://github.com/OpenJTD/rjtd/blob/dev/docs/ARCHITECTURE.md)
+keeps parsing and source evidence independent of font and rendering setup.
+For example, the token map preserves a skipped inline value even when the
+model can identify it as a visible pair of digits in vertical text.
 
 ## What it provides
 

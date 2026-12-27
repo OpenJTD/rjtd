@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0008-object-stream-candidates.ja.md](0008-object-stream-candidates.ja.md)
-
 ## Implementation Scope
 
 `object_media` mixes object/cache recognition, source associations, and SVG projections. Image size/order/color, figure slots, and saved equation characters are source candidates; glyph advances, image compositing, and top-to-baseline conversion are output work. Inline baseline, arbitrary anchors, and general equation editing remain limited.

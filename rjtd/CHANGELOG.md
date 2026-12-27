@@ -2,6 +2,49 @@
 
 This file records user-visible changes to the OpenJTD Rust workspace.
 
+## Unreleased
+
+These changes are on `dev` after [`rjtd-v0.0.3`](https://github.com/OpenJTD/rjtd/tree/rjtd-v0.0.3).
+The workspace still uses package version `0.0.3`.
+
+### Reading and export
+
+- Use saved line and page breaks for supported horizontal QLST documents
+  when the text ranges and layout records agree. Keep ruby readings across
+  line and page breaks, estimating the split when individual character
+  mappings are unknown ([#34](https://github.com/OpenJTD/rjtd/issues/34),
+  [#35](https://github.com/OpenJTD/rjtd/issues/35)). The reported originals
+  remain unverified.
+- Preserve interior blank paragraphs backed by literal text. Recover
+  verified two-digit tatechuyoko in `cat` without adding paragraph endings.
+  Warn on identified truncation and missing record terminators.
+- Separate cells, rows and following prose in Markdown and HTML for
+  unambiguous control tables. Escape Markdown syntax across style runs
+  and include a uniquely linked footnote once in both formats.
+
+### Rendering and viewer
+
+- Put drawing commands and resources directly on PDF pages so layout
+  readers can find selectable text. Preserve clipping and nested graphics.
+  Regenerate older PDFs from their source documents to use this change.
+- Keep table text between its surrounding paragraphs. Improve wrapping
+  of wide Latin text, baseline placement beside images and the position
+  of superscripts, small kana and punctuation in their supported profiles.
+- Wrap a single linked footnote when the complete note fits below the body
+  on a plain horizontal page. The CLI warns if the PDF omits the linked note.
+- Share WebAssembly startup across file selections. Ignore late results
+  after a newer selection or close, and retry failed startup on the next open.
+
+See the [validation record](../docs/VALIDATION.md) for the tested inputs,
+remaining reading-order differences and limits of the layout estimates.
+
+### Documentation
+
+- Consolidate the implementation guides and research records in English.
+  The [README](../README.md) keeps a short Japanese guide to opening files
+  and extracting text. The viewer's Japanese interface and the shared
+  OpenJTD specifications are unchanged.
+
 ## 0.0.3 - 2026-12-27
 
 ### Text extraction and source ranges

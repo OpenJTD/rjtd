@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0004-document-model-export.ja.md](0004-document-model-export.ja.md)
-
 ## Implementation Scope
 
 `Document`, `DocumentCore`, exporter APIs, and diagnostic JSON are rjtd contracts. The original record described an early LF/paragraph mapping and an HTML-not-implemented stage; those historical statements must not be used as current capability documentation. Current HTML and PDF paths exist. Source parsing/model ownership remain separate from output serialization.
@@ -67,8 +65,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0004-document-model-export.ja.md](0004-document-model-export.ja.md)
 
 ## Summary
 
@@ -213,8 +209,9 @@ reader stops there. Two narrower recovery cases exist in the page model.
 A separate `0x0909` report profile has a 259-byte `0x1001` view payload and an
 indexed QLST body. The model checks the saved prefix against the line,
 page and paper records up to the reset. It reflows the remaining rows
-using paragraph metrics, cell spans and explicit breaks. In 16 reports,
-41 pages have saved line ranges and 167 have estimated boundaries.
+using paragraph metrics, cell spans and explicit breaks. The 16 reports
+covered 208 pages in total. Of these, 41 had saved line ranges and the
+remaining 167 had estimated boundaries.
 A mismatch with the saved logical page count rejects the proposed layout.
 The count alone cannot locate the missing breaks.
 

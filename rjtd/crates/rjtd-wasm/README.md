@@ -7,10 +7,10 @@ browsers.
 [rjtd](https://github.com/OpenJTD/rjtd). `JtdDocument` is the canonical Rust and
 viewer-facing name. Rust `HwpDocument` remains a type alias. The generated SDK
 retains its existing JavaScript `HwpDocument` class; the viewer's
-[`rjtd.mjs`](../../../openjtd.github.io/rjtd.mjs) entry point exports the same
+[`rjtd.mjs`](https://github.com/OpenJTD/rjtd/blob/dev/openjtd.github.io/rjtd.mjs) entry point exports the same
 constructor as `JtdDocument` and also retains `HwpDocument`. Method names and
 construction limits remain unchanged. Consumer-specific APIs belong at the
-[application boundary](../../../docs/ARCHITECTURE.md).
+[application boundary](https://github.com/OpenJTD/rjtd/blob/dev/docs/ARCHITECTURE.md).
 
 ## Developer preview
 
@@ -20,13 +20,17 @@ and WebAssembly-facing APIs may change in any later 0.0.x release.
 Check the extracted text and page count against the source. A successfully
 rendered SVG does not establish that all body text or annotations are present.
 
-The source checkout may include unreleased development after the dated 0.0.3
-release. See [feature status](../../../docs/FEATURE-STATUS.md) and
-[validation](../../../docs/VALIDATION.md) for current scope, and the
-[changelog](../../CHANGELOG.md) for the release record. The
-[architecture](../../../docs/ARCHITECTURE.md) describes the optional model
-rendering boundary. This wrapper explicitly enables rendering without model
-bitmap decoding.
+For the difference between the published 0.0.3 packages and `dev`, see
+the [changelog](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/CHANGELOG.md).
+The [feature status](https://github.com/OpenJTD/rjtd/blob/dev/docs/FEATURE-STATUS.md)
+and [validation record](https://github.com/OpenJTD/rjtd/blob/dev/docs/VALIDATION.md)
+describe the development branch.
+
+This wrapper enables model rendering without bitmap decoding. On `dev`,
+the [viewer](https://github.com/OpenJTD/rjtd/blob/dev/openjtd.github.io/README.md)
+shares one WebAssembly initialization across file selections and ignores
+results from superseded reads. The viewer owns this behavior. Applications
+embedding the generated SDK manage their own loading and retry logic.
 
 ## What it provides
 

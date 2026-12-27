@@ -12,6 +12,52 @@ Paths in the preserved entries refer to the original experiments. Use
 [OpenJTD/spec](https://github.com/OpenJTD/spec) for the current shared RFCs and
 `rjtd-testdata/pdf-output/` for newly generated sample PDFs.
 
+## Additional details from the archived experiments
+
+These notes reconcile the [earlier records](https://github.com/OpenJTD/rjtd/tree/e93defb52ef121d074b6b6c30e31bf88d15a0dcc/rjtd/docs/research).
+The measurements and field names belong to the original experiments.
+The checklist below retains the intermediate decisions.
+
+### Title texture experiments
+
+The `success_data-test` title had texture paths between the shadow and
+main outlines. The page 2 probe used that order, the shadow/main split
+in `0x82.word5`, white `0x82.word3` (`#ffffff`) and the recorded opacity.
+The following stages explain why the log contains both zero and 530
+visible paths for this experiment.
+
+1. The initial diagnostic recorded 530 paths at indices 11–540 with
+   `frontEraseTexturePathSource` set to
+   `interstitial-between-shadow-and-main-outlines`. It reported
+   `visibleRenderPathCount:0`, `renderPromoted:false` and the reason
+   `front-erase-texture-role-not-promoted`.
+2. A trial precomposited the texture for PDF output. It reported
+   `renderTexturePathSource` as `source-order-interstitial-front-erase-texture`,
+   `renderPathCount:530`, `visibleRenderPathCount:530` and `renderPromoted:true`.
+3. Visual review rejected the gray overpaint. The later check returned
+   `visibleRenderPathCount` to zero. The source evidence did not establish
+   which textures belonged on the front face.
+
+A separate post-merge note describes an 819-path case. Painting all
+inherited paths white made the face too light. Gray at the recorded opacity
+reduced the crop error but brought back the rejected overpaint. Painting
+only the 15 paths with explicit state gave too little coverage. The record
+does not establish how those counts relate to the 530-path comparison.
+
+### Style and position diagnostics
+
+- The paragraph sweep used `paragraph-style-records`. In the outline and
+  draft samples, the anonymous style records had `payloadPrefix=0003ffff000N`
+  for N from 1 through 7. This did not explain `w7=8` or `w7=10` and left
+  the paragraph style mapping unresolved.
+- The `success_data-test` answer sheet recorded
+  `ruleStyleSourceBacked:false` alongside `xSchemaSourceBacked:false`
+  and `yScaleSourceBacked:true`. The evidence for vertical scale did
+  not establish the rule style.
+- Both `tsaiten` tables retained `originDecisionReady:false`. The scoring
+  table had only cross-table line data. The lower table had only a stride.
+  Neither established a page-space origin.
+
 ## Preserved Backlog
 
 # TODO

@@ -12,12 +12,11 @@ it does not parse source files directly.
 Version 0.0.3 is an experimental developer preview. All public APIs and output
 details may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.3
-release. See [feature status](../../../docs/FEATURE-STATUS.md) and
-[validation](../../../docs/VALIDATION.md) for current scope, and the
-[changelog](../../CHANGELOG.md) for the release record. The
-[architecture](../../../docs/ARCHITECTURE.md) describes planned interpretation/
-rendering separation; this documentation does not implement that migration.
+For the difference between the published 0.0.3 packages and `dev`, see
+the [changelog](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/CHANGELOG.md).
+The [feature status](https://github.com/OpenJTD/rjtd/blob/dev/docs/FEATURE-STATUS.md)
+and [validation record](https://github.com/OpenJTD/rjtd/blob/dev/docs/VALIDATION.md)
+describe the development branch.
 
 ## Exports
 
@@ -51,8 +50,25 @@ println!("{markdown}");
 
 ## Output limits
 
-Check long documents against the original. Page breaks can differ, and
-PDF export can omit ruby readings when the base wraps across lines.
+The 0.0.3 preview can change line and page breaks in long indexed text
+and omit wrapped ruby readings in PDF. On `dev`, the renderer uses
+corroborated saved rows and pages and preserves readings across breaks.
+The placement of a split group reading remains an estimate.
+
+### Choosing a format on dev
+
+- `to_plain_text` returns body paragraphs. `to_markdown` escapes literal
+  source syntax across style runs. `to_html` includes ruby markup.
+  Markdown and HTML separate matched control-table cells and rows and
+  include a uniquely linked note once.
+- The PDF exporter places drawing commands and resources on each page.
+  This helps readers find selectable text. Rotated characters and reading
+  order still depend on the reader. Export again from the original document
+  to update an existing PDF.
+- A single linked footnote can wrap below the body on a plain horizontal
+  page if the whole note fits. The library can return a PDF without the
+  note. The CLI reports that omission on standard error. Use Markdown or
+  HTML to check the linked text.
 
 Text-oriented output uses the currently decoded document model. JSON retains
 `Candidate`, `Unknown`, and `Diagnostic` evidence, including fields marked

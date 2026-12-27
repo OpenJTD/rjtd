@@ -1,9 +1,9 @@
 # rjtd Feature Status
 
-This describes the development source tree, not a promise about every file or
-the published 0.0.1 package. The [changelog](../rjtd/CHANGELOG.md) records dated
-releases; [validation](VALIDATION.md) states what was actually checked. Future
-work belongs in the [roadmap](ROADMAP.md) and [TODO](../TODO.md).
+This page covers the `dev` source tree. The [changelog](../rjtd/CHANGELOG.md)
+separates the published 0.0.3 preview from [later work](../rjtd/CHANGELOG.md#unreleased).
+See [validation](VALIDATION.md) for results on specific inputs and the
+[roadmap](ROADMAP.md) and [TODO](../TODO.md) for future work.
 
 ## Status Terms
 
@@ -22,6 +22,20 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 | M4 | Exports | Text, Markdown, diagnostic JSON, basic HTML and native PDF | HTML is not full layout; PDF uses bounded source/fallback projections |
 | M5 | Format research | Shared RFCs in [OpenJTD/spec](https://github.com/OpenJTD/spec), with evidence and Rust behavior in the local research records | Claim-level evidence and independent review remain required |
 | M6 | WASM viewer | Browser-local selection/drop, page navigation, SVG and text | Not a full editor; runtime coverage and deployment availability are separate checks |
+
+## Changes since 0.0.3
+
+| Area | Behavior on `dev` | Limit |
+| --- | --- | --- |
+| Indexed text | Horizontal QLST documents can use saved rows and pages when the body, line marks and page marks agree. | Missing or inconsistent evidence and edits can force reflow. |
+| Ruby and vertical text | Wrapped bases keep their readings. Supported vertical columns keep small kana and Japanese stops upright. `cat` recovers verified two-digit tatechuyoko. | Dividing a group reading is an estimate. Rotated text can disappear from a reader's layout view. |
+| Paragraphs and tables | Preserve blank paragraphs bounded by literal text in the same run. Paint supported table cells in source order and separate them from following prose. | Markdown and HTML add separators only for an exact cell match. They do not reconstruct a general table grid. |
+| Footnotes | Markdown and HTML retain one uniquely linked note. SVG and PDF wrap it below the body if it fits. | The placement is a fallback for a plain, single-page horizontal document. Printed note geometry remains unknown. |
+| Native PDF | Page streams expose selectable text directly. Wide Latin runs, image-adjacent text and superscripts use revised placement estimates. | Page content, reader extraction order and native glyph placement are separate checks. |
+| Viewer | Opening a file waits for WebAssembly. A newer selection or close supersedes a pending read. A new selection retries failed initialization. | Updates to `dev` do not deploy the hosted viewer. |
+
+The [CLI guide](../rjtd/docs/CLI-DIAGNOSTICS.md#choosing-an-output) explains
+which outputs include annotations and when a command can succeed with a warning.
 
 ## Bounded Development Profiles
 

@@ -1,41 +1,54 @@
 # rjtd Release Preparation
 
-The [changelog](CHANGELOG.md) records 0.0.1 on 2026-07-14, and the repository
-contains tag `rjtd-v0.0.1`. Preserve that release record. Development changes
-and documentation cleanup do not create another 0.0.1 release.
-The [historical first-release procedure](docs/research/legacy-release-0.0.1.md)
-is retained for provenance, not as the next-release runbook.
+The five public packages listed [below](#package-boundary-and-order) were
+published as **0.0.3** on 2026-12-27 from
+[`rjtd-v0.0.3`](https://github.com/OpenJTD/rjtd/tree/rjtd-v0.0.3).
+The [unreleased changes](CHANGELOG.md#unreleased) still use that version in
+the workspace. Choose a new version and align the manifests and lockfile
+before checking the next candidate. Preflight rejects a published version.
+
+The [changelog](CHANGELOG.md) preserves earlier releases. The
+[first-release procedure](docs/research/legacy-release-0.0.1.md) describes
+the original 0.0.1 publication.
 
 ## Version-aware Preflight
 
-The repository [preflight](../scripts/release-preflight.sh) reads the selected
-package version and each internal dependency version from locked Cargo package
-IDs. It checks the exact target version is absent at crates.io and each exact
-internal dependency is indexed. Existing package names are permitted; an already
-published target version is rejected. These are point-in-time checks, not a name
-reservation, ownership check or publication approval.
+The [preflight script](../scripts/release-preflight.sh) reads the target
+version and each internal dependency version from locked Cargo package IDs.
+It checks that crates.io has no entry for the target version and that each
+required dependency version is already indexed. The check does not reserve
+a name, verify ownership or authorize publication.
 
-The script inspects archive contents and runs only `cargo publish --dry-run`
-against `crates-io`, using a fresh temporary Cargo home and no registry tokens.
-It never uploads. `rjtd-testkit` is rejected. A dirty checkout is rejected unless
-`--allow-dirty` is used for local candidate inspection; that does not approve a
-release. The temporary Cargo home and target are removed on exit.
+The script inspects the package contents and runs `cargo publish --dry-run`
+against `crates-io` using a fresh temporary Cargo home without registry tokens.
+It never uploads. It rejects `rjtd-testkit` and dirty checkouts. Use
+`--allow-dirty` only to inspect a local candidate. The script removes the
+temporary Cargo home and build directory on exit.
+
+From the repository root, run the offline test to check the script itself.
 
 ```sh
-bash scripts/release-preflight.sh --package rjtd-core
 python3 scripts/ci-test-release-preflight.py
 ```
 
-Run these from the repository root. The offline test substitutes Cargo, curl and
-git to verify new/existing version handling, exact dependency versions, credential
-isolation and failure-before-upload boundaries. For a later release, choose its
-scope/version, align manifests and lockfile, and run preflight for the actual
-candidate. Registry ownership and final publication remain separate operations.
+It substitutes Cargo, curl and Git to test version checks, credential
+isolation and failure handling. It makes no registry requests.
+
+Once the next version is set, start the registry check and packaging dry
+run with the first package from the repository root.
+
+```sh
+bash scripts/release-preflight.sh --package rjtd-core
+```
+
+Repeat for each dependent package when its exact dependencies are indexed.
+Registry ownership and publication require separate checks.
 
 ## Branch and Source Invariants
 
-`dev` is integration; a release comes from a clean reviewed `main` commit after
-its required quality checks. Preserve unrelated checkouts and user commits.
+Integrate development work on `dev`. Release from a clean checkout of a
+reviewed `main` commit after its required quality checks pass. Preserve
+unrelated checkouts and user commits.
 The source tag, dated changelog, manifests, lockfile, and uploaded package
 contents must identify the same release. Once a version is published, do not
 move its source tag or try to overwrite the version.
@@ -50,7 +63,7 @@ Confirm the graph again if the implementation split changes crate boundaries.
 
 ## Candidate Verification
 
-From `rjtd/`, run against the chosen candidate:
+Run the following commands from `rjtd/` on the selected candidate.
 
 ```sh
 cargo fmt --all --check
@@ -61,23 +74,21 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 cargo check -p rjtd-wasm --target wasm32-unknown-unknown --locked
 ```
 
-Review LICENSE copies, package lists, distribution notices, and locked
-dependencies using the quality workflow and repository verification scripts.
-Then run the version-aware package/publish preflight per package for the
-selected version. Record private/skipped test inputs separately;
-quality success does not certify native layout fidelity. A dirty candidate
-inspection is not the final clean release gate.
+Use the quality workflow and repository scripts to review LICENSE copies,
+package contents, distribution notices and locked dependencies. Then run
+preflight for each package. Record private inputs and skipped tests
+separately. Passing these checks does not certify native layout fidelity.
+After any local inspection, verify the clean release candidate.
 
 ## Publication Record
 
 Date the reviewed changelog and create the immutable source tag before the
 first upload. Keep all package uploads on that commit. Confirm the registry
 outcome before retrying an ambiguous response or proceeding to a dependent.
-If only a subset publishes, preserve the exact source tag and record the subset
-and blocker; a correction requires a new version rather than a replacement tag.
+If only some packages publish, keep the source tag and record which packages
+succeeded and what blocked the others. Use a new version for any correction.
 
-Use credentials through supported secret/interactive mechanisms and keep them
-out of commands, files, and logs. Changes to owners, publication, tags, or hosted
-viewer deployment are separate release operations. This document cleanup did
-not perform them. Verify package pages, docs builds, notices, and deployment
-results for the actual release rather than inferring them from source files.
+Use supported secret storage or interactive prompts. Keep credentials out
+of commands, files and logs. Verify each package page, documentation build
+and distribution notice. Check the [viewer deployment](../openjtd.github.io/README.md#build-and-deployment)
+separately. Publishing a crate does not deploy the viewer.

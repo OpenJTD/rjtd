@@ -4,6 +4,32 @@ Historical development descriptions moved from the workspace README. They are
 not the current roadmap or a fresh validation run. See [feature status](../../../docs/FEATURE-STATUS.md)
 and [validation](../../../docs/VALIDATION.md). Original relative links were rebased.
 
+## Historical comparison and implementation scope
+
+The [2026-10-07 audit](../../../docs/VALIDATION.md#input-and-revision-scope)
+compared 67 local documents with their native PDFs across 85 pages.
+The table summarizes the implementation profiles described below.
+See the [research index](README.md) for the evidence behind each profile
+and the [roadmap](../../../docs/ROADMAP.md) for subsequent work.
+
+| Area | Recorded behavior |
+| --- | --- |
+| Text and paragraphs | Style changes and resets, one searchable copy of simulated bold text, physical lines, margins, indentation, fixed pitch and separate font ranges for spaces. |
+| Fields and running text | Print dates, page and link caches, saved table of contents entries with solid, dotted or no leaders, headers and footers, facing pages, cover suppression and mixed page orientations. |
+| Vertical text and ruby | Recorded columns, the observed 60% spacing profile, two horizontal digits in a vertical line without scaling to fit, and source spans for grouped readings. |
+| Objects and containers | One PNG frame with wrapping or foreground placement, the paint order of simple shapes, saved JSEQ/GCI equation text, and auxiliary streams in JTT and JTTC documents. |
+
+The recorded profiles left note areas, general Japanese character spacing,
+bookmark coordinates, inline baselines and exact font metrics unresolved.
+General editing and saving also remained open.
+
+The original references used the numbering in the archived drafts of
+[0003, document text](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0003-document-text.md),
+[0007, layout marks](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0007-layout-mark-streams.md)
+and [0008, object streams](https://github.com/OpenJTD/rjtd/blob/70c30fc295b10cd745fa9640d430afac4bebfc7b/openjtd-spec/rfc/0008-object-stream-candidates.md).
+
+## Recorded implementation details
+
 Bounded character runs now retain bold/italic/single-underline candidates, half-size upper/lower scripts, color/size changes, and source font-ID selections with default resets. SVG/PDF and the viewer reuse backend font advances between runs. Flags, font mapping, synthetic paint, script placement, wrapping, and native whitespace retain their documented candidate/fallback limits; see [implementation record 0003](0003-document-text.md#bounded-character-style-and-font-candidates). PDF synthetic bold retains one selectable text copy; its stroke uses glyph outlines from the same resolved font. SVG/viewer paint and model evidence are unchanged. This avoids duplicate PDF text extraction without changing candidate bold strength. Generic PDF families select installed faces, preserving macOS preferences and available Linux fallbacks.
 
 Auxiliary footnote/link/bookmark-tag streams are preserved raw. The bounded single-link footnote profile also exposes source-linked note text candidates in JSON; body text, note placement, and field evaluation remain separate.

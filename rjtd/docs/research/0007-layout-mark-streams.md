@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0007-layout-mark-streams.ja.md](0007-layout-mark-streams.ja.md)
-
 ## Implementation Scope
 
 Raw layout parsers, source-page candidates, section selection, running-region bindings, and page/SVG/layer APIs are currently coupled through the model facade. Separate interpreted source instructions from DPI conversion, baseline approximation, and SVG/page-layer construction. Do not infer page count from every stored mark row.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0007-layout-mark-streams.ja.md](0007-layout-mark-streams.ja.md)
 
 ## Summary
 

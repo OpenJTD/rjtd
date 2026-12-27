@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0009-document-text-paragraph-record.ja.md](0009-document-text-paragraph-record.ja.md)
-
 ## Implementation Scope
 
 `table_grid`, native control text/line metrics/border helpers, and page-layer generation currently combine source evidence and output projections. Keep continuous source flow and unknown fields in interpretation; move backend glyph measurement, fallback borders, and paint into rendering. Existing native regressions preserve text ownership, empty/merged spans, page flow, and unsupported-profile fallback.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-24
-
-Japanese translation: [0009-document-text-paragraph-record.ja.md](0009-document-text-paragraph-record.ja.md)
 
 ## Summary
 
@@ -153,12 +149,13 @@ n_sub=9/n_cells=10). The `w8` field value does not directly equal the count of
 `0x0023`-tagged entries; its role is not decoded. Sub-entry tag semantics and the
 relationship between v3 and cell coordinates are not decoded.
 
-For `w4=0x002a` records: `w7` holds the count of large-valued (`> 1000`) word
-pairs in `w8..w(8+2*w7-1)`; those values are in the thousands and may encode
-vertical Y-coordinates of horizontal rules (candidate interpretation: 1/100 mm;
-138mm and 140mm are plausible table-separator positions on an A4 page). After the
-Y-coordinate block, an inner `0x008f` sub-block encodes the following table's
-column layout with the same structure as a standalone `w4=0x008f` record.
+For `w4=0x002a` records, `w7` counts pairs of word values above 1000
+in `w8..w(8+2*w7-1)`. The recorded examples include `13200`, `13800`
+and `14000`. If the unit is 1/100 mm, these correspond to 132, 138 and
+140 mm. They could be vertical positions of horizontal rules on an A4
+page. Both the unit and the interpretation remain unconfirmed.
+The following `0x008f` sub-block has the same column layout structure
+as a standalone `w4=0x008f` record.
 
 For `w4=0xffff` records: the entire payload is `(0xffff, 0x0000)` — just the
 `0xffff` sentinel and a zero — with no column entries.
@@ -862,6 +859,9 @@ one-word table-row delimiter. The pattern in a two-column new-vs-old table is:
 0x001c 0x0030 [12 words = cell B header] 0x001f [cell B text...]
 ```
 
+Both cell headers in this example belong to the same display row.
+One `0x000e` word separates the text of cell A from the header of cell B.
+
 This corroborates the COM text export evidence in RFC 0003 §COM Text Export
 Observation (where `0x001c/0x0030` line headers and `0x000e` row delimiters
 were observed in the `shanai_lan` table context).
@@ -948,9 +948,10 @@ confused with `0x000e`, which is strictly a between-cell row delimiter bounded b
   document-type discriminator or encodes style IDs (short-text samples) vs physical
   coordinates (reference-statute samples). No physical unit scale is yet proven.
 
-  Extended sweep across all 14 tested samples confirms the `w7` value set
-  and adds two further values. Observed `w7` values (`w4=0x0026 len=17`) and their
-  associated text contexts (decoded:false):
+  The extended sweep used `rjtd paragraph-style-records <file.jtd>`
+  on 14 samples. It confirmed the previously observed `w7` values and
+  added two more. The table lists text contexts for `w4=0x0026 len=17`
+  records. The style roles remain candidates (`decoded:false`).
 
   | `w7` | `w8`/`w10` | Text context | Candidate style role |
   | ---- | ---------- | ------------ | -------------------- |

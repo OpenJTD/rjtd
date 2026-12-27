@@ -1,8 +1,27 @@
 # rjtd Validation Record
 
-This record describes the scope and limits of local checks.
+This record describes the scope and limits of local checks and CI runs.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
+
+## Development checks (2026-12-27)
+
+The [Rust Quality run](https://github.com/OpenJTD/rjtd/actions/runs/52117249692)
+for [`e93defb`](https://github.com/OpenJTD/rjtd/commit/e93defb52ef121d074b6b6c30e31bf88d15a0dcc)
+passed on Ubuntu. Rust 1.88.0 checked the workspace and the model without
+default features. Stable Rust ran the workspace tests, separate model tests
+without default features, Clippy, documentation and generated WebAssembly
+SDK checks. The workspace test run skipped 32 tests marked `ignored`.
+
+The viewer checks below used a local development build in Chromium.
+They are separate from CI and from the [hosted viewer](../openjtd.github.io/README.md#build-and-deployment).
+
+| Check | Result |
+| --- | --- |
+| Open a file during startup | 15 checks passed at normal speed and 15 with a 400 ms delay on the first WebAssembly response. |
+| Return HTTP 503 on the first WebAssembly request | Five checks passed for error display, state reset, retry, latest selection and unhandled exceptions. |
+| Compare the text tab with the CLI | All 65 controlled documents matched. The viewer produced SVG for all 83 pages. In 33 table cases, the following text came after the cells. |
+| Compare page bounds with 0.0.3 | On 22 pages from 13 synthetic inputs, the number of text elements outside the page fell from 28 to zero. This checks page bounds only. |
 
 ## PDF page text and layout extraction (2026-12-27)
 

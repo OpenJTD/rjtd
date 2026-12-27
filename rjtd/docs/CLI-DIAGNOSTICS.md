@@ -13,6 +13,46 @@ Bookmark offsets and fixed-bias probes remain undecoded; see
 limits are in [feature status](../../docs/FEATURE-STATUS.md) and
 [validation](../../docs/VALIDATION.md).
 
+## Choosing an output
+
+This table describes `dev`, including [changes since 0.0.3](../CHANGELOG.md#unreleased).
+Use the arguments in the middle column after `cargo run --locked -p rjtd-cli --`
+from the `rjtd/` workspace.
+
+| Goal | Arguments | Result |
+| --- | --- | --- |
+| Preserve source breaks | `cat document.jtd` | Visible text, including supported pairs of horizontal digits in a vertical line (tatechuyoko). No extra paragraph ending. |
+| Read paragraphs | `export document.jtd --format text` | Body text with a newline per paragraph. Includes ruby bases and footnote markers, omits note bodies. |
+| Keep a footnote in Markdown | `export document.jtd --format md` | Escapes literal Markdown syntax and appends a uniquely linked note once. |
+| Read ruby and follow a note link | `export document.jtd --format html` | Preserves ruby markup and links the marker to an `aside` containing the note. |
+| Inspect source evidence | `export document.jtd --format json` | A diagnostic view of the model, including annotations and undecoded data. |
+| Render pages | `export document.jtd --format pdf -o output.pdf` | Native PDF built from the model's SVG pages. The output path is required. |
+
+Text formats and JSON write to standard output. Use shell redirection to
+save them. The following examples also extract the first page as SVG and
+as a JSON layer tree. Page indices start at zero.
+
+```sh
+cargo run --locked -p rjtd-cli -- export document.jtd --format md > document.md
+cargo run --locked -p rjtd-cli -- page-svg document.jtd 0 > page-1.svg
+cargo run --locked -p rjtd-cli -- page-layer-tree document.jtd 0 > page-1.json
+```
+
+### Warnings after a successful command
+
+Read standard error separately from the output. A successful conversion can
+still produce incomplete text or omit a footnote.
+
+- `cat` and text, Markdown and HTML exports warn on a declared `TextV.01`
+  body longer than the available stream or a recognized missing final
+  record marker. Keep the source and compare `text-tokens` and `text-map`
+  before relying on the recovered ending.
+- Text, Markdown and HTML exports warn when the model has figure data and
+  no body blocks. Inspect the page or JSON for the available evidence.
+- If the CLI warns that a linked footnote was omitted, the PDF has already
+  been written. Check Markdown or HTML for the note body. Only a single
+  verified note that fits in full on a simple horizontal page can be placed.
+
 ## Commands and Diagnostic Meaning
 
 The [document sheet profile](https://github.com/OpenJTD/spec/blob/main/rfc/0008-document-sheets.md)
@@ -65,6 +105,7 @@ cargo run -p rjtd-cli -- so-record-halves path/to/document.jtd
 cargo run -p rjtd-cli -- cat path/to/document.jtd
 cargo run -p rjtd-cli -- text-tokens path/to/document.jtd
 cargo run -p rjtd-cli -- text-control-context path/to/document.jtd [control-code]
+cargo run -p rjtd-cli -- text-control-clusters path/to/document.jtd [control-code]
 cargo run -p rjtd-cli -- text-positions path/to/document.jtd
 cargo run -p rjtd-cli -- text-position-counts path/to/document.jtd
 cargo run -p rjtd-cli -- text-position-count-context path/to/document.jtd
@@ -132,9 +173,15 @@ cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 
 `so-record-halves` prints each `SO` payload dword as low/high 16-bit unsigned and signed halves. It is useful for comparing packed SO-like records such as `JSEQ3Contents`, where the current samples repeat the low 16 bits of one packed field in a later dword.
 
-`cat` currently uses a structured `ParsedDocumentText` token parser. It reads observed `.jtd` and `.jtt` samples with `/DocumentText`, including common visible inline segments and control boundaries. It also opens observed `.jttc` samples by decoding `/JSCompDocument` `JustCompressedDocument` `-lh5-` payloads without adding an LHA dependency. When a local sample does not expose a named `/DocumentText`, `cat` can recover observed embedded `SsmgV.01`/`TextV.01` fragments and reports the format as `cfb-embedded-document-text`.
+`cat` reads the visible text of the selected body. For supported JTTC files
+the reader first expands the `-lh5-` member of `/JSCompDocument`. If no named
+body is available, it can recover embedded `SsmgV.01`/`TextV.01` fragments.
+Use `info` to identify `cfb-embedded-document-text` recovery.
 
-`text-tokens` prints the structured `ParsedDocumentText` stream as tab-separated `text`, `inline`, `skipped-inline`, and `control` rows for reverse-engineering work.
+`text-tokens` reports tab-separated `text`, `inline`, `truncated-inline`,
+`skipped-inline` and `control` rows. A `skipped-inline` row can still supply
+digits to `cat` when the model verifies the surrounding records and exact
+source span. This leaves the token classification intact.
 
 `text-control-context` prints each `/DocumentText` control boundary with its byte/unit range, previous and next map entries, and nearest previous/next control boundary. An optional decimal or hex control code filters the output, for example `0x001c` or `14`. This is diagnostic only and does not assign final control semantics.
 
@@ -158,10 +205,30 @@ cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 
 `page-mark-shape` prints `/PageMark` stream length, declared CFB size, header values, and candidate row formulas such as fixed 84-byte rows, header-count rows, and 2-byte-trimmed variants. This is a reverse-engineering helper for classifying `/PageMark` variants before broadening the parser.
 
-`text-map` prints the structured `/DocumentText` token map with byte ranges, UTF-16 unit ranges, token kind, selector/code metadata, and any `MarkV.01` ids that land inside each range. This is diagnostic only.
+`text-map` reports byte and UTF-16 ranges, token metadata and matching
+`MarkV.01` IDs. A split token occupies one row per physical fragment in
+logical order. Only `fragment=1/2` shows the preview for a two-part token.
+Physical offsets can decrease between successive rows.
 
 `text-position-context` compares each `MarkV.01` offset against the token map in three ways: raw byte offset, UTF-16 unit offset, and a provisional `unit + 29` probe. `text-position-delta-scan` scores unit deltas `0..64` by unit hits and visible text hits. `text-position-mark-header` prints the raw six bytes between `MarkV.01` and the first entry. `text-position-mark-summary` correlates the Mark header with `/DocumentText`, `/LineMark`, `/PageMark`, and `/PaperMark` metrics. `text-position-line-context` compares the Mark header and entry offsets against `/LineMark` word contexts and nearest tag rows. In the current `a5.jtd` family samples, `unit + 29` often lands on visible heading text, but the delta scan shows it is not unique.
 
 `style-records` prints preserved style stream summaries and record candidates, including family, header candidates, record layout, offsets, codes, payload lengths, and conservative labels. `style-candidates` lists labeled `/TextLayoutStyle` candidates as stable per-document rows for cross-sample correlation. `text-layout-style-records` prints all `/TextLayoutStyle` records with payload digests and previews. `document-view-style-groups` prints `/DocumentViewStyles` group record payload lengths, digests, and short previews. `text-position-style-context` compares `TCntV.01` tail fields against text/page style candidate IDs, record indexes, and `/DocumentViewStyles` group records; `text-position-style-summary` aggregates those hits per tail field; `text-position-count-tail-field-roles` compares tail fields and adjacent pairs against document-text unit/text hits. Parsed `TextRun` values preserve `/DocumentText` byte/UTF-16 source spans, and valid `TCntV.01` entries are preserved as decoded-false `textCountRanges` with byte/unit `documentTextOverlaps` in model JSON and app-core document info. These are reverse-engineering diagnostics, not decoded paragraph style assignments yet.
 
-`export` parses through the `DocumentParser` entry point, consumes `ParsedDocumentText` to build a minimal `Document` model, preserves the raw text source in the model, preserves skipped inline text as `UnknownObject` payloads, promotes observed ruby base/phonetic pairs to `Inline::Ruby`, preserves observed style/layout streams as named `UnknownStyle` entries, and then emits JSON, Markdown, plain text, basic HTML, or native PDF. Plain text, Markdown, and PDF output use the visible ruby base text, while JSON keeps the annotation text, style stream names, observed style stream family/header summaries, neutral record boundary candidates with conservative label candidates, and raw payloads. PDF export requires `-o`/`--output` and uses the model-based SVG-to-PDF path: `DocumentCore` renders text SVG pages and `rjtd-export` converts them with `svg2pdf` plus `pdf-writer`. For observed `.jttc`, the preserved `/DocumentText` and style streams come from the decompressed inner CFB. For embedded samples, the preserved source is `/EmbeddedDocumentText`. If a document has preserved raw streams but no extractable text yet, PDF/SVG output shows a visible diagnostic notice instead of a silent blank page. Basic HTML emits paragraphs and ruby markup; full layout and rich clipboard semantics remain unfinished.
+## How exports use the model
+
+`export` builds a `Document` through the parser. It preserves raw streams,
+skipped inline payloads and unknown styles, and recognizes supported
+base/reading pairs as `Inline::Ruby`. JTTC source streams come from the
+decoded inner container. Recovered embedded text uses `/EmbeddedDocumentText`.
+
+Markdown and HTML separate cells and rows only when the table and visible
+runs match exactly. These separators convey reading order without inferring
+headers or merged cells. A footnote must link to exactly one matching
+marker at the expected source range.
+
+For PDF, `DocumentCore` renders SVG pages and `rjtd-export` writes the
+page drawing commands and resources. Re-export older files from the JTD
+source to pick up this change. PDF readers can reorder annotations or
+skip rotated text in layout mode. Compare with `--format text` when
+checking the body and with HTML when checking ruby readings and notes.
+See the [PDF comparisons](../../docs/VALIDATION.md#pdf-page-text-and-layout-extraction-2026-12-27).

@@ -12,12 +12,11 @@ developer-focused format diagnostics.
 Version 0.0.3 is an experimental developer preview. Command names, output
 schemas, and library behavior may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.3
-release. See [feature status](../../../docs/FEATURE-STATUS.md) and
-[validation](../../../docs/VALIDATION.md) for current scope, and the
-[changelog](../../CHANGELOG.md) for the release record. The
-[architecture](../../../docs/ARCHITECTURE.md) describes planned interpretation/
-rendering separation; this documentation does not implement that migration.
+For the difference between the published 0.0.3 packages and `dev`, see
+the [changelog](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/CHANGELOG.md).
+The [feature status](https://github.com/OpenJTD/rjtd/blob/dev/docs/FEATURE-STATUS.md)
+and [validation record](https://github.com/OpenJTD/rjtd/blob/dev/docs/VALIDATION.md)
+describe the development branch.
 
 ## Role in OpenJTD
 
@@ -46,9 +45,22 @@ rjtd export document.jtd --format html
 rjtd export document.jtd --format pdf -o document.pdf
 ```
 
-`cat` preserves source line breaks and includes two-digit tatechuyoko
-values when the document model verifies the paired inline records.
-Use `text-tokens` to inspect the original skipped inline tokens.
+For the [development CLI](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/CLI-DIAGNOSTICS.md),
+run `cargo run --locked -p rjtd-cli -- cat document.jtd` from the `rjtd/`
+workspace. The examples above invoke the installed binary.
+
+## Reading output on dev
+
+- `cat` preserves source line breaks and includes two-digit tatechuyoko
+  when the model verifies the paired inline records. `text-tokens` shows
+  the original skipped inline values.
+- Plain text writes body paragraphs. Markdown and HTML also retain a
+  uniquely linked footnote. Use HTML for ruby markup.
+- Text formats and JSON go to standard output. Native PDF export needs
+  `-o` or `--output`. If the linked note cannot be placed, the command
+  can succeed and warn on standard error after writing the PDF.
+- Check standard error for incomplete input. Recovery can return a
+  readable prefix even if the declared length or final record is damaged.
 
 For split tokens, `text-map` prints physical ranges in reading order with
 `fragment=1/2`, `fragment=2/2` and so on. Only the first row previews the
@@ -68,8 +80,10 @@ marked `decoded: false` preserve evidence without claiming that the associated
 layout, style, or object meaning is known. Text and export output can therefore
 be partial or use conservative fallbacks.
 
-Check conversions against the source. Long indexed documents can have
-different page breaks and PDF output can omit ruby readings at line breaks.
+In 0.0.3, long indexed documents can have different page breaks and PDF
+output can omit ruby readings at line breaks. The development branch
+addresses both cases for supported inputs. Compare the result with the
+original when line or page placement matters.
 
 ## License
 

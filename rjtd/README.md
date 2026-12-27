@@ -17,16 +17,20 @@ The overall project charter and ecosystem plan follow the top-level [docs/CHARTE
 
 ## 0.0.3 Developer Preview
 
-This experimental preview recovers more text from long indexed documents,
-including ruby bases and supplementary characters split across body parts.
-Check conversions against the source. Long documents can paginate differently
-and PDF output can omit ruby readings at line breaks.
-
-The five public packages are `rjtd-core`, `rjtd-model`, `rjtd-export`,
+The five published 0.0.3 crates are `rjtd-core`, `rjtd-model`, `rjtd-export`,
 `rjtd-cli` and `rjtd-wasm`. The workspace keeps `rjtd-testkit` internal.
-Version 0.0.2 was tagged and deployed to the viewer only. See the
-[changelog](CHANGELOG.md) for release history and
+See the [changelog](CHANGELOG.md) for release history and
 [RELEASING.md](RELEASING.md) for the publication order.
+
+| Build | What to expect |
+| --- | --- |
+| [`rjtd-v0.0.3`](https://github.com/OpenJTD/rjtd/tree/rjtd-v0.0.3) | Recovers text, ruby bases and supplementary characters split across indexed body parts. Page breaks can differ from the original and a wrapped reading can be missing in PDF. |
+| [`dev` after 0.0.3](CHANGELOG.md#unreleased) | Uses saved horizontal rows and pages when the source ranges agree, keeps wrapped ruby readings and improves table order, notes and PDF text extraction. See [validation](../docs/VALIDATION.md) for the limits. |
+
+The package version is still `0.0.3` on this development revision. To
+identify a source build in a report, include `git rev-parse HEAD` and
+the command you ran. Use `cargo run` from this directory to test the
+checkout even when another `rjtd` is on your path.
 
 Observed `.jtd`, `.jtt`, and `.jttc` files are supported to different degrees.
 The implementation is not a complete Ichitaro format specification. Values
@@ -85,16 +89,18 @@ return success without persisting decoded JTD settings. These compatibility
 surfaces do not establish native editing or save support. HWP/HWPX export
 returns empty bytes; `exportHwpVerify` reports that conversion is unimplemented.
 
-Basic document HTML export is implemented in `rjtd-export` and the CLI, including
-paragraph text and ruby markup. App-core rich HTML clipboard methods remain
-limited; basic body selection can produce escaped paragraph text. For current
-milestones and acceptance criteria, see the [roadmap](../docs/ROADMAP.md).
+The CLI and `rjtd-export` can write HTML paragraphs, ruby markup and a
+linked footnote. The app's clipboard uses a separate path with limited
+rich-text support. See the [output guide](docs/CLI-DIAGNOSTICS.md#choosing-an-output)
+for differences between formats.
 
 ## Document Model First
 
-The core of rjtd is not the parser. It is the Document Model.
-
-Every parser must produce a Document Model. Every exporter must consume the Document Model.
+Parsers produce a `Document`. Exporters consume the model. For inspection
+without rendering, build `rjtd-model` with `--no-default-features`. The
+`rendering` feature provides `DocumentCore` and the page APIs. See the
+[model feature table](crates/rjtd-model/README.md#build-configurations)
+for the available combinations.
 
 ## Unknown Preservation Rule
 
@@ -130,10 +136,11 @@ Strict CFB streams are charged from declarations; lenient recovery uses bytes
 reachable through the sector chain. Duplicate paths are counted once, and
 actual reads are checked against that accounting. Image dimensions
 come from PNG, GIF, BMP, or JPEG headers before retained payload/envelope
-clones. This Rust model path does not decode or retain a bitmap, so these
-limits do not claim to bound a downstream decoded-image allocation. Process
-untrusted documents in an appropriately constrained environment and report
-possible bypasses through the root [security policy](../SECURITY.md).
+clones. These limits cover the source data and header dimensions. The
+default CLI and export builds also enable `bitmap-images` during rendering.
+Budget separately for decoded image memory. The WASM crate requests
+`rendering` alone. Process untrusted documents in a constrained environment
+and report possible bypasses through the [security policy](../SECURITY.md).
 
 ## Workspace Layout
 
@@ -147,37 +154,38 @@ rjtd/
 │   ├── rjtd-wasm
 │   └── rjtd-testkit
 ├── docs
+├── licenses/wasm
 ├── samples
 ├── fuzz
 ├── tests
 └── tools
 ```
 
-All six workspace crates have implementation or fixture-support roles.
-Crate tests live under `crates/`; `docs/` contains the CLI and research
-references. `fuzz/`, `samples/`, `tests/`, and `tools/` retain their actual
-contents; directory presence alone does not establish an executable program.
+The six crates and their tests live under `crates/`. See `docs/` for the CLI
+and research guides and [`licenses/wasm/`](licenses/wasm/) for the WebAssembly
+distribution notices. The top-level `fuzz/`, `samples/`, `tests/` and `tools/`
+directories are placeholders.
 
 ## Commands
 
 ```sh
 cargo fmt --all --check
-cargo check --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo check --workspace --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
 ## CLI and Development Documentation
 
-Use [CLI diagnostics](docs/CLI-DIAGNOSTICS.md) for the command reference.
-From this directory, common commands are:
+Run these commands from this workspace. The [CLI guide](docs/CLI-DIAGNOSTICS.md)
+explains the available outputs, warnings and diagnostic commands.
 
 ```sh
-cargo run -p rjtd-cli -- --help
-cargo run -p rjtd-cli -- info path/to/document.jtd
-cargo run -p rjtd-cli -- cat path/to/document.jtd
-cargo run -p rjtd-cli -- export path/to/document.jtd --format json
-cargo run -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
+cargo run --locked -p rjtd-cli -- --help
+cargo run --locked -p rjtd-cli -- info path/to/document.jtd
+cargo run --locked -p rjtd-cli -- cat path/to/document.jtd
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format json
+cargo run --locked -p rjtd-cli -- export path/to/document.jtd --format pdf -o output.pdf
 ```
 
 Current scope is in [feature status](../docs/FEATURE-STATUS.md), executed checks

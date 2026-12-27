@@ -4,6 +4,25 @@ Status: superseded historical record
 
 This is a superseded historical research record. Its RHWP-first development, dependency, and integration rules are not current instructions. Current source interpretation and rendering boundaries are defined in [Architecture](../../../docs/ARCHITECTURE.md). Existing browser calls are documented in the [WASM README](../../crates/rjtd-wasm/README.md). The observations below are preserved without claiming a fresh compatibility test.
 
+## Additional observations from the historical checks
+
+The [archived research notes](https://github.com/OpenJTD/rjtd/tree/e93defb52ef121d074b6b6c30e31bf88d15a0dcc/rjtd/docs/research)
+include the following details about two local samples. The figures describe
+those comparisons only.
+
+- In `shanai_lan`, the main diagram labels in the exported PDF were
+  generally within about one CSS pixel of the reference positions.
+  Splitting long runs at wide gaps gave `ﾍﾟﾝﾌﾟﾛｯﾀｰ`, `ｲﾝｸｼﾞｪｯﾄﾌﾟﾛｯﾀｰ`,
+  `ｽｷｬﾅｰ`, `ﾓﾉｸﾛﾚｰｻﾞｰﾌﾟﾘﾝﾀｰ` and `ｶﾗｰﾚｰｻﾞｰﾌﾟﾘﾝﾀｰ` separate horizontal
+  coordinates, independent of the width of spaces in the PDF.
+  An early comparison recorded `社内LAN構成図` in green and `ファイルサーバ`
+  and `ｶﾗｰｼﾞｪｯﾄﾌﾟﾘﾝﾀｰ` in blue. These labels identify the test cases.
+  The later property 15 check below uses the source range to select color.
+- In the 61-file `object-image-frame-candidates` sweep, both image
+  sources with a best aspect ratio difference of at most 250 per mille
+  came from `natsu.jtd`. Two matches in one file left image placement
+  in other documents unverified.
+
 ## Preserved Record
 
 # rhwp Reference and Integration Scope

@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0006-document-text-position-tables.ja.md](0006-document-text-position-tables.ja.md)
-
 ## Implementation Scope
 
 Position-table diagnostics expose raw families and competing byte/unit hypotheses. The existing parser skips six bytes after MarkV.01 as a header; this remains a limitation, not proof that the first item is a header. `mark_tag_stream.rs` and `Document::bookmark_name_candidates` expose names while directory values and navigation coordinates remain undecoded.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0006-document-text-position-tables.ja.md](0006-document-text-position-tables.ja.md)
 
 ## Summary
 

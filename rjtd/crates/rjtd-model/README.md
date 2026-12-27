@@ -18,13 +18,15 @@ An indexed token can span disjoint storage. Its text remains available even
 when a single editable source range cannot represent it. Use the core
 logical map to inspect every fragment.
 
-The source checkout may include unreleased development after the dated 0.0.3
-release. See [feature status](../../../docs/FEATURE-STATUS.md) and
-[validation](../../../docs/VALIDATION.md) for current scope, and the
-[changelog](../../CHANGELOG.md) for the release record. The
-[architecture](../../../docs/ARCHITECTURE.md) describes the interpretation/
-rendering boundary. Parsing and model inspection can now be built independently
-of the optional rendering and application facade.
+For the difference between the published 0.0.3 packages and `dev`, see
+the [changelog](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/CHANGELOG.md).
+The [feature status](https://github.com/OpenJTD/rjtd/blob/dev/docs/FEATURE-STATUS.md)
+and [validation record](https://github.com/OpenJTD/rjtd/blob/dev/docs/VALIDATION.md)
+describe the development branch.
+
+The [architecture](https://github.com/OpenJTD/rjtd/blob/dev/docs/ARCHITECTURE.md)
+separates parsing and model inspection from the optional rendering and
+application facade.
 
 ## What it provides
 
@@ -103,7 +105,7 @@ budgets, and `VERSION` remain available in every configuration.
   The result exposes original source coordinates, candidate CFB bytes and permitted
   physical file ranges. It does not serialize fallback app edits, recompress JTTC,
   regenerate layout/caches, or establish native reopen support. The original archive
-  remains unchanged. See the [scope and native gates](../../docs/research/source-text-patching.md).
+  remains unchanged. See the [scope and native checks](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/research/source-text-patching.md).
 - `parse_document_with_limits`, `DocumentCore::from_bytes_with_limits`, and
   `DocumentCore::from_document_with_limits` are the limits-aware alternatives
   when a caller must choose a non-default `ParseLimits` budget.
@@ -160,6 +162,27 @@ retained bytes or display the diagnostic, but do not promote the field to
 authoritative layout or document meaning. Advanced layout, tables, embedded
 objects, styles, and editing APIs can return conservative fallback results.
 The 0.0.3 model is not a lossless round-trip editing contract.
+
+## Text and layout on dev
+
+`document_text_with_source_breaks` returns the visible text of a
+`DocumentTextPayload` with the source line breaks. A pair of skipped digits
+can become visible only when the surrounding tatechuyoko records and the
+value span agree. `Document::plain_text` instead adds a newline after each
+model paragraph. Neither operation appends the footnote body.
+
+The rendering feature can use saved horizontal line and page boundaries
+across ordered QLST parts. When ranges disagree or edits invalidate the
+source match, the model falls back to computed layout. For a ruby group
+split across pages or lines, the renderer uses shared proportional boundaries
+to keep each reading segment once.
+
+For a single linked note that fits below the body on a simple horizontal
+page, SVG and the page layer tree use the same fallback placement. A
+multiline `footnoteTextCandidate` has a `lineHeight` and `lineEndChars`.
+Each end is an exclusive Unicode scalar offset in the note's `text`, with
+the marker stored separately. These offsets describe the generated rows,
+independently of the source byte and UTF-16 ranges.
 
 ## Source flow and table projections
 

@@ -9,6 +9,17 @@ diagnostic rendering limits. It is not a full editor or a guarantee of native
 Ichitaro layout fidelity. See [feature status](../docs/FEATURE-STATUS.md),
 [validation](../docs/VALIDATION.md), and the [roadmap](../docs/ROADMAP.md).
 
+## Opening a file on `dev`
+
+Select or drop a file while WebAssembly is loading. The viewer waits for
+both the file and the module, then displays the first page. If you choose
+another file before loading finishes, the latest selection wins. Closing
+the document clears the page and prevents a late result from reopening it.
+
+If the module fails to load, the viewer displays an error. Select the file
+again to retry initialization. The hosted viewer changes when the deployment
+from `main` succeeds.
+
 ## Build and Deployment
 
 The [deployment workflow](../.github/workflows/deploy-viewer.yml) is the source
@@ -26,10 +37,11 @@ Check the deployment run separately to establish hosted availability.
 
 ## Verification
 
-The Rust quality workflow checks the WASM target and viewer source contracts.
-Those checks do not run an actual browser session. Runtime regression coverage and rendering-limit warnings remain open
-implementation work in [TODO](../TODO.md#rendering-and-application-boundary).
-The original M6 scope is recorded in feature status.
+[Rust Quality](../.github/workflows/rust-quality.yml) checks the WASM
+target, generated SDK and viewer source contracts. The
+[local Chromium checks](../docs/VALIDATION.md#development-checks-2026-12-27)
+cover startup, delayed loading, retry and selected document output.
+The workflow itself does not launch a browser.
 
 The viewer imports the canonical constructor from `rjtd.mjs`. It aliases the
 generated SDK `HwpDocument` class, preserving direct SDK and legacy Rust callers.

@@ -32,6 +32,9 @@ consumer review. Unknown format/editing research below remains open.
 - [x] Move font measurement, output units, SVG/page-layer construction, and paint behind the model boundary.
 - [x] Review HwpDocument naming, generated bindings, viewer callers, and unused compatibility methods together.
 - [x] Preserve source/model behavior, output regressions, and WASM/browser contracts during moves.
+- [x] Preserve table order and wrapped footnotes in the [supported layouts](docs/FEATURE-STATUS.md#changes-since-003).
+- [x] Expose selectable text in PDF page streams and [compare reader output and rendering](docs/VALIDATION.md#pdf-page-text-and-layout-extraction-2026-12-27).
+- [x] Handle file selection during viewer startup, ignore superseded reads and [check retry after failure](docs/VALIDATION.md#development-checks-2026-12-27).
 
 ## Evidence and Coverage
 
@@ -53,7 +56,7 @@ consumer review. Unknown format/editing research below remains open.
 - [x] Add an experimental equal-length ASCII source patch with exact expected bytes, physical allocation checks, and local reparse/unknown-byte preservation tests.
 - [ ] Verify each structure-preserving edit through save/reopen with unknown data intact.
 - [ ] Review rich clipboard, selection, and hit-test support against established JTD semantics.
-- [x] Update release tooling currently fixed to the initial 0.0.1/unallocated-name procedure before preparing a later version.
+- [x] Check the exact candidate and dependency versions in [release preflight](rjtd/RELEASING.md#version-aware-preflight).
 
 Use the [documentation ownership index](README.md#documentation) when integrating
 new results: current tasks, capability scope, dated evidence and historical

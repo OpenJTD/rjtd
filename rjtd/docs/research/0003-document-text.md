@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0003-document-text.ja.md](0003-document-text.ja.md)
-
 ## Implementation Scope
 
 Text parsing, source spans, character properties, field/note/TOC candidates, vertical text, ruby, and bookmark names currently cross `document_text`, text-style, and rendering modules. Synthetic bold, substitute-font advances, baseline placement, print-date context, and saved leader paint belong to rendering. General note-area placement and bookmark coordinates remain unimplemented or undecoded.
@@ -266,8 +264,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0003-document-text.ja.md](0003-document-text.ja.md)
 
 ## Summary
 

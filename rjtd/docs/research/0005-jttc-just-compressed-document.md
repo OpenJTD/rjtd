@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0005-jttc-just-compressed-document.ja.md](0005-jttc-just-compressed-document.ja.md)
-
 ## Implementation Scope
 
 The observed LH5 decoder and inner-container reuse live in parsing. Auxiliary streams share resource accounting; original wrapper preservation and input/decompression limits remain required. Decoder implementation, unsupported archive methods, and generated literal-LH5 regressions are implementation records. Exporters consume the loaded model.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0005-jttc-just-compressed-document.ja.md](0005-jttc-just-compressed-document.ja.md)
 
 ## Summary
 

@@ -16,7 +16,7 @@
 - [ ] `cargo check --workspace --locked`
 - [ ] `cargo test --workspace --locked`
 - [ ] `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] Documentation and paired RFC translations were updated when applicable.
+- [ ] Updated English documentation and linked related [OpenJTD/spec](https://github.com/OpenJTD/spec) changes where applicable.
 
 ## Contribution and Rights
 

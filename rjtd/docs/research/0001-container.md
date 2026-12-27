@@ -2,8 +2,6 @@
 
 Status: implementation record; not a shared format RFC
 
-Japanese translation: [0001-container.ja.md](0001-container.ja.md)
-
 ## Implementation Scope
 
 `rjtd-core/src/container.rs`; standard CFB access and the bounded lenient fallback. CLI inventory formatting and successful-open sweep counts describe this implementation, not normative JTD requirements.
@@ -54,8 +52,6 @@ read them together with the current scope above. Relative links were rebased.
 Status: draft
 
 Observed: 2026-06-18
-
-Japanese translation: [0001-container.ja.md](0001-container.ja.md)
 
 ## Summary
 
