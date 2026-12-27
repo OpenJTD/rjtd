@@ -141,8 +141,14 @@ pub(super) fn row_offsets(
     if let [a, b] = extras.as_slice()
         && a == b
     {
+        let named = spacing::PanelStyles::read(doc, sheet).and_then(|s| s.line(sheet, 6, true));
         for i in headings {
             advances[i] += *a;
+            if let Some((font, pitch)) = named
+                && pitch == advances[i]
+            {
+                offsets[i].font = Some(font);
+            }
         }
     }
     for (j, &start) in starts.iter().enumerate() {

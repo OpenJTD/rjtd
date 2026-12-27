@@ -329,7 +329,7 @@ pub(crate) fn render_text_page_svg(
                         native_rule_body_top_y(
                             document,
                             layout,
-                            table_projection.has_rule_layout(),
+                            line.recorded_slot.is_none() && table_projection.has_rule_layout(),
                             span,
                         )
                     })

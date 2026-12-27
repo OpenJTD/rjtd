@@ -27,7 +27,10 @@ impl<'a> PageTableProjection<'a> {
             .first()
             .is_some_and(|line| line.recorded_slot.is_some())
         {
-            return Self::default();
+            return Self {
+                borders: core.recorded_rule_borders(page_number),
+                ..Self::default()
+            };
         }
         let document = &core.document;
         let mut tables =

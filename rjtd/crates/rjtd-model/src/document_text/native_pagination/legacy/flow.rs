@@ -170,6 +170,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         return None;
     }
     Some(RecordedPages {
+        rules: None,
         boxes,
         pictures,
         layout: sheet.layout,

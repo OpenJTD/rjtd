@@ -2,6 +2,61 @@ use super::*;
 use crate::*;
 use std::fs;
 
+#[test]
+fn recorded_grid_requires_a_complete_paint_plan_when_available() {
+    for (name, visible, transparent) in [
+        (
+            "ichitaro-20030422194039-success-003-success_data-syokuhin.jtd",
+            1316,
+            0,
+        ),
+        (
+            "ichitaro-20041103142937-seminar2004-part2_1-img-shortcutkey1.jtd",
+            1041,
+            0,
+        ),
+        (
+            "ichitaro-20041103143104-seminar2004-part2_2-img-shortcutkey2.jtd",
+            1251,
+            0,
+        ),
+        (
+            "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3.jtd",
+            1571,
+            26,
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        let svg = core.render_page_svg(0).unwrap();
+        let layers = core.get_page_layer_tree(0).unwrap();
+        let group = svg
+            .split_once("class=\"rjtd-native-rule-borders\"")
+            .unwrap()
+            .1
+            .split_once("</g>")
+            .unwrap()
+            .0;
+        assert!(group.contains("data-reference-backed=\"true\""));
+        assert_eq!(group.matches("<line ").count(), visible, "{name}");
+        assert_eq!(
+            layers
+                .matches("\"projectionKind\":\"nativeRuleBorderProjection\"")
+                .count(),
+            visible + transparent,
+            "{name}"
+        );
+        if name.ends_with("-syokuhin.jtd") {
+            assert!(group.contains("stroke=\"#0000ff\""));
+            assert!(group.contains("stroke-dasharray=\"1.28 1.28\""));
+            assert!(layers.contains("\"strokeDasharray\":[1.28,1.28]"));
+        }
+    }
+}
+
 #[cfg(feature = "bitmap-images")]
 #[test]
 fn recorded_pictures_follow_source_pages_when_available() {

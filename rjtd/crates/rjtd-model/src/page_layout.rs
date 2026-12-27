@@ -1124,7 +1124,7 @@ pub(super) fn page_layer_projection_json(
                             native_rule_body_top_y(
                                 &core.document,
                                 layout,
-                                table_projection.has_rule_layout(),
+                                line.recorded_slot.is_none() && table_projection.has_rule_layout(),
                                 span,
                             )
                         })

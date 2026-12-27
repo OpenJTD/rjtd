@@ -144,11 +144,12 @@ pub fn layout_box_text_spans(
         .collect()
 }
 
-/// Resolve one-based text style numbers to physical 5555 record offsets.
+/// Match text style numbers with physical 5555 record offsets. Reserved
+/// numbers can precede later user-defined styles.
 /// This profile has two parallel name indexes, one keyed by segment ID
 /// and one by style number. Neither storage order nor an offset scan alone
 /// establishes the number used in a paragraph header.
-pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<usize>> {
+pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<(u16, usize)>> {
     fn take16(cursor: &mut &[u8]) -> Option<usize> {
         let (head, tail) = cursor.split_first_chunk::<2>()?;
         *cursor = tail;
@@ -169,7 +170,8 @@ pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<usize>> {
         return None;
     }
     let mut offsets = Vec::with_capacity(items.len());
-    for (i, entry) in items.iter().enumerate() {
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in items {
         let n = take16(&mut ids)?;
         if n < 2 || take16(&mut numbers)? != n {
             return None;
@@ -177,7 +179,11 @@ pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<usize>> {
         let (name, tail) = ids.split_at_checked(n * 2)?;
         numbers = numbers.strip_prefix(name)?;
         ids = tail.get(4..)?;
-        if !name.ends_with(&[0, 0]) || word(tail, 0)? != entry.id || take16(&mut numbers)? != i + 1
+        let number = u16::try_from(take16(&mut numbers)?).ok()?;
+        if !name.ends_with(&[0, 0])
+            || word(tail, 0)? != entry.id
+            || number == 0
+            || !seen.insert(number)
         {
             return None;
         }
@@ -190,7 +196,7 @@ pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<usize>> {
         {
             return None;
         }
-        offsets.push(entry.start);
+        offsets.push((number, entry.start));
     }
     (ids.is_empty() && numbers.is_empty()).then_some(offsets)
 }
@@ -265,7 +271,13 @@ mod tests {
             }
         }
         b.extend([0; 4]);
-        assert_eq!(text_layout_style_offsets(&b), Some(vec![record]));
+        assert_eq!(text_layout_style_offsets(&b), Some(vec![(1, record)]));
+        let mut reserved = b.clone();
+        reserved[numbers + 8..numbers + 10].copy_from_slice(&0xfffd_u16.to_be_bytes());
+        assert_eq!(
+            text_layout_style_offsets(&reserved),
+            Some(vec![(0xfffd, record)])
+        );
         for i in [
             ids + 11,
             numbers + 9,

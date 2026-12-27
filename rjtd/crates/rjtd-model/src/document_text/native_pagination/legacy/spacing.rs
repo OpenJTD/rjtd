@@ -40,7 +40,9 @@ impl Paragraph {
     }
 }
 
-fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
+fn indexed_styles(
+    doc: &Document,
+) -> Option<BTreeMap<u16, rjtd_core::style_stream::StyleStreamRecordSummary>> {
     let mut styles = doc
         .unknown_styles()
         .iter()
@@ -56,15 +58,23 @@ fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
     {
         return None;
     }
+    offsets
+        .into_iter()
+        .zip(summary.records())
+        .map(|((number, offset), record)| {
+            (offset == record.offset() && record.code() == 0x5555).then(|| (number, record.clone()))
+        })
+        .collect()
+}
+
+fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
+    let summary = indexed_styles(doc)?;
     let mut fonts = BTreeMap::new();
-    for (i, (offset, record)) in offsets.into_iter().zip(summary.records()).enumerate() {
-        if offset != record.offset() || record.code() != 0x5555 {
-            return None;
-        }
+    for (number, record) in summary {
         for sub in record.subrecords().iter().filter(|s| s.code() == 0x5004) {
             if let [0, 0, 0x41 | 0x47, 0, 0, hi, lo, ..] = sub.payload() {
                 let font = u16::from_be_bytes([*hi, *lo]);
-                if font == 0 || fonts.insert(u16::try_from(i + 1).ok()?, font).is_some() {
+                if font == 0 || fonts.insert(number, font).is_some() {
                     return None;
                 }
             }
@@ -198,4 +208,67 @@ pub(super) fn banner_lines(
     }
     lines[index].advance += extra;
     Some(lines)
+}
+
+/// Header and note styles shared by the landscape sheets. The view stores a
+/// proportional gap in thousandths. The default font and PageMark pitch
+/// independently check that interpretation before it reaches other styles.
+pub(super) struct PanelStyles {
+    ratio: u32,
+    fonts: [u16; 3],
+}
+
+impl PanelStyles {
+    pub(super) fn read(doc: &Document, sheet: &Sheet) -> Option<Self> {
+        if sheet.columns < 2 {
+            return None;
+        }
+        let [0xc2, hi, lo, 1, _, _, 0, 4, 0, 0, 0, 8] = document_view_style_payload(doc, 0x100b)?
+        else {
+            return None;
+        };
+        let ratio = u32::from(u16::from_be_bytes([*hi, *lo]));
+        let default = u32::from(sheet.font);
+        if default + default * ratio / 1000 != sheet.pitch {
+            return None;
+        }
+        let summary = indexed_styles(doc)?;
+        let mut fonts = [0; 3];
+        for (i, slot) in fonts.iter_mut().enumerate() {
+            let record = summary.get(&(6 + i as u16))?;
+            let unique = |code| {
+                let mut records = record.subrecords().iter().filter(|r| r.code() == code);
+                let payload = records.next()?.payload();
+                records.next().is_none().then_some(payload)
+            };
+            match (i, unique(0x5007)?, unique(0x5009)?) {
+                (0, [2, 2, 1, 2], [0x68, 0, 0, 0, 200, 1, 0, 0])
+                | (1, [2, 2, 1, 3], [0x7c, 0, 0, 0, 0, 0, 200, 1, 0, 0])
+                | (2, [2, 2, 0], [0x40, 1, 0x1f, ..]) => {}
+                _ => return None,
+            }
+            let [0, 0, 0x5f | 0x41, 0, 0, a, b, ..] = unique(0x5004)? else {
+                return None;
+            };
+            let em = u16::from_be_bytes([*a, *b]);
+            if u32::from(em) < default / 2 || u32::from(em) > default * 2 {
+                return None;
+            }
+            *slot = em;
+        }
+        Some(Self { ratio, fonts })
+    }
+
+    pub(super) fn line(&self, sheet: &Sheet, id: u16, last: bool) -> Option<(u16, u32)> {
+        let font = *self.fonts.get(usize::from(id.checked_sub(6)?))?;
+        let em = u32::from(font);
+        // Only the end of a heading carries the extra spacing. In the
+        // bordered variant the inset is also present in the second PageMark.
+        let after = match (id, last) {
+            (6, true) => u32::from(sheet.font) / 8,
+            (7, true) => em * 200 / 1000,
+            _ => 0,
+        };
+        Some((font, em + em * self.ratio / 1000 + after))
+    }
 }

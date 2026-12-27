@@ -14,6 +14,7 @@ pub(crate) struct NativeRuleBorderSegment {
     pub(crate) stroke: String,
     pub(crate) width: f32,
     pub(crate) dashed: bool,
+    pub(crate) reference_backed: bool,
 }
 
 /// A matched grid with unsupported paint must not acquire a solid black
@@ -281,6 +282,35 @@ fn native_rule_border_segment(
     direction: &'static str,
     points: [f32; 4],
 ) -> Option<NativeRuleBorderSegment> {
+    border_segment(resolver, source_unit, property, direction, points, None)
+}
+
+pub(crate) fn recorded_rule_border_segment(
+    resolver: &DocumentTextStyleResolver,
+    source_unit: usize,
+    property: u8,
+    direction: &'static str,
+    points: [f32; 4],
+    compact: bool,
+) -> Option<NativeRuleBorderSegment> {
+    border_segment(
+        resolver,
+        source_unit,
+        property,
+        direction,
+        points,
+        Some(compact),
+    )
+}
+
+fn border_segment(
+    resolver: &DocumentTextStyleResolver,
+    source_unit: usize,
+    property: u8,
+    direction: &'static str,
+    points: [f32; 4],
+    compact_sheet: Option<bool>,
+) -> Option<NativeRuleBorderSegment> {
     let value = |id| resolver.uniform_optional_value_in_range(source_unit, source_unit + 1, id);
     let preset = match value(property)? {
         None => None,
@@ -288,18 +318,32 @@ fn native_rule_border_segment(
         _ => return None,
     };
     // Preset paint sizes are bounded renderer approximations, not decoded source units.
-    let (width, dashed) = match preset {
-        None | Some(0 | 0xffff) => (0.8, false),
-        Some(3) => (2.56, false),
-        Some(4) => (0.8, true),
+    let (width, dashed) = match (compact_sheet, preset) {
+        (None, None | Some(0 | 0xffff)) => (0.8, false),
+        (None, Some(3)) => (2.56, false),
+        (None, Some(4)) => (0.8, true),
+        // Approximate legacy strokes from the two local print profiles.
+        // Unknown presets leave the entire legacy grid unpainted.
+        (Some(true), Some(0 | 0xffff)) => (0.32, false),
+        (Some(true), Some(2)) => (0.8, false),
+        (Some(true), Some(3)) => (1.28, false),
+        (Some(true), Some(4)) => (0.32, true),
+        (Some(false), None | Some(0 | 0xffff)) => (0.64, false),
+        (Some(false), Some(2)) => (1.28, false),
         _ => return None,
     };
-    let transparency = match value(property + 3)? {
+    let (visibility_id, color_id) = if property == 8 {
+        (12, 20)
+    } else {
+        (property + 3, property + 14)
+    };
+    let transparency = match value(visibility_id)? {
         None => None,
         Some(DocumentTextStyleTypedValue::U8(value @ (0 | 1))) => Some(value),
+        Some(DocumentTextStyleTypedValue::U8(255)) if property == 8 => Some(255),
         _ => return None,
     };
-    let color = match value(property + 14)? {
+    let color = match value(color_id)? {
         None => None,
         Some(DocumentTextStyleTypedValue::U32(value)) => Some(value),
         _ => return None,
@@ -310,6 +354,7 @@ fn native_rule_border_segment(
         _ => return None,
     };
     Some(NativeRuleBorderSegment {
+        reference_backed: compact_sheet.is_some(),
         points,
         source_unit,
         direction,
@@ -329,10 +374,13 @@ fn native_rule_border_segment(
 }
 
 pub(crate) fn push_native_rule_borders_svg(svg: &mut String, segments: &[NativeRuleBorderSegment]) {
-    svg.push_str("<g class=\"rjtd-native-rule-borders\" data-projection-kind=\"nativeRuleBorderProjection\" data-source-backed=\"true\" data-reference-backed=\"false\" data-decoded=\"false\" data-geometry-decoded=\"false\" data-paint-decoded=\"false\">");
+    let reference = segments.iter().any(|s| s.reference_backed);
+    svg.push_str(&format!("<g class=\"rjtd-native-rule-borders\" data-projection-kind=\"nativeRuleBorderProjection\" data-source-backed=\"true\" data-reference-backed=\"{reference}\" data-decoded=\"false\" data-geometry-decoded=\"false\" data-paint-decoded=\"false\">"));
     for segment in segments.iter().filter(|segment| segment.visible) {
         let [x0, y0, x1, y1] = segment.points;
-        let dash = if segment.dashed {
+        let dash = if segment.dashed && segment.reference_backed {
+            " stroke-dasharray=\"1.28 1.28\""
+        } else if segment.dashed {
             " stroke-dasharray=\"3.2 3.2\""
         } else {
             ""
@@ -345,7 +393,8 @@ pub(crate) fn push_native_rule_borders_svg(svg: &mut String, segments: &[NativeR
 pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -> String {
     let [x0, y0, x1, y1] = segment.points;
     format!(
-        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":false,\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false,\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
+        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":{},\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false,\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
+        segment.reference_backed,
         segment.source_unit,
         segment.direction,
         segment
@@ -360,7 +409,13 @@ pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -
         segment.visible,
         segment.stroke,
         segment.width,
-        if segment.dashed { "[3.2,3.2]" } else { "[]" }
+        if segment.dashed && segment.reference_backed {
+            "[1.28,1.28]"
+        } else if segment.dashed {
+            "[3.2,3.2]"
+        } else {
+            "[]"
+        }
     )
 }
 

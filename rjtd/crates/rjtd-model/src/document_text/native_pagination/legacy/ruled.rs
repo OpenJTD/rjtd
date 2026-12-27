@@ -62,17 +62,56 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     if !source.eq(runs.iter().flat_map(|(_, _, _, text)| text.chars())) {
         return None;
     }
+    let styles = spacing::PanelStyles::read(doc, sheet);
+    let mut rules = (sheet.columns == 1 || styles.is_some()).then(|| borders::SheetRules {
+        rows: Vec::new(),
+        compact: sheet.columns == 1,
+        font: sheet.font,
+        pitch: sheet.pitch,
+    });
+    let mut top = 0u32;
+    let mut style = None;
     let mut slices = Vec::new();
     let mut ruled = vec![false; sheet.columns];
     let mut e = 0;
     for interval in &intervals {
         let i = interval.record_index;
         let column = starts.partition_point(|v| *v <= i) - 1;
-        let row = i - starts[column];
+        if i == starts[column] {
+            top = 0;
+            style = None;
+        }
         let count = events[e..].partition_point(|event| event.unit_start() < interval.unit_end);
-        let in_table = check_row(&events[e..e + count], interval, grid, &starts)?;
+        let row_events = &events[e..e + count];
+        let in_table = check_row(row_events, interval, grid, &starts)?;
+        let header = row_events.first();
+        if interval.flag_word & 2 != 0 || in_table {
+            style = match header.and_then(|e| e.verified_row_words()) {
+                Some([_, _, _, _, 0, 1, id @ 6..=8, 0xffff, 0, _, _, _, _]) => Some(*id),
+                _ => None,
+            };
+        }
+        let last = intervals
+            .get(i + 1)
+            .is_none_or(|next| next.flag_word & 2 != 0);
+        let (font, mut advance) = style
+            .and_then(|id| styles.as_ref()?.line(sheet, id, last))
+            .unwrap_or((sheet.font, sheet.pitch));
+        if interval.flag_word == 11 && header.is_some_and(|e| e.record_class() == Some(0x20)) {
+            advance = 0;
+        }
         e += count;
         ruled[column] |= in_table;
+        if in_table && let Some(rules) = &mut rules {
+            let width = sheet.column_width()?;
+            rules.rows.push(borders::RuleRow {
+                start: interval.unit_start,
+                end: interval.unit_end,
+                left: sheet.left + column as u32 * (width + sheet.gap),
+                width,
+                top: sheet.top.checked_add(top)?,
+            });
+        }
         let slice_start = slices.len();
         let first_run = runs.partition_point(|(_, _, s, _)| s.unit_end() <= interval.unit_start);
         for (para, offset, span, text) in runs[first_run..]
@@ -99,13 +138,11 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             };
             let start = offset + char_offset_at_utf16_unit(text, from - span.unit_start())?;
             let end = offset + char_offset_at_utf16_unit(text, to - span.unit_start())?;
-            let slot = sheet.slot(
-                column,
-                sheet.pitch.checked_mul(row as u32)?,
-                grid,
-                left,
-                right,
-            )?;
+            let mut slot = sheet.slot(column, top, grid, left, right)?;
+            slot.font = font;
+            if top.checked_add(u32::from(font))? > sheet.body_height {
+                return None;
+            }
             slices.push(Slice {
                 paragraph: *para,
                 start,
@@ -113,9 +150,11 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                 slot,
             });
         }
+        top = top.checked_add(advance)?;
     }
     (e == events.len() && !slices.is_empty() && ruled.iter().all(|r| *r)).then_some(RecordedPages {
         layout: sheet.layout,
+        rules,
         pages: vec![slices],
         boxes: None,
         pictures: RecordedPictures::default(),
