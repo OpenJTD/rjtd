@@ -173,7 +173,8 @@ not advance the row. The active view's `0x00f8` margins are used only
 when the `0x008f` grid fits at the candidate quarter-em scale and the
 page pitch agrees with the default font. Unpaired page breaks, stale
 text or inconsistent records reject this plan. Placement remains
-approximate (`decoded:false`). Borders and fills are unresolved.
+approximate (`decoded:false`). Border projection checks the grid runs
+against the cell intervals and the row extent. Fill semantics remain open.
 
 Two consecutive ranges on paper index zero can contain an explicit
 logical page break. For the four-column case, the section end, standalone
@@ -184,9 +185,9 @@ outside the ruled rows.
 
 ### Physical lines in older horizontal documents
 
-For the observed `0x0906`, `0x0908` and `0x0909` profiles, the model
-checks the view, paper, line and page records against the entire visible
-body before laying it out. Line flag bit zero and the start of each page
+For complete line maps in the `0x0906`, `0x0908` and `0x0909` profiles,
+the model checks the view, paper, line and page records against the entire
+visible body before laying it out. Line flag bit zero and the start of each page
 range must agree. A trailing unit beyond the text is a sentinel. A range
 containing actual blank paragraphs can still create an empty final page.
 The two-panel profile also requires a page break between ranges on the
@@ -201,6 +202,14 @@ reader stops there. Two narrower recovery cases exist in the page model.
   split in the first two nonempty lines after the separator, a complete
   sequence up to the body end plus its sentinel, and a second exact reset.
   Uncorroborated trailing records cannot create pages.
+
+A separate `0x0909` report profile has a 259-byte `0x1001` view payload and an
+indexed QLST body. The model checks the saved prefix against the line,
+page and paper records up to the reset. It reflows the remaining rows
+using paragraph metrics, cell spans and explicit breaks. In 16 reports,
+41 pages have saved line ranges and 167 have estimated boundaries.
+A mismatch with the saved logical page count rejects the proposed layout.
+The count alone cannot locate the missing breaks.
 
 These checks address page membership. Fixed-pitch positions and fitted
 text sizes remain estimates. Floating text boxes and object placement

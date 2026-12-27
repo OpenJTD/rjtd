@@ -467,11 +467,13 @@ break type or alter the boundaries of framed class `0x0010` records.
 Some older `SsmgV.01` streams place a `QLSTV.01` index at ID zero after
 multiple body blocks. Use its UTF-16 lengths only when the terminal directory
 accounts for every 256-byte block exactly once in contiguous allocations and
-the IDs and lengths agree. Exclude local style tails and padding. Check that
-each seam falls between scalars inside plain text before scanning the ranges
-at their original physical offsets. Splits through a record or surrogate
-pair retain the previous scan. Translating logical line positions to physical
-spans additionally requires matching row ends, table grids and page ranges.
+the IDs and lengths agree. The scanner reads the body in logical order,
+skipping local style tails and padding. It maps each visible range back
+to its physical UTF-16 offsets. A boundary can split a record or the
+metadata around a ruby value. A split record remains opaque because it
+has no single physical span. A boundary inside a surrogate pair or a
+delimited inline value disqualifies the indexed scan. Page layout
+separately checks row ends, table grids and page ranges.
 
 Core inline map ranges include `0x001d`/`0x001e`. Model text ranges now exclude
 those wrappers when their length equals the complete visible UTF-16 string
