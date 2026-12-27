@@ -5,6 +5,7 @@ mod metrics;
 mod pictures;
 use pictures::RecordedPictures;
 mod ruled;
+mod spacing;
 use super::source::{
     NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
     native_page_source_runs, source_runs,

@@ -7,6 +7,7 @@ type Row = ShanaiLanLineMarkInterval;
 pub(super) struct RowOffset {
     pub(super) anchor: u32,
     pub(super) text: u32,
+    pub(super) font: Option<u16>,
 }
 
 struct Endpoint {
@@ -121,6 +122,17 @@ pub(super) fn row_offsets(
                     // An anchor at the blocked row still uses the original
                     // line origin. Its text and all later lines clear the box.
                     offsets[start + row].text = extra;
+                } else if saved.first_font == sheet.font
+                    && let Some(lines) =
+                        spacing::banner_lines(doc, sheet, &rows[start..stop], saved.last_top)
+                {
+                    for (i, line) in lines.into_iter().enumerate() {
+                        advances[start + i] = line.advance;
+                        offsets[start + i].font = Some(line.font);
+                        if line.anchor_after_text {
+                            offsets[start + i].anchor = line.advance;
+                        }
+                    }
                 }
             }
         }
@@ -137,7 +149,7 @@ pub(super) fn row_offsets(
         let stop = starts.get(j + 1).copied().unwrap_or(rows.len());
         let mut top = 0u32;
         for i in start..stop {
-            offsets[i].anchor = top;
+            offsets[i].anchor = top.checked_add(offsets[i].anchor)?;
             offsets[i].text = top.checked_add(offsets[i].text)?;
             top = offsets[i].text.checked_add(advances[i])?;
             if advances[i] > sheet.pitch

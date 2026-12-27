@@ -155,15 +155,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                     });
                 }
             }
-            project_row(
-                pages.last_mut()?,
-                &runs,
-                flow,
-                row,
-                sheet,
-                column,
-                offset.text,
-            )?;
+            project_row(pages.last_mut()?, &runs, flow, row, sheet, column, offset)?;
         }
     }
     if sheet.columns == 1 {
@@ -382,8 +374,9 @@ fn project_row(
     row: &Row,
     sheet: &Sheet,
     column: usize,
-    top: u32,
+    metrics: metrics::RowOffset,
 ) -> Option<()> {
+    let top = metrics.text;
     let mut cells = Vec::new();
     let mut grid = None;
     for event in flow.events_overlapping(row.unit_start..row.unit_end) {
@@ -443,7 +436,7 @@ fn project_row(
             prev.end = end;
             continue;
         }
-        let slot = if let Some(grid) = grid {
+        let mut slot = if let Some(grid) = grid {
             let (_, left, right) = *cells.get(cell.checked_sub(1)?)?;
             sheet.slot(column, top, grid, left, right)?
         } else {
@@ -462,6 +455,9 @@ fn project_row(
                 ruled: false,
             }
         };
+        if let Some(font) = metrics.font {
+            slot.font = font;
+        }
         last_cell = Some(cell);
         out.push(Slice {
             paragraph: *para,

@@ -56,6 +56,25 @@ fn recorded_pictures_follow_source_pages_when_available() {
                 count,
                 "{name}, {page}"
             );
+            // Compare the top of each bounded raster with the local PDF,
+            // not the order of the embedding streams or unrelated vector art.
+            if name.ends_with("-fujimoto_file.jtd") && page == 0 {
+                for (frame, top) in [(1, 8996), (3, 8374), (8, 21112)] {
+                    let key =
+                        format!(r#"<image class="rjtd-recorded-picture" data-frame-id="{frame}""#);
+                    let tag = svg.split_once(&key).unwrap().1.split_once('>').unwrap().0;
+                    let actual = tag
+                        .split_once(" y=\"")
+                        .unwrap()
+                        .1
+                        .split_once('"')
+                        .unwrap()
+                        .0
+                        .parse::<f32>()
+                        .unwrap();
+                    assert!((actual - hundredth_millimeters_to_css_px(top)).abs() < 0.5);
+                }
+            }
             if name.ends_with("-toolbox.jtd") {
                 assert_eq!(ops.matches("data:image/gif;base64,").count(), count);
             }

@@ -10,7 +10,7 @@ mod records;
 mod row_headers;
 mod scanner;
 mod segments;
-pub use segments::{document_text_qlst_spans, layout_box_text_spans};
+pub use segments::{document_text_qlst_spans, layout_box_text_spans, text_layout_style_offsets};
 mod style_runs;
 
 pub use records::{DocumentTextRecord, RowHeaderIssue, RowHeaderValidation};

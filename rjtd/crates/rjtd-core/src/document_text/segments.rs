@@ -144,6 +144,57 @@ pub fn layout_box_text_spans(
         .collect()
 }
 
+/// Resolve one-based text style numbers to physical 5555 record offsets.
+/// This profile has two parallel name indexes, one keyed by segment ID
+/// and one by style number. Neither storage order nor an offset scan alone
+/// establishes the number used in a paragraph header.
+pub fn text_layout_style_offsets(bytes: &[u8]) -> Option<Vec<usize>> {
+    fn take16(cursor: &mut &[u8]) -> Option<usize> {
+        let (head, tail) = cursor.split_first_chunk::<2>()?;
+        *cursor = tail;
+        Some(usize::from(u16::from_be_bytes(*head)))
+    }
+
+    let entries = directory(bytes, usize::from(u16::MAX) + 3)?;
+    let [by_id, by_number, items @ .., end] = entries.as_slice() else {
+        return None;
+    };
+    if by_id.id != 1 || by_number.id != 2 || end.id != 0xffff_fffe || end.len != 4 {
+        return None;
+    }
+    let data = |e: &Segment| bytes.get(e.start..e.start + e.len);
+    let mut ids = data(by_id)?;
+    let mut numbers = data(by_number)?;
+    if take16(&mut ids)? != items.len() || take16(&mut numbers)? != items.len() {
+        return None;
+    }
+    let mut offsets = Vec::with_capacity(items.len());
+    for (i, entry) in items.iter().enumerate() {
+        let n = take16(&mut ids)?;
+        if n < 2 || take16(&mut numbers)? != n {
+            return None;
+        }
+        let (name, tail) = ids.split_at_checked(n * 2)?;
+        numbers = numbers.strip_prefix(name)?;
+        ids = tail.get(4..)?;
+        if !name.ends_with(&[0, 0]) || word(tail, 0)? != entry.id || take16(&mut numbers)? != i + 1
+        {
+            return None;
+        }
+        let mut record = data(entry)?;
+        if take16(&mut record)? != 0x5555
+            || take16(&mut record)? != record.len()
+            || take16(&mut record)? != n
+            || !record.starts_with(name)
+            || !record.ends_with(&[0xff, 0xff, 0, 0])
+        {
+            return None;
+        }
+        offsets.push(entry.start);
+    }
+    (ids.is_empty() && numbers.is_empty()).then_some(offsets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +245,41 @@ mod tests {
             data.extend(v.to_be_bytes());
         }
         data
+    }
+
+    #[test]
+    fn recorded_style_needs_both_names_and_the_number_to_match() {
+        let mut b = vec![0; START + 4 * BLOCK];
+        b[..8].copy_from_slice(b"SsmgV.01");
+        b[8..START].copy_from_slice(&[0, 0, 0, 4, 0, 0, 1, 0, 0, 0, 0, 4]);
+        let record = START + BLOCK;
+        let ids = record + BLOCK;
+        let numbers = ids + BLOCK;
+        b[ids..ids + 12].copy_from_slice(&[0, 1, 0, 2, 0, 65, 0, 0, 0, 0, 0, 3]);
+        b[numbers..numbers + 10].copy_from_slice(&[0, 1, 0, 2, 0, 65, 0, 0, 0, 1]);
+        b[record..record + 14]
+            .copy_from_slice(&[0x55, 0x55, 0, 10, 0, 2, 0, 65, 0, 0, 255, 255, 0, 0]);
+        for (id, len, block) in [(1u32, 12, 2), (2, 10, 3), (3, 14, 1), (0xffff_fffe, 4, 0)] {
+            for v in [id, 0, len, 1, 1, block] {
+                b.extend(v.to_be_bytes());
+            }
+        }
+        b.extend([0; 4]);
+        assert_eq!(text_layout_style_offsets(&b), Some(vec![record]));
+        for i in [
+            ids + 11,
+            numbers + 9,
+            numbers + 5,
+            record + 7,
+            record + 3,
+            record + 11,
+            b.len() - 1,
+        ] {
+            let mut damaged = b.clone();
+            damaged[i] ^= 1;
+            assert!(text_layout_style_offsets(&damaged).is_none(), "{i}");
+        }
+        assert!(text_layout_style_offsets(&b[..b.len() - 1]).is_none());
     }
 
     #[test]
