@@ -157,6 +157,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             for event in flow.events_overlapping(row.unit_start..row.unit_end) {
                 if let Some(id) = event.frame_anchor_id() {
                     anchors.push(FrameAnchor {
+                        parent: None,
                         id,
                         page: pages.len(),
                         x,
@@ -185,6 +186,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         rules,
         boxes,
         pictures,
+        connectors: connectors::collect(doc, sheet, &anchors).unwrap_or_default(),
         layout: sheet.layout,
         pages,
     })

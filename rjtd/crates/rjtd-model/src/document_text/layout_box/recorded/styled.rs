@@ -2,11 +2,13 @@
 //! agree. Use the ordinary text projection for other profiles.
 use super::*;
 use rjtd_core::document_text::DocumentTextStyleTypedValue::{U16, U32};
+mod fixed;
 mod flow;
 
 #[derive(Clone, Copy)]
 enum Decoration {
     Band(u32),
+    Panel { stroke: u32, gap: u32, fill: u32 },
     Outline { radius: u32, stroke: u32 },
     Label { stroke: u32 },
 }
@@ -20,13 +22,34 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    pub(super) fn read(tail: &[u8], columns: Option<u16>, lines: Option<u16>) -> Option<Self> {
+    pub(super) fn read(
+        tail: &[u8],
+        columns: Option<u16>,
+        lines: Option<(u8, u16)>,
+    ) -> Option<Self> {
         if tail.len() != 100 || read_be32_at(tail, 4)? != 150 {
             return None;
         }
         let stroke = read_be32_at(tail, 8)?;
         let flags = tail.get(68..88)?;
+        let (mode, lines) = lines?;
         let (shape, color) = match flags {
+            [0, 1, 0, 0, 0, 15, 1, 0, 0, 3, 15, 0, 0, 0, 0, 1, 0, 0, 0, 1]
+                if stroke > 0 && read_be32_at(tail, 92)? == 1 =>
+            {
+                let fill = read_be32_at(tail, 96)?;
+                if fill > 0xffffff {
+                    return None;
+                }
+                (
+                    Decoration::Panel {
+                        stroke,
+                        gap: read_be32_at(tail, 4)?,
+                        fill,
+                    },
+                    read_be32_at(tail, 24)?,
+                )
+            }
             [0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 15, 1, 0, 0, 0, 1, 0, 0, 0, 1]
                 if tail.get(92..)? == [0, 0, 0, 1, 0, 255, 255, 255]
                     && read_be32_at(tail, 20)? == 0 =>
@@ -68,10 +91,13 @@ impl Profile {
             ] if stroke > 0 => (Decoration::Label { stroke }, read_be32_at(tail, 24)?),
             _ => return None,
         };
+        if (mode == 2) != matches!(shape, Decoration::Panel { .. }) {
+            return None;
+        }
         let columns = u32::from(columns?);
         (columns > 0 && color < 0x00ff_ffff).then_some(Self {
             columns,
-            lines: u32::from(lines?),
+            lines: u32::from(lines),
             shape,
             color,
         })
@@ -81,6 +107,7 @@ impl Profile {
     // always bounds both the fill and the outer edge of the stroke.
     fn rectangle(self, id: u16, [x, y, w, h]: [u32; 4]) -> Option<FrameRectangle> {
         let (height, radius, stroke) = match self.shape {
+            Decoration::Panel { stroke, .. } => (h, 0, stroke.checked_mul(2)?),
             Decoration::Band(n) if n > 0 && n < h => (n, 0, 0),
             Decoration::Label { stroke } if h <= w => (h, h / 2, stroke),
             Decoration::Outline { radius, stroke } if radius <= h.min(w) / 2 => (h, radius, stroke),
@@ -256,12 +283,22 @@ pub(super) fn project(
         profile,
         styles,
     };
-    let mut plan = if flow
+    let mut plan = if let Decoration::Panel { stroke, gap, fill } = profile.shape {
+        fixed::project(
+            &context,
+            Rows::collect(flow, width, m, true)?,
+            bounds,
+            source.frame.object_id(),
+            stroke,
+            gap,
+            fill,
+        )?
+    } else if flow
         .events()
         .iter()
         .any(|e| e.table_row_header_fields(0).is_some())
     {
-        context.ruled(doc, Rows::collect(flow, width, m)?)?
+        context.ruled(doc, Rows::collect(flow, width, m, false)?)?
     } else {
         flow::compose(doc, &context, flow)?
     };
@@ -280,6 +317,7 @@ pub(super) fn project(
     if !source_chars.eq(plan
         .pieces
         .iter()
+        .filter(|p| !p.ruby)
         .flat_map(|p| p.text.chars())
         .filter(|c| !c.is_whitespace()))
     {
@@ -301,6 +339,7 @@ pub(super) fn project(
             return None;
         }
     }
-    plan.decoration = Some(profile.rectangle(source.frame.object_id(), bounds)?);
+    plan.decorations
+        .push(profile.rectangle(source.frame.object_id(), bounds)?);
     Some(plan)
 }

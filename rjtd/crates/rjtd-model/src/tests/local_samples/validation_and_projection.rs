@@ -266,6 +266,68 @@ fn recorded_styled_frames_keep_their_paint_and_picture_clearance_when_available(
 }
 
 #[test]
+fn recorded_figure_lines_follow_their_own_frame_storages_when_available() {
+    for (name, ids) in [
+        (
+            "ichitaro-20030422210439-success-002-success_data-natsu.jtd",
+            &[8, 9, 10, 11, 12, 15, 16, 17, 18][..],
+        ),
+        (
+            "ichitaro-20030315133825-success-001-success_data-kazoku_ryoko.jtd",
+            &[5, 8],
+        ),
+    ] {
+        let file = local_samples_dir().join(name);
+        if !file.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(file).unwrap()).unwrap();
+        let svg = core.render_page_svg(0).unwrap();
+        let layer = core.get_page_layer_tree(0).unwrap();
+        assert_eq!(svg.matches("rjtd-recorded-connector").count(), ids.len());
+        assert_eq!(layer.matches("recordedFrameConnector").count(), ids.len());
+        for id in ids {
+            assert!(svg.contains(&format!(
+                r#"class="rjtd-recorded-connector" data-frame-id="{id}""#
+            )));
+        }
+        if name.ends_with("-kazoku_ryoko.jtd") {
+            // The small run on the third physical row must not displace
+            // the later lines by adding a break before trailing blanks.
+            for (id, top) in [(5, 11286), (8, 10554)] {
+                let prefix = format!(r#"class="rjtd-recorded-connector" data-frame-id="{id}""#);
+                let tag = svg
+                    .split_once(&prefix)
+                    .unwrap()
+                    .1
+                    .split_once('>')
+                    .unwrap()
+                    .0;
+                let y = tag
+                    .split_once(" y1=\"")
+                    .unwrap()
+                    .1
+                    .split_once('"')
+                    .unwrap()
+                    .0
+                    .parse::<f32>()
+                    .unwrap();
+                assert!((y - hundredth_millimeters_to_css_px(top)).abs() < 0.2);
+            }
+            assert!(layer.contains(r##""fillColor":"#e1e1e1""##));
+            assert!(layer.contains(r##""strokeColor":"#33ffcc""##));
+        } else {
+            assert!(
+                !core
+                    .render_page_svg(1)
+                    .unwrap()
+                    .contains("rjtd-recorded-connector")
+            );
+        }
+    }
+}
+
+#[test]
 fn recorded_text_frames_follow_body_pages_when_available() {
     for (name, expected) in [
         (

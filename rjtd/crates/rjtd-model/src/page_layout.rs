@@ -450,7 +450,14 @@ pub(super) fn page_layer_projection_json(
         lines,
         &BTreeMap::new(),
     );
+    let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
+    if let Some(projection) = &layout_box_text_projection {
+        for decoration in &projection.decorations {
+            layers.push(|out| decoration.push_layer(out));
+        }
+    }
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
+    core.push_recorded_connectors_layer(&mut layers, page_num as usize + 1);
     let page_frame_projection =
         rendered_page_frames(core, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()
@@ -742,7 +749,6 @@ pub(super) fn page_layer_projection_json(
         }
     }
     let vertical_placement = vertical_page_text_placement(layout, lines);
-    let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
     let mut table_projection = PageTableProjection::new(
         core,
         page_num as usize + 1,
@@ -855,9 +861,6 @@ pub(super) fn page_layer_projection_json(
         }
     }
     let add_box_text = |layers: &mut PageLayerOutput, projection: &LayoutBoxTextProjection| {
-        for decoration in &projection.decorations {
-            layers.push(|out| decoration.push_layer(out));
-        }
         for slot in &projection.slots {
             let fragment = PageLayerTextFragment {
                 text: slot.text.clone(),

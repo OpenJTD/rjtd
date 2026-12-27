@@ -8,6 +8,7 @@ use rjtd_core::document_text::{layout_box_text_spans, map_document_text_content}
 
 #[derive(Clone, Copy)]
 pub(crate) struct FrameAnchor {
+    pub(crate) parent: Option<u16>,
     pub(crate) id: u16,
     pub(crate) page: usize,
     pub(crate) x: u32,
@@ -95,7 +96,10 @@ impl Metrics {
                     padding = Some(insets);
                 }
                 0x6007 if lines.is_none() && value.starts_with(&[3, 0]) => {
-                    lines = read_be16_at(value, 2);
+                    lines = Some((3, read_be16_at(value, 2)?));
+                }
+                0x6007 if lines.is_none() && matches!(value, [2, _, _]) => {
+                    lines = Some((2, read_be16_at(value, 1)?));
                 }
                 0x6005 | 0x6007 => {}
                 _ => return None,
@@ -232,6 +236,8 @@ struct Piece<'a> {
 
 #[derive(Default)]
 struct Rows<'a> {
+    fixed: bool,
+    leading: BTreeMap<u32, u32>,
     pieces: Vec<Piece<'a>>,
     children: Vec<(u16, u32)>,
     row: u32,
@@ -249,14 +255,35 @@ impl<'a> Rows<'a> {
         Some(())
     }
 
-    fn collect(flow: &'a DocumentTextFlow, width: u32, metrics: Metrics) -> Option<Self> {
-        let mut rows = Self::default();
+    fn collect(
+        flow: &'a DocumentTextFlow,
+        width: u32,
+        metrics: Metrics,
+        fixed: bool,
+    ) -> Option<Self> {
+        let mut rows = Self {
+            fixed,
+            ..Self::default()
+        };
         let events = flow.events();
         for (index, event) in events.iter().enumerate() {
             match event.kind() {
                 DocumentTextFlowKind::Record => {
                     if let Some(id) = event.frame_anchor_id() {
                         rows.children.push((id, rows.row));
+                    } else if fixed && event.record_class() == Some(0x10) {
+                        let [_, _, _, _, 0x20, 4, 8, n, 8, copy, 0xffff, 0, 16, 0, 16, 31] =
+                            event.verified_row_words()?
+                        else {
+                            return None;
+                        };
+                        if n != copy
+                            || u32::from(*n) < metrics.font
+                            || rows.used != 0
+                            || rows.leading.insert(rows.row, u32::from(*n)).is_some()
+                        {
+                            return None;
+                        }
                     } else if let Some(fields) = event.table_row_header_fields(0) {
                         if fields[0] == 0
                             || rows.grid.is_some()
@@ -376,7 +403,8 @@ impl<'a> Rows<'a> {
             let mut bytes = 0;
             for c in text.chars() {
                 let next = cols.checked_add(display_column_width(c) as u32)?;
-                if self.grid.is_none()
+                if !self.fixed
+                    && self.grid.is_none()
                     && !grouped
                     && self.used.checked_add(next)? > capacity
                     && (bytes > 0 || self.used > 0)
@@ -386,7 +414,8 @@ impl<'a> Rows<'a> {
                 cols = next;
                 bytes += c.len_utf8();
             }
-            if self.grid.is_none()
+            if !self.fixed
+                && self.grid.is_none()
                 && (bytes == 0
                     || (grouped && self.used != 0 && self.used.checked_add(cols)? > capacity))
             {
@@ -394,8 +423,12 @@ impl<'a> Rows<'a> {
                 continue;
             }
             let (piece, rest) = text.split_at(bytes);
-            let font = (metrics.font as f32)
-                .min(2.0 * available as f32 / self.used.checked_add(cols)?.max(1) as f32);
+            let font = if self.fixed {
+                metrics.font as f32
+            } else {
+                (metrics.font as f32)
+                    .min(2.0 * available as f32 / self.used.checked_add(cols)?.max(1) as f32)
+            };
             if !piece.trim().is_empty() {
                 self.pieces.push(Piece {
                     grid_cell: self.grid.zip(self.cell).map(|(g, (a, b))| (g, a, b)),
@@ -454,14 +487,14 @@ impl BoxSource<'_> {
         let plan = match styled {
             Some(plan) => plan,
             None => PlacedRows::plain(
-                Rows::collect(&flow, width, self.metrics)?,
+                Rows::collect(&flow, width, self.metrics, false)?,
                 self.metrics,
                 width,
                 height,
             )?,
         };
         let px = |v: f32| millimeters_to_css_px(v / 100.0);
-        page.decorations.extend(plan.decoration);
+        page.decorations.extend(plan.decorations);
         for piece in plan.pieces {
             let (dx, dy, size) = (piece.x, piece.y, piece.size);
             let start = self.start + piece.unit;
@@ -512,6 +545,7 @@ impl BoxSource<'_> {
             plan.children
                 .into_iter()
                 .map(|(id, dy)| FrameAnchor {
+                    parent: Some(anchor.id),
                     id,
                     page: anchor.page,
                     x: x + left,
@@ -537,7 +571,7 @@ struct Positioned {
 struct PlacedRows {
     pieces: Vec<Positioned>,
     children: Vec<(u16, u32)>,
-    decoration: Option<FrameRectangle>,
+    decorations: Vec<FrameRectangle>,
 }
 
 impl PlacedRows {

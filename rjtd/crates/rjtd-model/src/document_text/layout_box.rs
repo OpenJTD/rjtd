@@ -705,6 +705,7 @@ mod frame_link_tests {
     #[test]
     fn recorded_child_follows_its_parent_page_and_keeps_utf16_offsets() {
         let anchor = FrameAnchor {
+            parent: None,
             id: 5,
             page: 2,
             x: 1000,

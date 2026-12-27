@@ -1,6 +1,7 @@
 //! Project physical source lines only when their text and page ranges agree.
 //! These older layout profiles do not establish decoded geometry.
 mod borders;
+mod connectors;
 mod flow;
 mod headers;
 mod indexed;
@@ -95,6 +96,7 @@ pub(crate) struct RecordedLayout {
     original: PageLayout,
     boxes: Option<PageBoxes>,
     pictures: RecordedPictures,
+    connectors: connectors::PageConnectors,
     rules: Option<borders::SheetRules>,
 }
 
@@ -127,6 +129,7 @@ impl DocumentCore {
 pub(crate) struct RecordedPages {
     boxes: Option<PageBoxes>,
     pictures: RecordedPictures,
+    connectors: connectors::PageConnectors,
     rules: Option<borders::SheetRules>,
     layout: PageLayout,
     pages: Vec<Vec<Slice>>,
@@ -175,6 +178,7 @@ impl RecordedPages {
             original: core.page_layout,
             boxes: self.boxes,
             pictures: self.pictures,
+            connectors: self.connectors,
             rules: self.rules,
         });
         core.page_layout = self.layout;

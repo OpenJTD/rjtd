@@ -50,7 +50,14 @@ pub(crate) fn render_text_page_svg(
     let native_figures = native_figure_projection(document, layout, page_number, writing_mode);
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
+    let box_text = core.page_box_text(layout, page_number);
+    if let Some(projection) = &box_text {
+        for decoration in &projection.decorations {
+            decoration.push_svg(&mut svg);
+        }
+    }
     core.push_recorded_pictures_svg(&mut svg, page_number);
+    core.push_recorded_connectors_svg(&mut svg, page_number);
     if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }
@@ -423,7 +430,7 @@ pub(crate) fn render_text_page_svg(
         measured_widths,
     );
     push_native_control_table_text_svg(&mut svg, &table_projection.tables, &font_family);
-    if let Some(projection) = core.page_box_text(layout, page_number) {
+    if let Some(projection) = box_text {
         push_layout_box_text_projection_svg(&mut svg, &projection, &font_family);
     }
     if let Some(decoration) = decoration {
@@ -469,9 +476,6 @@ pub(crate) fn push_layout_box_text_projection_svg(
         projection.position_table_present
     ));
     let font_family = escape_xml(font_family);
-    for decoration in &projection.decorations {
-        decoration.push_svg(svg);
-    }
     for slot in &projection.slots {
         let (fill, advance) = slot.frame_ink();
         let scale = advance / slot.font_size;
