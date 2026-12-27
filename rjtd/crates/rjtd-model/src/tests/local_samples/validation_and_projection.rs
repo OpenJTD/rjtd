@@ -3,6 +3,53 @@ use crate::*;
 use std::fs;
 
 #[test]
+fn recorded_header_panels_follow_both_styled_slots_when_available() {
+    use rjtd_core::header_stream::panel_header_text_candidates;
+    for name in [
+        "ichitaro-20041103142937-seminar2004-part2_1-img-shortcutkey1.jtd",
+        "ichitaro-20041103143104-seminar2004-part2_2-img-shortcutkey2.jtd",
+        "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3.jtd",
+        "ichitaro-20050214114830-seminar2004-part2_3-img-toolbox.jtd",
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        let slots =
+            panel_header_text_candidates(raw_stream_bytes(&core.document, "/Header").unwrap())
+                .unwrap();
+        let svg = core.render_page_svg(0).unwrap();
+        let layers = core.get_page_layer_tree(0).unwrap();
+        assert_eq!(
+            svg.matches("rjtd-recorded-header-panel").count(),
+            2,
+            "{name}"
+        );
+        assert_eq!(
+            layers.matches(r#""type":"runningTextCandidate""#).count(),
+            2,
+            "{name}"
+        );
+        assert_eq!(
+            layers
+                .matches(r#""styleStream":"/TextLayoutStyle","styleNumber":5"#)
+                .count(),
+            2
+        );
+        for slot in slots {
+            assert!(svg.contains(&format!(">{}</text>", escape_xml(slot.text()))));
+            assert!(layers.contains(&format!(r#""text":{}"#, json_string(slot.text()))));
+        }
+        if name.ends_with("-toolbox.jtd") {
+            assert!(core.recorded_picture_frame(0));
+            assert!(!svg.contains("rjtd-page-frame-projection"));
+            assert!(!layers.contains("pageFrameProjection"));
+        }
+    }
+}
+
+#[test]
 fn recorded_grid_requires_a_complete_paint_plan_when_available() {
     for (name, visible, transparent) in [
         (

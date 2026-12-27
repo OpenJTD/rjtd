@@ -10,6 +10,28 @@ pub(crate) struct NativeRunningText {
     baseline: f32,
     anchor: &'static str,
     font_size: f32,
+    panel: Option<(f32, f32)>,
+}
+
+impl NativeRunningText {
+    pub(crate) fn panel(
+        slot: HeaderTextCandidate,
+        x: f32,
+        top: f32,
+        width: f32,
+        font_size: f32,
+    ) -> Self {
+        Self {
+            text: slot.text().to_owned(),
+            slot,
+            role: "header",
+            x,
+            baseline: top + font_size * 0.875,
+            anchor: "start",
+            font_size,
+            panel: Some((top, width)),
+        }
+    }
 }
 
 /// Plain slots and the controlled global horizontal view profile only.
@@ -87,6 +109,7 @@ pub(crate) fn native_running_text(
             x,
             baseline,
             anchor,
+            panel: None,
             font_size,
         });
     }
@@ -116,6 +139,7 @@ fn number_item(
         x: layout.width_px() / 2.0,
         baseline: layout.height_px() - offset,
         anchor: "middle",
+        panel: None,
         font_size,
     }
 }
@@ -126,7 +150,13 @@ pub(crate) fn push_native_running_svg(
     font_family: &str,
 ) {
     for item in items {
-        svg.push_str(&format!("<text class=\"rjtd-native-running-{}\" data-source=\"/Header+DocumentViewStyles\" data-header-slot-id=\"{}\" data-decoded=\"false\" data-geometry-decoded=\"false\" x=\"{:.3}\" y=\"{:.3}\" text-anchor=\"{}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"#111111\" xml:space=\"preserve\">{}</text>", item.role, item.slot.slot_id(), item.x, item.baseline, item.anchor, escape_xml(font_family), item.font_size, escape_xml(&item.text)));
+        let fill = if let Some((top, width)) = item.panel {
+            svg.push_str(&format!(r##"<rect class="rjtd-recorded-header-panel" data-header-slot-id="{}" data-decoded="false" data-geometry-decoded="false" x="{:.3}" y="{top:.3}" width="{width:.3}" height="{:.3}" fill="#000000"/>"##, item.slot.slot_id(), item.x, item.font_size));
+            "#ffffff"
+        } else {
+            "#111111"
+        };
+        svg.push_str(&format!("<text class=\"rjtd-native-running-{}\" data-source=\"/Header+DocumentViewStyles\" data-header-slot-id=\"{}\" data-decoded=\"false\" data-geometry-decoded=\"false\" x=\"{:.3}\" y=\"{:.3}\" text-anchor=\"{}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{fill}\" xml:space=\"preserve\">{}</text>", item.role, item.slot.slot_id(), item.x, item.baseline, item.anchor, escape_xml(font_family), item.font_size, escape_xml(&item.text)));
     }
 }
 
@@ -136,6 +166,14 @@ pub(crate) fn push_native_running_layer_json(
     font_family: &str,
 ) {
     for item in items {
-        output.push_str(&format!(",{{\"type\":\"runningTextCandidate\",\"role\":{},\"text\":{},\"x\":{:.3},\"baseline\":{:.3},\"textAnchor\":{},\"fontSize\":{:.3},\"fontFamily\":{},\"sourceStream\":\"/Header\",\"viewStream\":\"/DocumentViewStyles\",\"slotId\":{},\"jtdByteRange\":{{\"start\":{},\"end\":{}}},\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false}}", json_string(item.role), json_string(&item.text), item.x, item.baseline, json_string(item.anchor), item.font_size, json_string(font_family), item.slot.slot_id(), item.slot.byte_start(), item.slot.byte_end()));
+        let panel = if let Some((top, width)) = item.panel {
+            format!(
+                r##","color":"#ffffff","background":{{"x":{:.3},"y":{top:.3},"width":{width:.3},"height":{:.3},"fill":"#000000"}},"styleStream":"/TextLayoutStyle","styleNumber":5"##,
+                item.x, item.font_size
+            )
+        } else {
+            String::new()
+        };
+        output.push_str(&format!(",{{\"type\":\"runningTextCandidate\",\"role\":{},\"text\":{},\"x\":{:.3},\"baseline\":{:.3},\"textAnchor\":{},\"fontSize\":{:.3},\"fontFamily\":{},\"sourceStream\":\"/Header\",\"viewStream\":\"/DocumentViewStyles\",\"slotId\":{},\"jtdByteRange\":{{\"start\":{},\"end\":{}}},\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false{panel}}}", json_string(item.role), json_string(&item.text), item.x, item.baseline, json_string(item.anchor), item.font_size, json_string(font_family), item.slot.slot_id(), item.slot.byte_start(), item.slot.byte_end()));
     }
 }

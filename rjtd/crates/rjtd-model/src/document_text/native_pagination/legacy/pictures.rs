@@ -41,6 +41,7 @@ struct Picture {
 pub(super) struct RecordedPictures {
     pages: BTreeMap<usize, Vec<Picture>>,
     streams: BTreeSet<usize>,
+    frames: BTreeSet<u16>,
 }
 
 impl RecordedPictures {
@@ -89,6 +90,7 @@ impl RecordedPictures {
             };
             result.pages.entry(anchor.page).or_default().push(picture);
             result.streams.insert(stream);
+            result.frames.insert(id);
         }
         result
     }
@@ -163,6 +165,12 @@ impl Picture {
 }
 
 impl DocumentCore {
+    pub(crate) fn recorded_picture_frame(&self, id: u16) -> bool {
+        self.recorded_layout
+            .as_ref()
+            .is_some_and(|r| r.pictures.frames.contains(&id))
+    }
+
     pub(crate) fn recorded_picture_stream(&self, stream: usize) -> bool {
         self.recorded_layout
             .as_ref()

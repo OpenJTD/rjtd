@@ -452,7 +452,7 @@ pub(super) fn page_layer_projection_json(
     );
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
     let page_frame_projection =
-        page_frame_projection(&core.document, layout, page_num as usize + 1).filter(|_| {
+        rendered_page_frames(core, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()
         });
     if let Some(projection) = &page_frame_projection {
@@ -1221,12 +1221,17 @@ pub(super) fn page_layer_projection_json(
         output.push(',');
         push_page_layer_decoration_json(&mut output, layout, &decoration);
     }
-    if let Some(items) = native_running_text(
-        &core.document,
-        layout,
-        core.writing_mode,
-        page_num as usize + 1,
-    ) {
+    if let Some(items) = core
+        .recorded_header_panels(page_num as usize + 1)
+        .or_else(|| {
+            native_running_text(
+                &core.document,
+                layout,
+                core.writing_mode,
+                page_num as usize + 1,
+            )
+        })
+    {
         push_native_running_layer_json(&mut output, &items, &font_family);
     }
 
@@ -1892,13 +1897,27 @@ pub(super) fn layout_box_record_origin_pt(record: &LayoutBoxRecordCandidate) -> 
         .map(|value| f32::from(value) * (2.0 / 3.0))
 }
 
+// The old title-frame heuristic also matches some picture records. A verified
+// image binding owns its frame even when it is anchored to a later page.
+fn rendered_page_frames(
+    core: &DocumentCore,
+    layout: PageLayout,
+    page_number: usize,
+) -> Option<PageFrameProjection> {
+    let mut projection = page_frame_projection(&core.document, layout, page_number)?;
+    projection
+        .shapes
+        .retain(|shape| !core.recorded_picture_frame(shape.object_id));
+    (!projection.shapes.is_empty()).then_some(projection)
+}
+
 pub(super) fn push_page_frame_projection_svg(
     svg: &mut String,
     layout: PageLayout,
-    document: &Document,
+    core: &DocumentCore,
     page_number: usize,
 ) {
-    let Some(projection) = page_frame_projection(document, layout, page_number) else {
+    let Some(projection) = rendered_page_frames(core, layout, page_number) else {
         return;
     };
 

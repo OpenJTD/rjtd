@@ -55,7 +55,7 @@ pub(crate) fn render_text_page_svg(
         push_native_rule_borders_svg(&mut svg, segments);
     }
     if native_image.is_none() && native_figures.is_none() && native_equation.is_none() {
-        push_page_frame_projection_svg(&mut svg, layout, document, page_number);
+        push_page_frame_projection_svg(&mut svg, layout, core, page_number);
     }
     if !core.has_recorded_boxes() {
         push_page_mark_section_separator_svg(&mut svg, layout, document, page_number);
@@ -403,7 +403,10 @@ pub(crate) fn render_text_page_svg(
     if let Some(decoration) = decoration {
         push_page_decoration_svg(&mut svg, layout, writing_mode, decoration, &font_family);
     }
-    if let Some(items) = native_running_text(document, layout, writing_mode, page_number) {
+    if let Some(items) = core
+        .recorded_header_panels(page_number)
+        .or_else(|| native_running_text(document, layout, writing_mode, page_number))
+    {
         push_native_running_svg(&mut svg, &items, &font_family);
     }
     push_success_data_test_cone_diagram_projection_svg(

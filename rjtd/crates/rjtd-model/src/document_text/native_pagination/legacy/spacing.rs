@@ -40,7 +40,7 @@ impl Paragraph {
     }
 }
 
-fn indexed_styles(
+pub(super) fn indexed_styles(
     doc: &Document,
 ) -> Option<BTreeMap<u16, rjtd_core::style_stream::StyleStreamRecordSummary>> {
     let mut styles = doc

@@ -2,6 +2,7 @@
 //! These older layout profiles do not establish decoded geometry.
 mod borders;
 mod flow;
+mod headers;
 mod metrics;
 mod pictures;
 use pictures::RecordedPictures;
@@ -293,15 +294,27 @@ impl Sheet {
             }
             _ => None,
         };
+        let body_width = width.checked_sub(left + right)?;
+        // The 0078 profile omits the explicit gutter. Its repeated 02bc
+        // values also occur on single-column pages. When the author saved
+        // a half-width count, use two nominal text widths instead.
+        let gap = match (columns, document_view_style_payload(doc, 0x100b)) {
+            (2, Some([0xc2, _, _, 1, hi, lo, 0, 4, 0, 0, 0, 8])) => {
+                let count = u32::from(u16::from_be_bytes([*hi, *lo]));
+                body_width.checked_sub(count * u32::from(font))?
+            }
+            (2, _) => u32::from(read_be16_at(margins, 14)?),
+            _ => u32::from(read_be16_at(margins, 10)?),
+        };
         Some(Self {
             view_grid,
             layout,
             columns,
             left,
             top,
-            body_width: width.checked_sub(left + right)?,
+            body_width,
             body_height: height.checked_sub(top + bottom)?,
-            gap: u32::from(read_be16_at(margins, if columns == 2 { 14 } else { 10 })?),
+            gap,
             font,
             pitch,
         })
