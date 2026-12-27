@@ -22,21 +22,41 @@ impl LineMarkInterval {
 
 #[derive(Debug, Clone, Copy)]
 pub struct LineMarkDeltas<'a> {
-    bytes: &'a [u8],
+    records: &'a [u8],
+    declared: Option<u16>,
 }
 
 impl<'a> LineMarkDeltas<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
+        Self::from_header(bytes, HEADER_BYTES, COUNT_OFFSET)
+    }
+
+    /// Older 0902 streams omit a four-byte field before the counts. Require
+    /// the observed 16-bit counts in all three big-endian words. Opt in at
+    /// the layout boundary, since a version alone does not identify a page.
+    pub fn short_header_0902(bytes: &'a [u8]) -> Option<Self> {
+        let [9, 2, 0, 0, _, _, 0, 0, _, _, 0, 0, _, _] = bytes.get(..14)? else {
+            return None;
+        };
+        Some(Self::from_header(bytes, 14, 4))
+    }
+
+    fn from_header(bytes: &'a [u8], header: usize, offset: usize) -> Self {
+        let declared = bytes
+            .get(offset..offset + 2)
+            .map(|v| u16::from_be_bytes([v[0], v[1]]));
+        Self {
+            records: bytes.get(header..).unwrap_or_default(),
+            declared,
+        }
     }
 
     pub fn declared_count(self) -> Option<usize> {
-        let count = self.bytes.get(COUNT_OFFSET..COUNT_OFFSET + 2)?;
-        Some(usize::from(u16::from_be_bytes([count[0], count[1]])))
+        self.declared.map(usize::from)
     }
 
     pub fn capacity(self) -> usize {
-        self.bytes.len().saturating_sub(HEADER_BYTES) / RECORD_BYTES
+        self.records.len() / RECORD_BYTES
     }
 
     /// Admission for model consumers requires a nonempty, physically present record array.
@@ -51,8 +71,8 @@ impl<'a> LineMarkDeltas<'a> {
         if index >= self.declared_count()? {
             return None;
         }
-        let offset = HEADER_BYTES + index * RECORD_BYTES;
-        let record = self.bytes.get(offset..offset + RECORD_BYTES)?;
+        let offset = index * RECORD_BYTES;
+        let record = self.records.get(offset..offset + RECORD_BYTES)?;
         Some((
             i16::from_be_bytes([record[0], record[1]]),
             u16::from_be_bytes([record[2], record[3]]),
@@ -86,6 +106,31 @@ impl<'a> LineMarkDeltas<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_header_requires_its_own_counts_and_limits() {
+        let mut bytes = [
+            9, 2, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 7, 0, 3, 0, 1, 0, 3, 255, 248, 0, 2,
+        ];
+        let view = LineMarkDeltas::short_header_0902(&bytes).unwrap();
+        assert_eq!(view.complete_count(), Some(3));
+        assert_eq!(view.record(0), Some((7, 3)));
+        assert_eq!(view.record(2), Some((-8, 2)));
+        assert_eq!(view.intervals().last().unwrap().unit_end, BASE_UNIT + 8);
+        assert_eq!(LineMarkDeltas::new(&bytes).declared_count(), Some(1));
+        for n in 0..bytes.len() {
+            assert!(
+                LineMarkDeltas::short_header_0902(&bytes[..n])
+                    .and_then(LineMarkDeltas::complete_count)
+                    .is_none()
+            );
+        }
+        for i in [0, 1, 2, 3, 6, 7, 10, 11] {
+            bytes[i] ^= 1;
+            assert!(LineMarkDeltas::short_header_0902(&bytes).is_none());
+            bytes[i] ^= 1;
+        }
+    }
 
     #[test]
     fn truncated_arrays_only_supply_a_diagnostic_prefix() {
