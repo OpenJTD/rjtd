@@ -149,6 +149,11 @@ pub(crate) fn push_object_fdm_index_entry_candidate_json(
     output.push_str(&entry.row_index().to_string());
     output.push_str(",\"indexOffset\":");
     output.push_str(&entry.index_offset().to_string());
+    if let Some((group, slot)) = entry.group_slot() {
+        output.push_str(&format!(
+            r#","indexGroupCandidate":{group},"groupSlotCandidate":{slot}"#
+        ));
+    }
     output.push_str(",\"vectorOffset\":");
     output.push_str(&entry.vector_offset().to_string());
     output.push_str(",\"nextVectorOffset\":");

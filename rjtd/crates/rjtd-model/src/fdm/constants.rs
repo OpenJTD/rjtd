@@ -1,8 +1,6 @@
-pub(crate) const FDM_INDEX_HEADER_BYTES: usize = 20;
-
-pub(crate) const FDM_INDEX_ENTRY_BYTES: usize = 22;
-
-pub(crate) const FDM_INDEX_DECLARED_COUNT_OFFSET: usize = 18;
+pub(crate) use rjtd_core::fdm_index::FDM_INDEX_ENTRY_BYTES;
+#[cfg(test)]
+pub(crate) use rjtd_core::fdm_index::FDM_INDEX_HEADER_BYTES;
 
 pub(crate) const FDM_VECTOR_SEGMENT_MAGIC: &[u8; 4] = b"\x01\x00\x0b\x60";
 

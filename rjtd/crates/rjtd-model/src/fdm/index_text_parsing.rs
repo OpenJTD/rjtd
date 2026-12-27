@@ -1,5 +1,8 @@
 use super::*;
 use crate::*;
+use rjtd_core::fdm_index::{
+    FdmIndexEntry, fdm_index_declared_count, fdm_vector_segment, parse_fdm_index_entries,
+};
 
 pub(crate) fn attach_object_stream_fdm_index_entries(
     candidates: &mut [ObjectStreamCandidate],
@@ -32,7 +35,7 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
         let vector_hits = image_signature_hits(vector_stream, budget)?;
         let mut fdm_entries = Vec::new();
         for entry in entries {
-            let segment = fdm_vector_segment(entry.vector_offset, entries, vector_stream);
+            let segment = fdm_vector_segment(entry, entries, vector_stream);
             let segment_hits =
                 fdm_segment_signature_hits(&vector_hits, segment.start, segment.end, budget)?;
             let relative_hits = fdm_relative_signature_hits(&segment_hits, segment.start, budget)?;
@@ -48,6 +51,7 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
                 index_path: actual_index_path.clone(),
                 vector_path: candidate.path().to_string(),
                 row_index: entry.row_index,
+                group_slot: entry.group_slot,
                 index_offset: entry.index_offset,
                 vector_offset: entry.vector_offset,
                 next_vector_offset: segment.end,
@@ -133,31 +137,12 @@ pub(crate) fn fdm_text_record_marker_at(stream: &[u8], offset: usize) -> Option<
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FdmIndexEntry {
-    pub(crate) row_index: usize,
-    pub(crate) index_offset: usize,
-    pub(crate) vector_offset: usize,
-    pub(crate) kind: u16,
-    pub(crate) left: i32,
-    pub(crate) top: i32,
-    pub(crate) right: i32,
-    pub(crate) bottom: i32,
-    pub(crate) valid_vector_offset: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FdmTextIndexEntry {
     pub(crate) row_index: usize,
     pub(crate) index_offset: usize,
     pub(crate) text_record_offset: usize,
     pub(crate) kind: u16,
     pub(crate) bbox: ObjectFdmIndexBbox,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FdmVectorSegment {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -285,8 +270,7 @@ pub(crate) fn fdm_index_declared_entries<'a>(
         return &[];
     }
 
-    let Some(count) = read_be16_at(index_stream, FDM_INDEX_DECLARED_COUNT_OFFSET).map(usize::from)
-    else {
+    let Some(count) = fdm_index_declared_count(index_stream) else {
         return &[];
     };
     if count > entries.len() {
@@ -294,53 +278,6 @@ pub(crate) fn fdm_index_declared_entries<'a>(
     }
 
     &entries[..count]
-}
-
-pub(crate) fn parse_fdm_index_entries(
-    index_stream: &[u8],
-    vector_len: usize,
-) -> Vec<FdmIndexEntry> {
-    if index_stream.len() < FDM_INDEX_HEADER_BYTES {
-        return Vec::new();
-    }
-
-    let entry_bytes = index_stream.len() - FDM_INDEX_HEADER_BYTES;
-    let entry_count = entry_bytes / FDM_INDEX_ENTRY_BYTES;
-    let mut entries = Vec::with_capacity(entry_count);
-    for row_index in 0..entry_count {
-        let index_offset = FDM_INDEX_HEADER_BYTES + row_index * FDM_INDEX_ENTRY_BYTES;
-        let Some(vector_offset) = read_be32_at(index_stream, index_offset) else {
-            continue;
-        };
-        let Some(kind) = read_be16_at(index_stream, index_offset + 4) else {
-            continue;
-        };
-        let Some(left) = read_i32_be_at(index_stream, index_offset + 6) else {
-            continue;
-        };
-        let Some(top) = read_i32_be_at(index_stream, index_offset + 10) else {
-            continue;
-        };
-        let Some(right) = read_i32_be_at(index_stream, index_offset + 14) else {
-            continue;
-        };
-        let Some(bottom) = read_i32_be_at(index_stream, index_offset + 18) else {
-            continue;
-        };
-        let vector_offset = vector_offset as usize;
-        entries.push(FdmIndexEntry {
-            row_index,
-            index_offset,
-            vector_offset,
-            kind,
-            left,
-            top,
-            right,
-            bottom,
-            valid_vector_offset: vector_offset < vector_len,
-        });
-    }
-    entries
 }
 
 pub(crate) fn parse_fdm_text_index_entries(
@@ -392,23 +329,6 @@ pub(crate) fn parse_fdm_text_index_entries(
         offset += FDM_INDEX_ENTRY_BYTES;
     }
     entries
-}
-
-pub(crate) fn fdm_vector_segment(
-    vector_offset: usize,
-    entries: &[FdmIndexEntry],
-    vector_stream: &[u8],
-) -> FdmVectorSegment {
-    let start = vector_offset.min(vector_stream.len());
-    let end = entries
-        .iter()
-        .filter_map(|entry| {
-            (entry.vector_offset > vector_offset && entry.vector_offset <= vector_stream.len())
-                .then_some(entry.vector_offset)
-        })
-        .min()
-        .unwrap_or(vector_stream.len());
-    FdmVectorSegment { start, end }
 }
 
 pub(crate) fn fdm_segment_signature_hits(

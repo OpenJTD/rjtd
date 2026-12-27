@@ -6,6 +6,7 @@ pub mod container;
 pub mod document_text;
 pub mod document_text_position;
 pub mod error;
+pub mod fdm_index;
 pub mod font_stream;
 pub mod format;
 pub mod header_stream;

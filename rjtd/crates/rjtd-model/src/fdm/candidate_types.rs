@@ -90,6 +90,7 @@ pub struct ObjectFdmIndexEntryCandidate {
     pub(crate) vector_path: String,
     pub(crate) row_index: usize,
     pub(crate) index_offset: usize,
+    pub(crate) group_slot: Option<(u16, u16)>,
     pub(crate) vector_offset: usize,
     pub(crate) next_vector_offset: usize,
     pub(crate) vector_len: usize,
@@ -271,6 +272,9 @@ impl FdmTextMirrorAnchorAgreement {
 }
 
 impl ObjectFdmIndexEntryCandidate {
+    pub fn group_slot(&self) -> Option<(u16, u16)> {
+        self.group_slot
+    }
     pub fn index_path(&self) -> &str {
         &self.index_path
     }

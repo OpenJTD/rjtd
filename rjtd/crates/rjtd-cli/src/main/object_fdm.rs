@@ -295,7 +295,7 @@ pub(crate) fn run_object_fdm_index(mut args: impl Iterator<Item = String>) -> Re
         let mut index_offset_field_ref_rows = 0usize;
         let mut index_offset_field_ref_count = 0usize;
         for entry in &entries {
-            let segment = fdm_vector_segment(entry.vector_offset, &entries, vector_stream);
+            let segment = fdm_vector_segment(entry, &entries, vector_stream);
             let segment_hits = fdm_segment_signature_hits(&vector_hits, segment.start, segment.end);
             if !segment_hits.is_empty() {
                 index_entries_with_images += 1;
@@ -330,7 +330,7 @@ pub(crate) fn run_object_fdm_index(mut args: impl Iterator<Item = String>) -> Re
         ))?;
 
         for entry in entries.iter() {
-            let segment = fdm_vector_segment(entry.vector_offset, &entries, vector_stream);
+            let segment = fdm_vector_segment(entry, &entries, vector_stream);
             let segment_hits = fdm_segment_signature_hits(&vector_hits, segment.start, segment.end);
             let relative_hits = fdm_relative_signature_hits(&segment_hits, segment.start);
             let vector_prefix = vector_stream
@@ -436,7 +436,7 @@ pub(crate) fn run_object_fdm_index_shape(
         let declared_stats = fdm_index_entry_stats(declared_entries, &vector_hits, vector_stream);
         let post_declared_bytes = declared_plausible.then(|| {
             index_stream.len().saturating_sub(
-                FDM_INDEX_HEADER_BYTES + declared_entry_count * FDM_INDEX_ENTRY_BYTES,
+                fdm_index_header_bytes(index_stream) + declared_entry_count * FDM_INDEX_ENTRY_BYTES,
             )
         });
         let shape = fdm_index_shape_family(
@@ -574,7 +574,7 @@ pub(crate) fn run_object_fdm_index_rows(
             let scope =
                 fdm_index_row_scope(entry.row_index, declared_plausible, declared_entry_count);
             let role = fdm_index_row_role(entry);
-            let segment = fdm_vector_segment(entry.vector_offset, &entries, vector_stream);
+            let segment = fdm_vector_segment(entry, &entries, vector_stream);
             let segment_hits = fdm_segment_signature_hits(&vector_hits, segment.start, segment.end);
             let relative_hits = fdm_relative_signature_hits(&segment_hits, segment.start);
             let offset_field_refs =
