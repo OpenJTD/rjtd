@@ -37,6 +37,8 @@ source-only consumerと生成SDK契約を検証し、公開互換methodはconsum
 - [ ] 独立文書/version へ広げ、過去 pagination/orientation 反例を保持する。
 - [x] 本文の読み取りで、受け入れた `0x001c 0x0010` の row header record を飛ばす。record の中の `0x001d` が後ろの本文を落とすことと、`0x001f` が余分な字を出すことがなくなる。根拠と残る未確認は[研究記録 0003](rjtd/docs/research/0003-document-text.ja.md) を参照。
 - [x] `QLSTV.01` の索引が複数の保存ブロックにわたる、または最後の語が 1 より大きい、長い `/DocumentText` の本文を読む。[研究記録 0003](rjtd/docs/research/0003-document-text.ja.md) を参照。
+- [x] 検証済みの QLST で、分割されたインライン値とサロゲートペア、非連続ブロックにある本文を復元し、各物理範囲を読み順に保持する（#31〜33）。
+- [ ] 長い索引付き文書の改行と改ページを照合し（#34）、行をまたぐルビの読みが PDF で欠落する問題を修正する（#35）。
 - [x] 追加 dependency なしの制限付き stdin/file malformed-input target と決定的 mutation smoke 検証を追加する。
 - [ ] coverage-guided fuzzing、seed 多様性、必要な resource-boundary 回帰を拡張する。smoke 成功を網羅的 robustness としない。
 

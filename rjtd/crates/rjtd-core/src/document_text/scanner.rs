@@ -1,97 +1,99 @@
 use super::*;
 
-/// Shared scanner for plain text, source mapping and record inventory. The
-/// sinks receive physical UTF-16 offsets even for a segmented logical body.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ScanStatus {
+    #[default]
+    Complete,
+    InvalidAllocation,
+}
+
+/// Shared scanner for plain text, source mapping and record inventory.
+/// One logical token can have several disjoint physical UTF-16 ranges.
 pub(super) fn scan(
     data: &[u8],
     range: Option<std::ops::Range<usize>>,
-    mut emit: impl FnMut(usize, usize, DocumentTextElement),
+    mut emit: impl FnMut(DocumentTextElement, &[DocumentTextSourceSpan]),
     mut record: impl FnMut(DocumentTextRecord),
-) {
+) -> ScanStatus {
     if range.is_none()
         && let Some(body) = IndexedBody::read(data)
     {
         // Read lookbehind, lookahead and frame footers in logical order.
-        // A record that straddles storage blocks has no single physical
-        // span. Preserve its opener and opaque bytes without inventing one.
+        // Split records stay opaque in the physical record inventory.
         scan_range(
             &body.bytes,
             Some(0..body.bytes.len() / 2),
             &body.ends,
             |start, end, element| {
-                let (offset, limit) = body.location(start);
-                debug_assert!(end <= limit);
-                emit(offset + start, offset + end, element);
+                let (first, limit) = body.location(start);
+                if end <= limit {
+                    emit(
+                        element,
+                        &[DocumentTextSourceSpan::new(first, first + (end - start))],
+                    );
+                    return;
+                }
+                let mut spans = Vec::new();
+                let mut cursor = start;
+                while cursor < end {
+                    let (physical, limit) = body.location(cursor);
+                    let count = end.min(limit) - cursor;
+                    spans.push(DocumentTextSourceSpan::new(physical, physical + count));
+                    cursor += count;
+                }
+                emit(element, &spans);
             },
             |frame| {
                 let span = frame.source_span();
-                let (offset, limit) = body.location(span.unit_start());
+                let (start, limit) = body.location(span.unit_start());
                 if span.unit_end() <= limit
-                    && let Some(physical) =
-                        DocumentTextRecord::in_content(data, offset + span.unit_start())
+                    && let Some(physical) = DocumentTextRecord::in_content(data, start)
                 {
                     record(physical);
                 }
             },
         );
-        return;
+        return ScanStatus::Complete;
     }
-    scan_range(data, range, &[], emit, record);
+    if range.is_none() && segments::invalid_qlst_allocation(data) {
+        // Marker recovery here would expose style tails or unrelated blocks.
+        return ScanStatus::InvalidAllocation;
+    }
+    scan_range(
+        data,
+        range,
+        &[],
+        |start, end, element| {
+            emit(element, &[DocumentTextSourceSpan::new(start, end)]);
+        },
+        record,
+    );
+    ScanStatus::Complete
 }
 
 struct IndexedBody {
     bytes: Vec<u8>,
     ends: Vec<usize>,
-    offsets: Vec<usize>,
+    spans: Vec<DocumentTextSourceSpan>,
 }
 
 impl IndexedBody {
     fn read(data: &[u8]) -> Option<Self> {
         let spans = document_text_qlst_spans(data)?;
-        let mut body = Self {
-            bytes: Vec::new(),
-            ends: Vec::new(),
-            offsets: Vec::new(),
-        };
-        for span in spans {
-            body.offsets
-                .push(span.unit_start().checked_sub(body.bytes.len() / 2)?);
-            body.bytes
-                .extend_from_slice(&data[span.byte_start()..span.byte_end()]);
-            body.ends.push(body.bytes.len() / 2);
+        let mut bytes = Vec::new();
+        let mut ends = Vec::with_capacity(spans.len());
+        for span in &spans {
+            bytes.extend_from_slice(data.get(span.byte_start()..span.byte_end())?);
+            ends.push(bytes.len() / 2);
         }
-        // A scalar or a delimited inline value requires a single source
-        // span. Validate before sending anything to either sink. Seams in
-        // the metadata *around* a ruby value do not split the value.
-        for &end in body.ends.iter().take(body.ends.len() - 1) {
-            let word = |i| u16::from_be_bytes([body.bytes[2 * i], body.bytes[2 * i + 1]]);
-            if (0xd800..=0xdbff).contains(&word(end - 1)) && (0xdc00..=0xdfff).contains(&word(end))
-            {
-                return None;
-            }
-        }
-        let mut valid = true;
-        scan_range(
-            &body.bytes,
-            Some(0..body.bytes.len() / 2),
-            &[],
-            |start, end, element| {
-                if matches!(
-                    element,
-                    DocumentTextElement::InlineText(_) | DocumentTextElement::SkippedInlineText(_)
-                ) && body.location(start).1 < end
-                {
-                    valid = false;
-                }
-            },
-            |_| {},
-        );
-        valid.then_some(body)
+        Some(Self { bytes, ends, spans })
     }
 
+    // The physical start can precede its logical index after a block swap.
     fn location(&self, logical: usize) -> (usize, usize) {
         let part = self.ends.partition_point(|&end| end <= logical);
-        (self.offsets[part], self.ends[part])
+        let end = self.ends[part];
+        (self.spans[part].unit_end() - (end - logical), end)
     }
 }
 
@@ -157,6 +159,16 @@ fn scan_range(
             run.push(ch);
             i += ch.len_utf16();
         }
+        // Keep ordinary runs inside one physical range. A valid scalar
+        // split at its last unit gets its own token with two source spans.
+        if i == start
+            && i + 1 == limit
+            && limit < units.len()
+            && let Some(ch) = text_scalar_at(&units, i)
+        {
+            run.push(ch);
+            i += ch.len_utf16();
+        }
         if i > start {
             emit(base + start, base + i, DocumentTextElement::TextRun(run));
         } else {
@@ -164,7 +176,11 @@ fn scan_range(
             // In bounded text, both a page break and the standalone 0010
             // at a physical line end can be followed directly by more text.
             // Framed class 0010 was handled above and remains opaque here.
-            reading_text = code == TEXT_ROW_DELIMITER || (named && matches!(code, 0x000c | 0x0010));
+            // An unmatched surrogate is an individual piece of malformed
+            // evidence, not a delimiter for the rest of the indexed body.
+            reading_text = code == TEXT_ROW_DELIMITER
+                || (named && matches!(code, 0x000c | 0x0010))
+                || (!ends.is_empty() && matches!(code, 0xd800..=0xdfff));
             i += 1;
         }
     }

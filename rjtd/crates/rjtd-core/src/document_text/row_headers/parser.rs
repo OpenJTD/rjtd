@@ -8,13 +8,14 @@ pub fn parse_document_text_row_headers(data: &[u8]) -> Vec<DocumentTextRowHeader
     scanner::scan(
         data,
         text_segment_range(data),
-        |_, _, _| {},
+        |_, _| {},
         |frame| {
             if let Some(record) = row_header(data, frame) {
                 records.push(record);
             }
         },
     );
+    records.sort_unstable_by_key(|row| row.source_span().unit_start());
     records
 }
 

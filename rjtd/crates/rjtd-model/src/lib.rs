@@ -504,8 +504,12 @@ impl IchitaroParser {
             document.metadata.saved_logical_pages =
                 rjtd_core::summary_information::logical_page_count_candidate(&summary);
         }
-        for entry in document_text_toc_entries(map.entries()) {
-            document.push_toc_entry(entry);
+        // A physical scan cannot assign one reliable source span to a title
+        // whose visible tokens are split across non-adjacent storage.
+        if map.has_linear_source_order() {
+            for entry in document_text_toc_entries(map.entries()) {
+                document.push_toc_entry(entry);
+            }
         }
         document.push_raw_stream(RawStream::new(
             payload.source_name(),

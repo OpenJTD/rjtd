@@ -108,7 +108,7 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
         return None;
     }
     let data = raw_stream_bytes(doc, "/DocumentText")?;
-    let spans = rjtd_core::document_text::document_text_qlst_spans(data)?;
+    let spans = ordered_qlst_spans(data)?;
     let flow = doc.document_text_flow()?;
     // All materialized values must belong to a body extent. The diagnostic
     // scanner can still recover fragments from an unsupported split value.

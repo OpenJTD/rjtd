@@ -1,4 +1,4 @@
-//! Indexed, physically contiguous payloads in older SsmgV.01 streams.
+//! Indexed payloads in older SsmgV.01 streams.
 //! Each extent excludes the local style tail and storage padding.
 use super::{DOCUMENT_TEXT_MAGIC, DocumentTextSourceSpan};
 
@@ -10,16 +10,28 @@ fn word(bytes: &[u8], offset: usize) -> Option<usize> {
     usize::try_from(u32::from_be_bytes(*field)).ok()
 }
 
-struct Segment {
+struct Segment<'a> {
     id: usize,
     start: usize,
     len: usize,
+    indices: &'a [[u8; 4]],
 }
 
-// These profiles have a complete directory after fixed-size data blocks.
-// All allocated blocks must be accounted for exactly once. Fragmented
-// allocations and alternate directory layouts are not handled here.
-fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment>> {
+impl Segment<'_> {
+    fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
+        self.indices.iter().map(|b| u32::from_be_bytes(*b) as usize)
+    }
+
+    fn contiguous(&self) -> bool {
+        self.blocks()
+            .enumerate()
+            .all(|(i, block)| block == (self.start - START) / BLOCK + i)
+    }
+}
+
+// The directory is terminal. Verify every reference before trusting even one
+// extent, including the blocks occupied solely by local styles or padding.
+fn allocations(bytes: &[u8], limit: usize) -> Option<Vec<Segment<'_>>> {
     if !bytes.starts_with(DOCUMENT_TEXT_MAGIC) || word(bytes, 12)? != BLOCK {
         return None;
     }
@@ -30,7 +42,8 @@ fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment>> {
     if count == 0 || count > limit || count > directory.len() / 20 {
         return None;
     }
-    let mut entries: Vec<Segment> = Vec::with_capacity(count);
+    let mut entries: Vec<Segment<'_>> = Vec::with_capacity(count);
+    let mut used = vec![false; blocks];
     for _ in 0..count {
         let id = word(directory, 0)?;
         let len = word(directory, 8)?;
@@ -43,95 +56,129 @@ fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment>> {
         {
             return None;
         }
-        let indices = directory.get(20..)?.get(..allocated * 4)?;
-        let first = if allocated == 0 { 0 } else { word(indices, 0)? };
-        if first > blocks - allocated
-            || indices
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .enumerate()
-                .any(|(i, entry)| u32::from_be_bytes(*entry) as usize != first + i)
-        {
-            return None;
+        let raw = directory.get(20..)?.get(..allocated * 4)?;
+        let indices = raw.as_chunks::<4>().0;
+        for index in indices {
+            let slot = used.get_mut(u32::from_be_bytes(*index) as usize)?;
+            if std::mem::replace(slot, true) {
+                return None;
+            }
         }
+        let first = indices
+            .first()
+            .map_or(0, |b| u32::from_be_bytes(*b) as usize);
         entries.push(Segment {
             id,
             start: START + first * BLOCK,
             len,
+            indices,
         });
-        directory = directory.get(20 + indices.len()..)?;
+        directory = directory.get(20 + raw.len()..)?;
     }
-    let mut physical: Vec<_> = entries.iter().filter(|e| e.len > 0).collect();
-    physical.sort_unstable_by_key(|e| e.start);
-    let mut next = START;
-    for e in physical {
-        if e.start != next {
-            return None;
-        }
-        next += e.len.div_ceil(BLOCK) * BLOCK;
-    }
-    (next == table && directory == [0; 4]).then_some(entries)
+    (directory == [0; 4] && used.iter().all(|b| *b)).then_some(entries)
 }
 
-/// Read the observed QLST directory without treating a byte signature in body
-/// text as a directory. The returned ranges are physical UTF-16 offsets.
-/// A record may straddle two ranges. Callers must not interpret either half
-/// as an independent record.
-pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSpan>> {
-    Some(
-        qlst_parts(bytes)?
-            .into_iter()
-            .map(|(span, _)| span)
-            .collect(),
-    )
+// The layout-box and style profiles still require single physical extents.
+fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment<'_>>> {
+    let entries = allocations(bytes, limit)?;
+    entries.iter().all(Segment::contiguous).then_some(entries)
 }
 
-// The directory size includes the style tail, but excludes the padding in
-// the final block. Keep both limits for the run parser.
-pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, usize)>> {
-    // Entry zero is the index. A single body still has explicit bounds,
-    // even if its first line starts before every text marker.
-    let chunks = word(bytes, 8)?;
-    if chunks < 2 {
+// The header and index count fix the terminal index position independently
+// of any allocation we are about to trust. Do not search the body for magic.
+fn qlst_index(bytes: &[u8]) -> Option<(usize, usize)> {
+    if !bytes.starts_with(DOCUMENT_TEXT_MAGIC) || word(bytes, 12)? != BLOCK {
         return None;
     }
-    // The index needs a second block from 31 body blocks on. The size of the
-    // stream bounds the count, so there is no other limit.
-    let entries = directory(bytes, chunks)?;
-    let (head, parts) = entries.split_first()?;
-    let count = parts.len();
-    let index = bytes.get(head.start..head.start + head.len)?;
-    if head.id != 0
-        || index.get(..8)? != b"QLSTV.01"
-        || word(index, 8)? != count
-        // The final word is outside the (length, id) pairs and is opaque.
-        // With complete, ordered payloads it was always below the count.
-        || word(index, 12 + count * 8)? >= count
-        || head.len != 16 + count * 8
-        || parts.last()?.start >= head.start
-        || parts.windows(2).any(|w| w[0].start >= w[1].start)
-    {
+    let count = word(bytes, 8)?.checked_sub(1)?;
+    let blocks = word(bytes, 16)?;
+    if count == 0 || count >= blocks {
         return None;
     }
-    let mut spans = Vec::with_capacity(count);
-    for item in parts {
-        let id = spans.len() + 1;
+    let index_len = count.checked_mul(8)?.checked_add(16)?;
+    let first = blocks.checked_sub(index_len.div_ceil(BLOCK))?;
+    let start = START.checked_add(first.checked_mul(BLOCK)?)?;
+    let index = bytes.get(start..)?;
+    (index.get(..8)? == b"QLSTV.01" && word(index, 8)? == count).then_some((count, start))
+}
+
+fn qlst_directory(bytes: &[u8], count: usize, start: usize) -> Option<Vec<Segment<'_>>> {
+    let entries = allocations(bytes, count + 1)?;
+    let head = entries.first()?;
+    (head.id == 0 && head.contiguous() && head.start == start && head.len == 16 + count * 8)
+        .then_some(entries)
+}
+
+// Only an independently located index can disqualify marker recovery.
+pub(super) fn invalid_qlst_allocation(bytes: &[u8]) -> bool {
+    qlst_index(bytes).is_some_and(|(count, start)| qlst_directory(bytes, count, start).is_none())
+}
+
+fn qlst_segments(bytes: &[u8]) -> Option<Vec<(Segment<'_>, usize)>> {
+    let (count, start) = qlst_index(bytes)?;
+    let entries = qlst_directory(bytes, count, start)?;
+    let index = bytes.get(start..)?;
+    // The final word is opaque and has only been observed below N.
+    if word(index, 12 + count * 8)? >= count {
+        return None;
+    }
+    let mut parts = Vec::with_capacity(count);
+    for (id, item) in entries.into_iter().enumerate().skip(1) {
         let units = word(index, 4 + id * 8)?;
-        if units == 0
-            || units.checked_mul(2)? > item.len
-            || word(index, 8 + id * 8)? != id
-            || item.id != id
-        {
+        if units == 0 || units > item.len / 2 || word(index, 8 + id * 8)? != id || item.id != id {
             return None;
         }
-        let start = item.start / 2;
-        spans.push((
-            DocumentTextSourceSpan::new(start, start + units),
-            item.start + item.len,
-        ));
+        parts.push((item, units));
+    }
+    Some(parts)
+}
+
+/// Physical UTF-16 ranges in logical QLST order. One body part may occupy
+/// several ranges in any physical order. No range includes a local style
+/// trailer or padding. Do not scan either half of a split token in isolation.
+pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSpan>> {
+    let parts = qlst_segments(bytes)?;
+    let mut spans: Vec<DocumentTextSourceSpan> = Vec::with_capacity(parts.len());
+    for (item, mut units) in parts {
+        let first = spans.len();
+        for block in item.blocks() {
+            if units == 0 {
+                break;
+            }
+            let start = (START + block * BLOCK) / 2;
+            let take = units.min(BLOCK / 2);
+            // Coalesce adjacent blocks only inside this logical part.
+            if spans.len() > first && spans.last()?.unit_end() == start {
+                let previous = spans.last_mut()?;
+                *previous = DocumentTextSourceSpan::new(previous.unit_start(), start + take);
+            } else {
+                spans.push(DocumentTextSourceSpan::new(start, start + take));
+            }
+            units -= take;
+        }
     }
     Some(spans)
+}
+
+// Resolving style offsets requires complete, ordered, physical parts including
+// their tails. Never use the first fragment to address a disjoint style run.
+pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, usize)>> {
+    let parts = qlst_segments(bytes)?;
+    if !parts.is_sorted_by_key(|(part, _)| part.start) {
+        return None;
+    }
+    parts
+        .into_iter()
+        .map(|(part, units)| {
+            let start = part.start / 2;
+            part.contiguous().then(|| {
+                (
+                    DocumentTextSourceSpan::new(start, start + units),
+                    part.start + part.len,
+                )
+            })
+        })
+        .collect()
 }
 
 /// Frame IDs and bounded TextV.01 bodies in the contiguous LayoutBoxText
@@ -266,7 +313,7 @@ mod tests {
         indexed(&[a, b], 0)
     }
 
-    /// One storage block for each part, then the index in as many as it needs.
+    /// Synthetic parts with a false text marker in every local style tail.
     fn indexed(parts: &[&[u16]], last: u32) -> Vec<u8> {
         let count = parts.len() as u32;
         let mut index = vec![count];
@@ -274,30 +321,38 @@ mod tests {
         index.push(last);
         let index_len = 8 + 4 * index.len();
         let index_blocks = index_len.div_ceil(BLOCK) as u32;
+        let blocks = |w: &[u16]| (2 * w.len() + 6).div_ceil(BLOCK) as u32;
+        let body_blocks: u32 = parts.iter().map(|w| blocks(w)).sum();
 
         let mut data = b"SsmgV.01".to_vec();
-        for v in [count + 1, BLOCK as u32, count + index_blocks] {
+        for v in [count + 1, BLOCK as u32, body_blocks + index_blocks] {
             data.extend(v.to_be_bytes());
         }
         for w in parts {
-            let next = data.len() + BLOCK;
+            let next = data.len() + blocks(w) as usize * BLOCK;
             data.extend(w.iter().chain(&[0, 31, 88]).flat_map(|u| u.to_be_bytes()));
             assert!(data.len() <= next);
             data.resize(next, 0);
         }
         data.extend(b"QLSTV.01");
         data.extend(index.iter().flat_map(|v| v.to_be_bytes()));
-        data.resize(START + (count + index_blocks) as usize * BLOCK, 0);
+        data.resize(START + (body_blocks + index_blocks) as usize * BLOCK, 0);
 
         let mut directory = vec![0, 0, index_len as u32, index_blocks, index_blocks];
-        directory.extend(count..count + index_blocks);
+        directory.extend(body_blocks..body_blocks + index_blocks);
+        let mut first = 0;
         for (id, w) in (1..).zip(parts) {
-            directory.extend([id, 0, 2 * w.len() as u32 + 6, 1, 1, id - 1]);
+            let n = blocks(w);
+            directory.extend([id, 0, 2 * w.len() as u32 + 6, n, n]);
+            directory.extend(first..first + n);
+            first += n;
         }
         directory.push(0);
         data.extend(directory.iter().flat_map(|v| v.to_be_bytes()));
         data
     }
+
+    mod fragments;
 
     #[test]
     fn index_of_one_or_more_blocks_gives_every_part_in_order() {

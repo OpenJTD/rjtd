@@ -472,15 +472,28 @@ reference PDF order. It remains a control in the map. This does not assign a
 break type or alter the boundaries of framed class `0x0010` records.
 
 Some older `SsmgV.01` streams place a `QLSTV.01` index at ID zero after
-multiple body blocks. Use its UTF-16 lengths only when the terminal directory
-accounts for every 256-byte block exactly once in contiguous allocations and
-the IDs and lengths agree. The scanner reads the body in logical order,
-skipping local style tails and padding. It maps each visible range back
-to its physical UTF-16 offsets. A boundary can split a record or the
-metadata around a ruby value. A split record remains opaque because it
-has no single physical span. A boundary inside a surrogate pair or a
-delimited inline value disqualifies the indexed scan. Page layout
-separately checks row ends, table grids and page ranges.
+multiple body parts. Use its UTF-16 lengths only when the terminal directory
+accounts for every 256-byte storage block exactly once and the IDs and
+lengths agree. The index itself must occupy contiguous blocks at the end.
+Read each body part in its declared block order, excluding local style tails
+and padding. If the header and terminal index agree but the allocation is
+incomplete, overlapping or out of bounds, the document reader reports an
+error. A marker inside an untrusted block cannot establish visible text.
+
+The scanner reads a split surrogate pair or delimited inline value as one
+token. `DocumentTextMap::logical_entries` retains the ordered physical
+ranges. The single-range map and source patcher cannot represent these
+tokens. Split metadata frames remain opaque. Style resolution still requires
+ordered, contiguous parts with valid tails. Layout profiles that rely on
+increasing physical offsets decline interleaved allocations.
+
+Independent synthetic checks for [#31](https://github.com/OpenJTD/rjtd/issues/31),
+[#32](https://github.com/OpenJTD/rjtd/issues/32) and
+[#33](https://github.com/OpenJTD/rjtd/issues/33) move the boundary through
+a ruby pair and a supplementary character, then permute storage blocks.
+They verify logical text and physical byte ranges. The original private
+documents were unavailable for comparison. Line and page breaks and the
+placement of ruby across lines remain separate rendering questions.
 
 Long documents saved by Ichitaro 2026 use the same layout. An index of up to 30
 body blocks fits in one storage block; a longer one spans several contiguous
