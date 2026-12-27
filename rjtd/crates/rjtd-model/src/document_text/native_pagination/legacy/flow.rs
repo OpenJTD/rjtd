@@ -112,7 +112,16 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     }
     let mut pages = vec![];
     let mut anchors = Vec::new();
-    let offsets = metrics::row_offsets(doc, sheet, &rows, &marks, &starts)?;
+    let grid = indexed
+        .then(|| metrics::indexed_grid(doc, sheet, &rows, &marks, &starts))
+        .flatten();
+    let (offsets, rules) = match grid {
+        Some((offsets, rules)) => (offsets, Some(rules)),
+        None => (
+            metrics::row_offsets(doc, sheet, &rows, &marks, &starts)?,
+            None,
+        ),
+    };
     let width = sheet.column_width()?;
     for (j, &start) in starts.iter().enumerate() {
         let column = j % sheet.columns;
@@ -170,7 +179,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         return None;
     }
     Some(RecordedPages {
-        rules: None,
+        rules,
         boxes,
         pictures,
         layout: sheet.layout,

@@ -284,6 +284,37 @@ fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
         .flatten()
         .map(PageTextLine::text)
         .collect::<String>();
+    for (page, count) in [
+        163, 161, 157, 161, 161, 161, 161, 161, 161, 161, 161, 164, 162,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lines = core.recorded_rule_borders(page + 1).unwrap();
+        assert_eq!(lines.len(), count);
+        assert!(lines.iter().all(|s| s.visible && s.reference_backed));
+        let bottom = lines
+            .iter()
+            .filter(|s| s.direction == "right")
+            .map(|s| s.points[1])
+            .reduce(f32::max)
+            .unwrap();
+        let last = match page {
+            0 => 21458,
+            2 => 21399,
+            _ => 21528,
+        };
+        assert_eq!(bottom, hundredth_millimeters_to_css_px(2312 + last));
+        let dashed = lines.iter().filter(|s| s.dashed).count();
+        assert_eq!(
+            dashed,
+            match page {
+                11 => 3,
+                12 => 1,
+                _ => 0,
+            }
+        );
+    }
     assert_eq!(visible(&rendered), body);
     assert!(matches!(
         DocumentCore::from_document_with_limits(
@@ -296,6 +327,7 @@ fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
         })
     ));
     core.insert_text(0, 0, 0, "A").unwrap();
+    assert!(core.recorded_rule_borders(1).is_none());
     assert!(
         core.pages
             .iter()

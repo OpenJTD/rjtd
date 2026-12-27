@@ -12,8 +12,11 @@ pub(crate) fn document_text_style_resolver(
         .iter()
         .find(|stream| stream.name() == "/DocumentText")?
         .bytes();
-    if !bytes.starts_with(b"SsmgV.01") || bytes.get(20..28) != Some(b"TextV.01".as_slice()) {
+    if !bytes.starts_with(b"SsmgV.01") {
         return None;
+    }
+    if bytes.get(20..28) != Some(b"TextV.01".as_slice()) {
+        return DocumentTextStyleResolver::from_qlst_bytes(bytes);
     }
     Some(DocumentTextStyleResolver::from_document_text_bytes(bytes))
 }

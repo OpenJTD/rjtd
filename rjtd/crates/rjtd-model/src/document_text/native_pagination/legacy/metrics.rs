@@ -42,6 +42,83 @@ fn endpoint(
     })
 }
 
+// The indexed grid can contain taller title lines. Treat the height as a
+// candidate only when every page independently reaches its saved last row.
+// Unknown scales or incomplete styles leave the ordinary page plan intact.
+pub(super) fn indexed_grid(
+    doc: &Document,
+    sheet: &Sheet,
+    rows: &[Row],
+    marks: &[PageMarkRecordHeader],
+    starts: &[usize],
+) -> Option<(Vec<RowOffset>, borders::SheetRules)> {
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::{U8, U16};
+    let resolver = crate::document_text_text_style::document_text_style_resolver(doc)?;
+    let flow = doc.document_text_flow()?;
+    let mut offsets = Vec::with_capacity(rows.len());
+    let mut rules = borders::SheetRules {
+        rows: Vec::with_capacity(rows.len()),
+        gap: sheet.pitch.checked_sub(u32::from(sheet.font))?,
+        profile: borders::RecordedRuleProfile::Indexed,
+    };
+    for (page, &start) in starts.iter().enumerate() {
+        let stop = starts.get(page + 1).copied().unwrap_or(rows.len());
+        let saved = endpoint(doc, sheet, marks, page)?;
+        if marks[page].line_end as usize != stop - 1 || saved.first_font != sheet.font {
+            return None;
+        }
+        let mut y = 0_u32;
+        for row in rows.get(start..stop)? {
+            let mut height = sheet.font;
+            let mut header = None;
+            for event in flow.events_overlapping(row.unit_start..row.unit_end) {
+                if event.table_row_header_fields(0).is_some() {
+                    header = Some(event.unit_start());
+                }
+                if event.kind() != DocumentTextFlowKind::Text {
+                    continue;
+                }
+                for unit in event.unit_start()..event.unit_end() {
+                    let value = |key| resolver.uniform_optional_value_in_range(unit, unit + 1, key);
+                    let em = match value(2)? {
+                        None | Some(U16(0)) => sheet.font,
+                        Some(U16(n @ 1..=0xfffc)) => n,
+                        _ => return None,
+                    };
+                    let scaled = match value(5)? {
+                        None | Some(U8(0 | 100)) => em,
+                        Some(U8(200)) => em.checked_mul(2)?,
+                        _ => return None,
+                    };
+                    height = height.max(scaled);
+                }
+            }
+            if y.checked_add(u32::from(height))? > sheet.body_height {
+                return None;
+            }
+            offsets.push(RowOffset {
+                anchor: y,
+                text: y,
+                font: None,
+            });
+            rules.rows.push(borders::RuleRow {
+                page: page + 1,
+                start: header?,
+                end: row.unit_end,
+                left: sheet.left,
+                top: sheet.top.checked_add(y)?,
+                width: sheet.body_width,
+                height,
+            });
+            y = y.checked_add(u32::from(height) + rules.gap)?;
+        }
+        if offsets.last()?.text != saved.last_top {
+            return None;
+        }
+    }
+    Some((offsets, rules))
+}
+
 pub(super) fn row_offsets(
     doc: &Document,
     sheet: &Sheet,

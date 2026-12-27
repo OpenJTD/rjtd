@@ -65,9 +65,12 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let styles = spacing::PanelStyles::read(doc, sheet);
     let mut rules = (sheet.columns == 1 || styles.is_some()).then(|| borders::SheetRules {
         rows: Vec::new(),
-        compact: sheet.columns == 1,
-        font: sheet.font,
-        pitch: sheet.pitch,
+        profile: if sheet.columns == 1 {
+            borders::RecordedRuleProfile::Compact
+        } else {
+            borders::RecordedRuleProfile::Landscape
+        },
+        gap: sheet.pitch - u32::from(sheet.font),
     });
     let mut top = 0u32;
     let mut style = None;
@@ -105,6 +108,8 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         if in_table && let Some(rules) = &mut rules {
             let width = sheet.column_width()?;
             rules.rows.push(borders::RuleRow {
+                page: 1,
+                height: sheet.font,
                 start: interval.unit_start,
                 end: interval.unit_end,
                 left: sheet.left + column as u32 * (width + sheet.gap),

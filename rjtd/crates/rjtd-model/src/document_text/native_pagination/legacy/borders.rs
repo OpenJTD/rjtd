@@ -1,11 +1,14 @@
 //! Older sheets encode a bottom border separately from the mid-line rule.
 //! Its path and every open cell must agree with independent 0030 records.
 use super::*;
+pub(super) use crate::table_grid::RecordedRuleProfile;
 use crate::table_grid::{NativeRuleBorderSegment, recorded_rule_border_segment};
 use rjtd_core::document_text::DocumentTextStyleResolver;
 
 #[derive(Debug, Clone)]
 pub(super) struct RuleRow {
+    pub(super) page: usize,
+    pub(super) height: u16,
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) left: u32,
@@ -16,9 +19,8 @@ pub(super) struct RuleRow {
 #[derive(Debug, Clone)]
 pub(super) struct SheetRules {
     pub(super) rows: Vec<RuleRow>,
-    pub(super) compact: bool,
-    pub(super) font: u16,
-    pub(super) pitch: u32,
+    pub(super) profile: RecordedRuleProfile,
+    pub(super) gap: u32,
 }
 
 impl DocumentCore {
@@ -27,17 +29,19 @@ impl DocumentCore {
         page: usize,
     ) -> Option<Vec<NativeRuleBorderSegment>> {
         let rules = self.recorded_layout.as_ref()?.rules.as_ref()?;
-        if page != 1 {
-            return None;
-        }
         let resolver =
             crate::document_text_text_style::document_text_style_resolver(&self.document)?;
         let flow = self.document.document_text_flow()?;
         let mut segments = Vec::new();
-        for row in &rules.rows {
-            rules.append(row, flow, &resolver, &mut segments)?;
+        let start = rules.rows.partition_point(|row| row.page < page);
+        let mut vertical = Vec::new();
+        for row in rules.rows[start..]
+            .iter()
+            .take_while(|row| row.page == page)
+        {
+            rules.append(row, flow, &resolver, &mut segments, &mut vertical)?;
         }
-        Some(segments)
+        (vertical.is_empty() && !segments.is_empty()).then_some(segments)
     }
 }
 
@@ -48,6 +52,7 @@ impl SheetRules {
         flow: &DocumentTextFlow,
         resolver: &DocumentTextStyleResolver,
         out: &mut Vec<NativeRuleBorderSegment>,
+        vertical: &mut Vec<u32>,
     ) -> Option<()> {
         let record = flow.record_at(row.start)?;
         let [extent, 0, inset, pairs @ ..] = record.table_row_header_fields(0)? else {
@@ -63,40 +68,94 @@ impl SheetRules {
                 row.left + (u64::from(row.width) * u64::from(unit) / u64::from(grid)) as u32,
             )
         };
-        let top = row
-            .top
-            .checked_sub((self.pitch - u32::from(self.font)) / 2)?;
-        let [y0, y, y1] =
-            [top, top + self.pitch / 2, top + self.pitch].map(hundredth_millimeters_to_css_px);
-        walk(*extent, *inset, pairs, cells, |i, state, at, end| {
-            let source = row.start + 9 + i * 2;
-            let left = x(at);
-            for (property, direction, points) in [
-                (1, "up", [left, y0, left, y]),
-                (2, "down", [left, y, left, y1]),
-                (8, "bottom", [left, y1, x(end), y1]),
-            ] {
-                if state & u16::from(property) != 0 {
-                    out.push(recorded_rule_border_segment(
-                        resolver,
-                        source,
-                        property,
-                        direction,
-                        points,
-                        self.compact,
-                    )?);
+        let indexed = self.profile == RecordedRuleProfile::Indexed;
+        let top = row.top.checked_sub(self.gap / 2)?;
+        let pitch = u32::from(row.height) + self.gap;
+        let [y0, y, y1] = [top, top + pitch / 2, top + pitch].map(hundredth_millimeters_to_css_px);
+        let mut up = Vec::new();
+        let mut down = Vec::new();
+        let mut corner = None;
+        walk(
+            *extent,
+            *inset,
+            pairs,
+            cells,
+            indexed,
+            |i, state, at, end| {
+                let source = row.start + 9 + i * 2;
+                if indexed {
+                    if state & 1 != 0 {
+                        up.push(at);
+                    }
+                    if state & 2 != 0 {
+                        down.push(at);
+                    }
+                    // A marked left/right pair must agree with both
+                    // vertical legs. Only straight centerlines are drawn.
+                    use rjtd_core::document_text::DocumentTextStyleTypedValue::U8;
+                    match state >> 8 {
+                        1 => {
+                            let side = (state & 3) as u8;
+                            if corner.replace(side).is_some()
+                                || resolver.uniform_value_in_range(source, source + 1, 9)
+                                    != Some(U8(side))
+                            {
+                                return None;
+                            }
+                        }
+                        2 => {
+                            let side = corner.take()?;
+                            if pairs.get(2 * i + 2)? != &(0x10 | u16::from(side))
+                                || resolver.uniform_value_in_range(source, source + 1, 10)
+                                    != Some(U8(side))
+                            {
+                                return None;
+                            }
+                        }
+                        _ if corner.is_some() && state != 0x14 => return None,
+                        _ => {}
+                    }
                 }
+                let left = x(at);
+                for (bit, property, direction, points) in [
+                    (1, 1, "up", [left, y0, left, y]),
+                    (2, 2, "down", [left, y, left, y1]),
+                    (4, 3, "right", [left, y, x(end), y]),
+                    (8, 8, "bottom", [left, y1, x(end), y1]),
+                ] {
+                    if state & bit != 0 {
+                        out.push(recorded_rule_border_segment(
+                            resolver,
+                            source,
+                            property,
+                            direction,
+                            points,
+                            self.profile,
+                        )?);
+                    }
+                }
+                Some(())
+            },
+        )?;
+        if indexed {
+            if corner.is_some() || up != *vertical {
+                return None;
             }
-            Some(())
-        })
+            *vertical = down;
+        }
+        Some(())
     }
 }
 
+// A mid-line horizontal run reserves its entire length. Its final
+// half-strip can overlap the next joint. Bottom rules leave cells open.
+// A gap in a mid-line rule (e.g. for a page number) must own a real cell.
 fn walk(
     grid: u16,
     inset: u16,
     pairs: &[u16],
     mut cells: impl Iterator<Item = (u16, u16)>,
+    indexed: bool,
     mut emit: impl FnMut(usize, u16, u32, u32) -> Option<()>,
 ) -> Option<()> {
     let (pairs, tail) = pairs.as_chunks::<2>();
@@ -105,26 +164,33 @@ fn walk(
     }
     let mut position = inset.checked_add(1)?;
     let mut next_cell = 0;
+    let mut horizontal = false;
     for (i, &[state, count]) in pairs.iter().enumerate() {
         let end = position.checked_add(count)?.checked_add(1)?;
         if end > grid {
             return None;
         }
-        match state {
-            0 | 8 => {}
-            0x13 | 0x1b | 0x23 | 0x2b if count == 0 => {
-                let half = state >> 4;
-                let left = position.checked_sub(half)?;
-                if left < next_cell || left > next_cell && cells.next()? != (next_cell, left) {
-                    return None;
-                }
-                next_cell = position.checked_add(half)?;
-                if next_cell > grid {
-                    return None;
-                }
-            }
+        let half = match (indexed, state) {
+            (_, 0 | 8) => 0,
+            (false, 0x13 | 0x1b | 0x23 | 0x2b) if count == 0 => state >> 4,
+            (true, 0x11..=0x13 | 0x15 | 0x16 | 0x115 | 0x116 | 0x214) if count == 0 => 1,
+            (true, 0x14) => 1,
             _ => return None,
+        };
+        if half != 0 {
+            let left = position.checked_sub(half)?;
+            if left < next_cell && !horizontal
+                || left > next_cell && cells.next()? != (next_cell, left)
+            {
+                return None;
+            }
+            let limit = if state & 4 != 0 { end } else { position };
+            next_cell = limit.checked_add(half)?;
+            if next_cell > grid {
+                return None;
+            }
         }
+        horizontal = state & 4 != 0;
         emit(i, state, u32::from(position), u32::from(end))?;
         position = end;
     }
@@ -141,10 +207,17 @@ fn walk(
 fn recorded_rules_cross_check_cell_widths_and_terminal_position() {
     let walk_row = |grid, pairs: &[u16], cells: &[(u16, u16)]| {
         let mut spans = Vec::new();
-        walk(grid, 0, pairs, cells.iter().copied(), |_, s, a, b| {
-            spans.push((s, a, b));
-            Some(())
-        })?;
+        walk(
+            grid,
+            0,
+            pairs,
+            cells.iter().copied(),
+            false,
+            |_, s, a, b| {
+                spans.push((s, a, b));
+                Some(())
+            },
+        )?;
         Some(spans)
     };
     let pairs = [0x1b, 0, 8, 4, 0x13, 0];
@@ -161,4 +234,23 @@ fn recorded_rules_cross_check_cell_widths_and_terminal_position() {
     assert!(walk_row(8, &[0x1b, 0, 8, 4, 0x13], &cells).is_none());
     assert!(walk_row(8, &[8, u16::MAX], &cells).is_none());
     assert!(walk_row(8, &[8, 5, 0, 0], &[(0, 8)]).is_some());
+}
+
+#[test]
+fn recorded_indexed_rules_require_a_cell_at_every_opening() {
+    let check = |pairs: &[u16], cells: &[(u16, u16)]| {
+        walk(16, 2, pairs, cells.iter().copied(), true, |_, _, _, _| {
+            Some(())
+        })
+    };
+    let top = [0x16, 0, 0x14, 7, 0x12, 0, 0, 2];
+    let bottom = [0x15, 0, 0x14, 1, 0, 3, 0x14, 1, 0x11, 0, 0, 2];
+    let plain = [(0, 2), (13, 16)];
+    let footer = [(0, 2), (7, 9), (13, 16)];
+    assert!(check(&top, &plain).is_some());
+    assert!(check(&bottom, &footer).is_some());
+    assert!(check(&top, &footer).is_none());
+    assert!(check(&bottom, &plain).is_none());
+    assert!(check(&bottom, &[(0, 2), (7, 10), (13, 16)]).is_none());
+    assert!(check(&[0x16, 0, 0x114, 7, 0x12, 0, 0, 2], &plain).is_none());
 }
