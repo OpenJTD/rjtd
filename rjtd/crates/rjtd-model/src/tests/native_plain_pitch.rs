@@ -111,6 +111,16 @@ fn explicit_fullwidth_origins_require_a_matching_saved_grid() {
     }
 }
 
+pub(super) fn ruby_pair(reading: &str) -> Vec<u16> {
+    let mut units = Vec::new();
+    for (kind, selector, text) in [(0, 3, "漢字"), (1, 0x82, reading)] {
+        units.extend([0x1c, 1, 7, 0, kind, selector, 0x1d]);
+        units.extend(text.encode_utf16());
+        units.extend([0x1e, 5, 0, 1, 0x1f]);
+    }
+    units
+}
+
 #[test]
 fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
     for (reading, deltas, lengths) in [
@@ -123,11 +133,7 @@ fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
     ] {
         let mut units = vec![0x3042; 37];
         units.extend([0x1c, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 0x1f]);
-        for (kind, selector, text) in [(0, 3, "漢字"), (1, 0x82, reading)] {
-            units.extend([0x1c, 1, 7, 0, kind, selector, 0x1d]);
-            units.extend(text.encode_utf16());
-            units.extend([0x1e, 5, 0, 1, 0x1f]);
-        }
+        units.extend(ruby_pair(reading));
         units.extend([0x3044; 42]);
         let doc = saved_rows(units.clone(), false, &deltas, [0xff, 592]);
         let layout = page_layout_with_source_margins(&doc, page_layout_from_document(&doc));
@@ -169,6 +175,113 @@ fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
         let doc = saved_rows(units, true, &deltas, [0xff, 592]);
         assert!(native_page_line_plan(&doc, layout, WritingMode::VerticalRl).is_none());
     }
+}
+
+#[test]
+fn wrapped_ruby_keeps_the_reading_once_and_the_saved_type_size() {
+    let control = document(&[], false);
+    let layout = page_layout_with_source_margins(&control, page_layout_from_document(&control));
+    let width = layout.wrap_columns(WritingMode::Horizontal) / 2;
+    for (prefix, expected) in [
+        (width - 2, &["よみがなを"][..]),
+        (width - 1, &["よみ", "がなを"]),
+    ] {
+        let mut units = vec![0x3042; prefix];
+        units.extend(ruby_pair("よみがなを"));
+        let core = DocumentCore::from_document(saved_rows(units, false, &[(1, 3)], [0xff, 592]));
+        let lines = core.page_text_lines(0).unwrap();
+        assert_eq!(lines.len(), expected.len());
+        for (line, reading) in lines.iter().zip(expected) {
+            let fragments = page_text_line_fragments(&core.document, line);
+            let found = fragments
+                .iter()
+                .filter_map(|f| f.ruby_annotation.as_ref())
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(found, [*reading]);
+        }
+        assert_eq!(
+            lines.iter().map(PageTextLine::text).collect::<String>(),
+            format!("{}漢字", "あ".repeat(prefix))
+        );
+        let svg = core.render_page_svg(0).unwrap();
+        let layer = core.get_page_layer_tree(0).unwrap();
+        assert_eq!(svg.matches("class=\"rjtd-ruby\"").count(), expected.len());
+        assert_eq!(layer.matches("\"rubyText\"").count(), expected.len());
+        for reading in expected {
+            assert_eq!(svg.matches(&format!(">{reading}</text>")).count(), 1);
+            assert!(layer.contains(&format!("\"rubyText\":\"{reading}\"")));
+        }
+        assert!(layer.contains("\"fontSize\":13.984"));
+        assert!(layer.contains("\"rubyGeometryDecoded\":false"));
+    }
+}
+
+#[test]
+fn split_ruby_preserves_scalar_spans_below_position_and_attached_marks() {
+    let mut ruby = RubyAnnotation::new(
+        "字𠮷語",
+        "か\u{3099}きく",
+        0x890,
+        UnknownObject::new(UnknownRecordKind::new(Some(0x1d)), vec![]),
+    );
+    ruby.base_source_span = Some(TextSourceSpan::new(20, 28, 10, 14));
+    let paragraph = Paragraph::new(vec![Inline::Ruby(ruby)], None);
+    for (i, (text, units, reading)) in [
+        ("字", 10..11, "か\u{3099}"),
+        ("𠮷", 11..13, "き"),
+        ("語", 13..14, "く"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pieces = paragraph_line_fragments(&paragraph, 0, i, i + 1);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].text, text);
+        let span = pieces[0].source_span.as_ref().unwrap();
+        assert_eq!(span.unit_start()..span.unit_end(), units);
+        let annotation = pieces[0].ruby_annotation.as_ref().unwrap();
+        assert_eq!(annotation.text, reading);
+        assert!(annotation.below);
+        assert_eq!(annotation.selector, 0x890);
+    }
+}
+
+#[test]
+fn short_ruby_crossing_a_page_is_neither_duplicated_nor_drawn_empty() {
+    let layout = PageLayout::default();
+    let count = layout.wrap_columns(WritingMode::Horizontal) / 2
+        * layout.lines_per_page(WritingMode::Horizontal);
+    let ruby = RubyAnnotation::new(
+        "上下",
+        "う",
+        0x80,
+        UnknownObject::new(UnknownRecordKind::new(Some(0x1d)), vec![]),
+    );
+    let paragraph = Paragraph::new(
+        vec![
+            Inline::Text(TextRun::new("あ".repeat(count - 1), None)),
+            Inline::Ruby(ruby),
+        ],
+        None,
+    );
+    let core = DocumentCore::from_document(Document::new(
+        Metadata::default(),
+        vec![Block::Paragraph(paragraph)],
+    ));
+    assert!(
+        core.page_text_lines(0)
+            .unwrap()
+            .last()
+            .unwrap()
+            .text()
+            .ends_with('上')
+    );
+    assert_eq!(core.page_text_lines(1).unwrap()[0].text(), "下");
+    let first = core.render_page_svg(0).unwrap();
+    let second = core.render_page_svg(1).unwrap();
+    assert!(!first.contains("class=\"rjtd-ruby\""));
+    assert_eq!(second.matches(">う</text>").count(), 1);
 }
 
 #[test]
