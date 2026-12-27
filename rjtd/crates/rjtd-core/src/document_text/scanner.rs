@@ -1,9 +1,78 @@
 use super::*;
 
-/// One traversal for plain text, source mapping and record inventory. Indices
+/// Shared scanner for plain text, source mapping and record inventory. Indices
 /// passed to the sinks are absolute UTF-16 word offsets. The local slice keeps
 /// inline lookbehind and lookahead inside the same content segment.
 pub(super) fn scan(
+    data: &[u8],
+    range: Option<std::ops::Range<usize>>,
+    mut emit: impl FnMut(usize, usize, DocumentTextElement),
+    mut record: impl FnMut(DocumentTextRecord),
+) {
+    if range.is_none()
+        && let Some(spans) = document_text_qlst_spans(data)
+        && plain_text_seams(data, &spans)
+    {
+        for span in spans {
+            scan_range(
+                data,
+                Some(span.unit_start()..span.unit_end()),
+                &mut emit,
+                &mut record,
+            );
+        }
+        return;
+    }
+    scan_range(data, range, emit, record);
+}
+
+// The current map can represent two adjacent text runs at distinct source
+// offsets. A split frame, cache or scalar cannot be represented by one span.
+// Require every seam to be inside visible text in a single bounded traversal.
+pub(super) fn plain_text_seams(data: &[u8], spans: &[DocumentTextSourceSpan]) -> bool {
+    // Cheaply rule out seams touching controls before allocating a joined
+    // validation buffer. Most segmented records in the corpus split here.
+    if spans.windows(2).any(|pair| {
+        let end = pair[0].byte_end();
+        let start = pair[1].byte_start();
+        [end - 2, start]
+            .iter()
+            .any(|&i| is_control_boundary(u16::from_be_bytes([data[i], data[i + 1]])))
+    }) {
+        return false;
+    }
+    let mut logical = Vec::new();
+    let mut seams = Vec::new();
+    for span in spans {
+        if !logical.is_empty() {
+            seams.push(logical.len() / 2);
+        }
+        logical.extend_from_slice(&data[span.byte_start()..span.byte_end()]);
+    }
+    let mut next = 0;
+    scan_range(
+        &logical,
+        Some(0..logical.len() / 2),
+        |start, end, element| {
+            if !matches!(element, DocumentTextElement::TextRun(_)) {
+                return;
+            }
+            while let Some(&at) = seams.get(next) {
+                if !(start < at && at < end)
+                    || (0xdc00..=0xdfff)
+                        .contains(&u16::from_be_bytes([logical[at * 2], logical[at * 2 + 1]]))
+                {
+                    break;
+                }
+                next += 1;
+            }
+        },
+        |_| {},
+    );
+    next == seams.len()
+}
+
+fn scan_range(
     data: &[u8],
     range: Option<std::ops::Range<usize>>,
     mut emit: impl FnMut(usize, usize, DocumentTextElement),

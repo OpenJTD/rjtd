@@ -1,0 +1,288 @@
+//! Indexed, physically contiguous payloads in older SsmgV.01 streams.
+//! Each extent excludes the local style tail and storage padding.
+use super::{DOCUMENT_TEXT_MAGIC, DocumentTextSourceSpan};
+
+const BLOCK: usize = 256;
+const START: usize = 20;
+
+fn word(bytes: &[u8], offset: usize) -> Option<usize> {
+    let field = bytes.get(offset..)?.first_chunk::<4>()?;
+    usize::try_from(u32::from_be_bytes(*field)).ok()
+}
+
+struct Segment {
+    id: usize,
+    start: usize,
+    len: usize,
+}
+
+// These profiles have a complete directory after fixed-size data blocks.
+// All allocated blocks must be accounted for exactly once. Fragmented
+// allocations and alternate directory layouts are not handled here.
+fn directory(bytes: &[u8], limit: usize) -> Option<Vec<Segment>> {
+    if !bytes.starts_with(DOCUMENT_TEXT_MAGIC) || word(bytes, 12)? != BLOCK {
+        return None;
+    }
+    let count = word(bytes, 8)?;
+    let blocks = word(bytes, 16)?;
+    let table = START.checked_add(blocks.checked_mul(BLOCK)?)?;
+    let mut directory = bytes.get(table..)?;
+    if count == 0 || count > limit || count > directory.len() / 20 {
+        return None;
+    }
+    let mut entries: Vec<Segment> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = word(directory, 0)?;
+        let len = word(directory, 8)?;
+        let allocated = word(directory, 12)?;
+        if entries.last().is_some_and(|e| e.id >= id)
+            || word(directory, 4)? != 0
+            || allocated != len.div_ceil(BLOCK)
+            || word(directory, 16)? != allocated
+            || allocated > blocks
+        {
+            return None;
+        }
+        let indices = directory.get(20..)?.get(..allocated * 4)?;
+        let first = if allocated == 0 { 0 } else { word(indices, 0)? };
+        if first > blocks - allocated
+            || indices
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, entry)| u32::from_be_bytes(*entry) as usize != first + i)
+        {
+            return None;
+        }
+        entries.push(Segment {
+            id,
+            start: START + first * BLOCK,
+            len,
+        });
+        directory = directory.get(20 + indices.len()..)?;
+    }
+    let mut physical: Vec<_> = entries.iter().filter(|e| e.len > 0).collect();
+    physical.sort_unstable_by_key(|e| e.start);
+    let mut next = START;
+    for e in physical {
+        if e.start != next {
+            return None;
+        }
+        next += e.len.div_ceil(BLOCK) * BLOCK;
+    }
+    (next == table && directory == [0; 4]).then_some(entries)
+}
+
+/// Read the observed QLST directory without treating a byte signature in body
+/// text as a directory. The returned ranges are physical UTF-16 offsets.
+/// A record may straddle two ranges. Callers must not interpret either half
+/// as an independent record.
+pub fn document_text_qlst_spans(bytes: &[u8]) -> Option<Vec<DocumentTextSourceSpan>> {
+    if word(bytes, 8)? < 3 {
+        return None;
+    }
+    let entries = directory(bytes, 1 + (BLOCK - 16) / 8)?;
+    let (head, parts) = entries.split_first()?;
+    let count = parts.len();
+    let index = bytes.get(head.start..head.start + head.len)?;
+    if head.id != 0
+        || index.get(..8)? != b"QLSTV.01"
+        || word(index, 8)? != count
+        || word(index, 12 + count * 8)? != 0
+        || head.len != 16 + count * 8
+        || parts.last()?.start >= head.start
+        || parts.windows(2).any(|w| w[0].start >= w[1].start)
+    {
+        return None;
+    }
+    let mut spans = Vec::with_capacity(count);
+    for item in parts {
+        let id = spans.len() + 1;
+        let units = word(index, 4 + id * 8)?;
+        if units == 0
+            || units.checked_mul(2)? > item.len
+            || word(index, 8 + id * 8)? != id
+            || item.id != id
+        {
+            return None;
+        }
+        let start = item.start / 2;
+        spans.push(DocumentTextSourceSpan::new(start, start + units));
+    }
+    Some(spans)
+}
+
+/// Frame IDs and bounded TextV.01 bodies in the contiguous LayoutBoxText
+/// profile. A zero-length directory entry has no text payload.
+pub fn layout_box_text_spans(
+    bytes: &[u8],
+    frame_count: usize,
+) -> Option<Vec<(u16, Option<DocumentTextSourceSpan>)>> {
+    let entries = directory(bytes, frame_count.min(usize::from(u16::MAX)))?;
+    if entries.len() != frame_count {
+        return None;
+    }
+    entries
+        .iter()
+        .map(|item| {
+            let id = u16::try_from(item.id).ok()?;
+            if item.len == 0 {
+                return Some((id, None));
+            }
+            let part = bytes.get(item.start..item.start + item.len)?;
+            if part.get(..8)? != super::TEXT_SEGMENT_NAME {
+                return None;
+            }
+            let units = word(part, 8)?;
+            if units > part.get(12..)?.len() / 2 {
+                return None;
+            }
+            let start = (item.start + 12) / 2;
+            Some((id, Some(DocumentTextSourceSpan::new(start, start + units))))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_text::{
+        extract_document_text, map_document_text, parse_document_text_row_headers,
+    };
+
+    fn segmented(a: &[u16], b: &[u16]) -> Vec<u8> {
+        let mut data = vec![0; START + 3 * BLOCK];
+        data[..8].copy_from_slice(b"SsmgV.01");
+        data[8..20].copy_from_slice(&[0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 0, 3]);
+        let index = START + 2 * BLOCK;
+        data[index..index + 8].copy_from_slice(b"QLSTV.01");
+        for (i, v) in [2, a.len() as u32, 1, b.len() as u32, 2, 0]
+            .iter()
+            .enumerate()
+        {
+            data[index + 8 + i * 4..index + 12 + i * 4].copy_from_slice(&v.to_be_bytes());
+        }
+        for (i, w) in [a, b].iter().enumerate() {
+            let mut offset = START + i * BLOCK;
+            for unit in w.iter().chain(&[0, 31, 88]) {
+                data[offset..offset + 2].copy_from_slice(&unit.to_be_bytes());
+                offset += 2;
+            }
+        }
+        for v in [
+            0u32,
+            0,
+            32,
+            1,
+            1,
+            2,
+            1,
+            0,
+            2 * a.len() as u32 + 6,
+            1,
+            1,
+            0,
+            2,
+            0,
+            2 * b.len() as u32 + 6,
+            1,
+            1,
+            1,
+            0,
+        ] {
+            data.extend(v.to_be_bytes());
+        }
+        data
+    }
+
+    #[test]
+    fn box_directory_uses_frame_ids_and_preserves_empty_entries() {
+        let table = START + 2 * BLOCK;
+        let mut bytes = vec![0; table];
+        bytes[..8].copy_from_slice(b"SsmgV.01");
+        bytes[8..20].copy_from_slice(&[0, 0, 0, 3, 0, 0, 1, 0, 0, 0, 0, 2]);
+        for offset in [START, START + BLOCK] {
+            bytes[offset..offset + 8].copy_from_slice(b"TextV.01");
+            bytes[offset + 11] = 1;
+            bytes[offset + 13] = 65;
+        }
+        // The directory lists IDs in order, but the blocks are reversed.
+        for v in [2u32, 0, 14, 1, 1, 1, 7, 0, 0, 0, 0, 9, 0, 14, 1, 1, 0, 0] {
+            bytes.extend(v.to_be_bytes());
+        }
+        assert_eq!(
+            layout_box_text_spans(&bytes, 3).unwrap(),
+            [
+                (2, Some(DocumentTextSourceSpan::new(144, 145))),
+                (7, None),
+                (9, Some(DocumentTextSourceSpan::new(16, 17))),
+            ]
+        );
+        assert!(layout_box_text_spans(&bytes, 2).is_none());
+        for (offset, value) in [
+            (START, 0),
+            (START + 11, 2),
+            (table + 23, 0),
+            (table + 27, 2),
+        ] {
+            let mut bad = bytes.clone();
+            bad[offset] = value;
+            assert!(layout_box_text_spans(&bad, 3).is_none());
+        }
+    }
+
+    #[test]
+    fn preserves_physical_offsets_across_a_split_text_run() {
+        let data = segmented(&[65, 66], &[0xd83d, 0xde00, 67]);
+        assert_eq!(extract_document_text(&data), "AB😀C");
+        let map = map_document_text(&data);
+        assert_eq!(map.entries().len(), 2);
+        assert!(map.content_span().is_none());
+        for (entry, start, text) in [(0, 10, "AB"), (1, 138, "😀C")] {
+            let item = &map.entries()[entry];
+            assert_eq!((item.unit_start(), item.text()), (start, text));
+            assert_eq!(item.unit_end(), start + text.encode_utf16().count());
+        }
+    }
+
+    #[test]
+    fn rejects_missing_or_inconsistent_directory_fields() {
+        let data = segmented(&[65], &[66]);
+        assert_eq!(document_text_qlst_spans(&data).unwrap().len(), 2);
+        for i in 0..data.len() {
+            assert!(document_text_qlst_spans(&data[..i]).is_none());
+        }
+        let table = START + 3 * BLOCK;
+        for off in [
+            8,
+            12,
+            16,
+            START + 2 * BLOCK + 8,
+            START + 2 * BLOCK + 12,
+            START + 2 * BLOCK + 24,
+            table + 20,
+            table + 32,
+            table + 44,
+            table + 68,
+            table + 72,
+        ] {
+            let mut bad = data.clone();
+            bad[off..off + 4].fill(255);
+            assert!(document_text_qlst_spans(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn split_metadata_or_surrogates_do_not_create_false_source_spans() {
+        for (left, right) in [
+            (&[65, 0xd83d][..], &[0xde00, 66][..]),
+            (&[28, 48, 12, 0, 1, 65][..], &[66, 0, 12, 0, 48, 31, 66][..]),
+        ] {
+            let bytes = segmented(left, right);
+            let spans = document_text_qlst_spans(&bytes).unwrap();
+            assert!(!super::super::scanner::plain_text_seams(&bytes, &spans));
+            assert!(parse_document_text_row_headers(&bytes).is_empty());
+        }
+    }
+}

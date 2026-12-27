@@ -464,6 +464,15 @@ line ends. Resuming there recovers 100 and 88 non-whitespace characters in
 reference PDF order. It remains a control in the map. This does not assign a
 break type or alter the boundaries of framed class `0x0010` records.
 
+Some older `SsmgV.01` streams place a `QLSTV.01` index at ID zero after
+multiple body blocks. Use its UTF-16 lengths only when the terminal directory
+accounts for every 256-byte block exactly once in contiguous allocations and
+the IDs and lengths agree. Exclude local style tails and padding. Check that
+each seam falls between scalars inside plain text before scanning the ranges
+at their original physical offsets. Splits through a record or surrogate
+pair retain the previous scan. Translating logical line positions to physical
+spans additionally requires matching row ends, table grids and page ranges.
+
 Core inline map ranges include `0x001d`/`0x001e`. Model text ranges now exclude
 those wrappers when their length equals the complete visible UTF-16 string
 plus two units; malformed or non-contiguous inline strings have no guessed

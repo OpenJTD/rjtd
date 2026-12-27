@@ -8,7 +8,7 @@ type Row = ShanaiLanLineMarkInterval;
 pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let flow = doc.document_text_flow()?;
     let runs = source_runs(doc, true)?;
-    if runs.is_empty() || flow.source_span().unit_start() != BASE_UNIT {
+    if runs.is_empty() {
         return None;
     }
     // Reject stale layout after a local edit, including deleted runs. Object
@@ -35,18 +35,23 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let line = raw_stream_bytes(doc, "/LineMark")?;
     let end = flow.source_span().unit_end();
     let mut rows = shanai_lan_line_mark_intervals(doc);
+    let indexed = flow.source_span().unit_start() != BASE_UNIT;
     let saved = rows.len();
-    let declared = LineMarkDeltas::new(line).complete_count()?;
-    let partial = rows.last()?.unit_end != end.checked_add(1)?;
-    let reset = usize::from(partial);
-    if rows.first()?.flag_word & 0x0fff != 3
-        || declared != saved + 1 + reset
-        || usize::from(read_be16_at(line, 16)?) + reset != saved
-    {
-        return None;
-    }
-    if partial {
-        recover_reset(doc, &mut rows, &marks, line, end)?;
+    let partial = !indexed && rows.last()?.unit_end != end.checked_add(1)?;
+    if indexed {
+        indexed_rows(doc, sheet, &mut rows, line)?;
+    } else {
+        let declared = LineMarkDeltas::new(line).complete_count()?;
+        let reset = usize::from(partial);
+        if rows.first()?.flag_word & 0x0fff != 3
+            || declared != saved + 1 + reset
+            || usize::from(read_be16_at(line, 16)?) + reset != saved
+        {
+            return None;
+        }
+        if partial {
+            recover_reset(doc, &mut rows, &marks, line, end)?;
+        }
     }
     let starts: Vec<_> = rows
         .iter()
@@ -105,7 +110,9 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             if row.unit_start == end {
                 continue;
             }
-            if !matches!(row.flag_word & !0x9000, 0 | 2 | 3 | 0x82) {
+            if !(matches!(row.flag_word & !0x9000, 0 | 2 | 3 | 0x82)
+                || indexed && row.flag_word == 0x802)
+            {
                 return None;
             }
             let split = sheet.columns == 2 && j == 0 && start + i + 1 == stop;
@@ -137,6 +144,79 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         layout: sheet.layout,
         pages,
     })
+}
+
+// The deltas on these grids refer to concatenated text, whereas run
+// spans address the physical stream. Skip the style tails between
+// segments without changing the physical addresses of the visible runs.
+fn indexed_rows(doc: &Document, sheet: &Sheet, rows: &mut Vec<Row>, line: &[u8]) -> Option<()> {
+    let data = raw_stream_bytes(doc, "/DocumentText")?;
+    let spans = rjtd_core::document_text::document_text_qlst_spans(data)?;
+    let flow = doc.document_text_flow()?;
+    let grid = sheet.view_grid?;
+    if sheet.columns != 1
+        || read_be16_at(line, 0)? != 0x908
+        || rows.first()?.flag_word != 3
+        || LineMarkDeltas::new(line).complete_count()? != rows.len()
+        || usize::from(read_be16_at(line, 16)?) + 1 != rows.len()
+    {
+        return None;
+    }
+    for pair in spans.windows(2) {
+        let a = pair[0].unit_end();
+        let b = pair[1].unit_start();
+        // A split frame or stale fallback text in the gap must disqualify
+        // the whole plan. The core scanner only joins plain text seams.
+        let mut events = flow.events_overlapping(a - 1..b + 1);
+        let before = events.next()?;
+        let gap = events.next()?;
+        let after = events.next()?;
+        if before.kind() != DocumentTextFlowKind::Text
+            || before.unit_end() != a
+            || gap.kind() != DocumentTextFlowKind::Opaque
+            || after.kind() != DocumentTextFlowKind::Text
+            || after.unit_start() != b
+            || events.next().is_some()
+        {
+            return None;
+        }
+    }
+    let tail = rows.pop()?;
+    let sentinel = rows.pop()?;
+    let units: usize = spans.iter().map(|s| s.unit_end() - s.unit_start()).sum();
+    if sentinel.delta() != 1
+        || sentinel.flag_word != 3
+        || sentinel.unit_start != BASE_UNIT + units
+        || tail.unit_end != BASE_UNIT + usize::from(u16::MAX)
+        || tail.flag_word != 2
+    {
+        return None;
+    }
+    let physical = |mut n: usize, is_end: bool| {
+        n = n.checked_sub(BASE_UNIT)?;
+        for span in &spans {
+            let count = span.unit_end() - span.unit_start();
+            if n < count || (is_end && n == count) {
+                return Some(span.unit_start() + n);
+            }
+            n -= count;
+        }
+        None
+    };
+    for row in rows {
+        row.unit_start = physical(row.unit_start, false)?;
+        row.unit_end = physical(row.unit_end, true)?;
+        let mut headers = flow
+            .events_overlapping(row.unit_start..row.unit_end)
+            .filter_map(|e| e.table_row_header_fields(0));
+        if headers.next()?[0] != grid
+            || headers.next().is_some()
+            || read_be16_at(data, row.unit_end * 2 - 2)? != 14
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 // A negative delta can reset the accumulated position to -1. Keep this

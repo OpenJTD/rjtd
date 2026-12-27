@@ -62,6 +62,10 @@ source span、対象 source-profile 回帰は各検証範囲で比較した。bo
 | 一般描画 | 限定 source profile と根拠保持 | 正確な native font/printer と任意 variant は未証明 |
 | 編集 | 基本本文操作と facade | 原本保持 mutation/save/reopen・一般再生成は未完成 |
 
+旧形式を含むローカルの JTD と参照 PDF 22 組について、再出力した全 39 ページの
+ページ数と MediaBox（各辺の許容差 1 pt）を確認した。対応を確認できない
+`46.pdf` は対象外。文字配置、罫線、画像の一致を示す検査ではない。
+
 現行版対照は歴史的実文書の pagination/orientation 反例を解決しない。規則/version ごとに適用を検証する。
 独立 contrast の不足は field 役割の証明を制限するが、形式に機能がないという証明ではない。
 

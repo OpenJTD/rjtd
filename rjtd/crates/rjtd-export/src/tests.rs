@@ -64,18 +64,6 @@ impl PdfMediaBox {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Copy)]
-struct LocalReferencePdfKnownDivergence {
-    expected_reference_page_count: usize,
-    expected_output_page_count: usize,
-    page_count_reason: &'static str,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-const LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE: &str =
-    "fallback-pagination-diverges-from-reference";
-
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
 struct PngRatioRegionCheck {
@@ -1421,30 +1409,17 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
             };
             let reference_page_count = pdf_page_object_count(&reference_pdf);
             let output_page_count = pdf_page_object_count(&pdf);
-            let known_divergence = local_reference_known_divergence(stem);
             if reference_page_count == 0 {
                 failures.push(format!(
                     "{}: could not derive reference PDF page count",
                     reference_pdf_path.display()
                 ));
-            } else if let Some(divergence) = known_divergence {
-                if reference_page_count != divergence.expected_reference_page_count
-                    || output_page_count != divergence.expected_output_page_count
-                {
-                    failures.push(format!(
-                            "{}: known PDF page-count divergence lock changed ({reason}); expected reference/output {expected_reference}/{expected_output}, got {reference_page_count}/{output_page_count}; refresh the rjtd-export known-divergence lock",
-                            pdf_path.display(),
-                            reason = divergence.page_count_reason,
-                            expected_reference = divergence.expected_reference_page_count,
-                            expected_output = divergence.expected_output_page_count
-                        ));
-                }
             } else if output_page_count != reference_page_count {
                 failures.push(format!(
-                        "{}: expected {reference_page_count} PDF page objects to match {}, got {output_page_count}",
-                        pdf_path.display(),
-                        reference_pdf_path.display()
-                    ));
+                    "{}: expected {reference_page_count} PDF page objects to match {}, got {output_page_count}",
+                    pdf_path.display(),
+                    reference_pdf_path.display()
+                ));
             }
 
             let reference_media_boxes = pdf_media_box_sizes(&reference_pdf);
@@ -1469,23 +1444,21 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
                     output_media_boxes.len()
                 ));
             }
-            {
-                for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
-                    let expected_media_box = reference_media_boxes
-                        .get(page_index)
-                        .copied()
-                        .unwrap_or(reference_media_box);
-                    if !output_media_box.close_to(expected_media_box) {
-                        failures.push(format!(
-                                "{}: page {} MediaBox {:.3}x{:.3} does not match trusted reference {:.3}x{:.3}",
-                                pdf_path.display(),
-                                page_index + 1,
-                                output_media_box.width,
-                                output_media_box.height,
-                                expected_media_box.width,
-                                expected_media_box.height
-                            ));
-                    }
+            for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
+                let expected_media_box = reference_media_boxes
+                    .get(page_index)
+                    .copied()
+                    .unwrap_or(reference_media_box);
+                if !output_media_box.close_to(expected_media_box) {
+                    failures.push(format!(
+                        "{}: page {} MediaBox {:.3}x{:.3} does not match trusted reference {:.3}x{:.3}",
+                        pdf_path.display(),
+                        page_index + 1,
+                        output_media_box.width,
+                        output_media_box.height,
+                        expected_media_box.width,
+                        expected_media_box.height
+                    ));
                 }
             }
         }
@@ -1627,16 +1600,6 @@ fn local_reference_pdf_page_count_is_trusted(stem: &str) -> bool {
     // essentially blank/title-like while 46.jtd contains the Ginga body text.
     // Keep it out of full-document page-count gates until the sample is replaced.
     stem != "46"
-}
-
-fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnownDivergence> {
-    (stem == "ichitaro-20030316043238-success-001-success_data-iwata_file").then_some(
-        LocalReferencePdfKnownDivergence {
-            expected_reference_page_count: 13,
-            expected_output_page_count: 24,
-            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
-        },
-    )
 }
 
 fn pdf_page_object_count(pdf: &[u8]) -> usize {

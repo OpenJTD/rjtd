@@ -80,6 +80,11 @@ or proof that ignored private-input assertions ran.
 | General rendering | Bounded source profiles and preserved evidence | Exact native font/printer metrics and arbitrary variants not proved |
 | Editing | Basic body operations and facade methods | Source-preserving mutation/save/reopen and general regeneration unfinished |
 
+Across 22 trusted local JTD and reference PDF pairs, including older
+formats, fresh exports matched the page counts and MediaBox dimensions
+(within 1 pt per axis) on all 39 pages. This excludes the unverified
+`46.pdf` pairing. These checks do not establish text, rule or image placement.
+
 Controlled latest-version results do not resolve historical real-world
 pagination/orientation counterexamples. Preserve those experiments and verify
 applicability by rule and authoring version. Lack of an isolated contrast limits

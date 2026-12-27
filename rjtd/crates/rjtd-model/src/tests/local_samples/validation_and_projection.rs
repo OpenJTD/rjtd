@@ -3,6 +3,50 @@ use crate::*;
 use std::fs;
 
 #[test]
+fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030316043238-success-001-success_data-iwata_file.jtd");
+    if !path.exists() {
+        return;
+    }
+    let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(core.page_count(), 13);
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let body = visible(&core.plain_text());
+    assert_eq!(body.chars().count(), 9871);
+    assert!(
+        core.pages
+            .iter()
+            .flatten()
+            .all(|l| l.recorded_slot.is_some())
+    );
+    let rendered = core
+        .pages
+        .iter()
+        .flatten()
+        .map(PageTextLine::text)
+        .collect::<String>();
+    assert_eq!(visible(&rendered), body);
+    assert!(matches!(
+        DocumentCore::from_document_with_limits(
+            core.document().clone(),
+            ParseLimits::DEFAULT.with_max_pages(12)
+        ),
+        Err(Error::ResourceLimit {
+            resource: "document pages",
+            ..
+        })
+    ));
+    core.insert_text(0, 0, 0, "A").unwrap();
+    assert!(
+        core.pages
+            .iter()
+            .flatten()
+            .all(|l| l.recorded_slot.is_none())
+    );
+}
+
+#[test]
 #[ignore = "requires the local source-y baseline sweep"]
 fn links_each_rendered_cell_to_its_source_without_a_second_text_run() {
     let path =

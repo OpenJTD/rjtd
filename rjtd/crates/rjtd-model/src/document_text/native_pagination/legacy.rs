@@ -203,9 +203,10 @@ pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<Recorded
     let sheet = Sheet::read(doc)?;
     let flow = doc.document_text_flow()?;
     let bytes = raw_stream_bytes(doc, "/DocumentText")?;
-    if bytes.get(20..28)? != b"TextV.01"
-        || (read_be32_at(bytes, 28)? as usize).checked_add(16)? != flow.source_span().unit_end()
-    {
+    if bytes.get(20..28)? != b"TextV.01" {
+        return flow::project(doc, &sheet);
+    }
+    if (read_be32_at(bytes, 28)? as usize).checked_add(16)? != flow.source_span().unit_end() {
         return None;
     }
     let has_grid = flow
