@@ -457,7 +457,7 @@ pub(super) fn page_layer_projection_json(
         }
     }
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
-    core.push_recorded_connectors_layer(&mut layers, page_num as usize + 1);
+    core.push_recorded_figures_layer(&mut layers, page_num as usize + 1);
     let page_frame_projection =
         rendered_page_frames(core, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()

@@ -292,6 +292,22 @@ fn recorded_figure_lines_follow_their_own_frame_storages_when_available() {
             )));
         }
         if name.ends_with("-kazoku_ryoko.jtd") {
+            assert_eq!(svg.matches("rjtd-recorded-outline").count(), 3);
+            assert_eq!(layer.matches("recordedFrameOutline").count(), 3);
+            for id in [6, 7] {
+                let key = format!(r#"class="rjtd-recorded-outline" data-frame-id="{id}""#);
+                let tag = svg.split_once(&key).unwrap().1.split_once('>').unwrap().0;
+                assert!(tag.contains(r##"fill="#ff0000""##));
+            }
+            let ringed = svg
+                .split_once(r#"class="rjtd-recorded-outline" data-frame-id="1""#)
+                .unwrap()
+                .1
+                .split_once('>')
+                .unwrap()
+                .0;
+            assert_eq!(ringed.matches("L ").count(), 163);
+            assert_eq!(ringed.matches(" A ").count(), 4);
             // The small run on the third physical row must not displace
             // the later lines by adding a break before trailing blanks.
             for (id, top) in [(5, 11286), (8, 10554)] {

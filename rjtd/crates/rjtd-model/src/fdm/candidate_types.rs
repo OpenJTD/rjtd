@@ -85,6 +85,7 @@ impl ObjectFdmIndexBbox {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectFdmIndexEntryCandidate {
+    pub(crate) marker_fill: Option<u32>,
     pub(crate) index_path: String,
     pub(crate) vector_path: String,
     pub(crate) row_index: usize,

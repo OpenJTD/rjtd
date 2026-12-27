@@ -57,7 +57,7 @@ pub(crate) fn render_text_page_svg(
         }
     }
     core.push_recorded_pictures_svg(&mut svg, page_number);
-    core.push_recorded_connectors_svg(&mut svg, page_number);
+    core.push_recorded_figures_svg(&mut svg, page_number);
     if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }

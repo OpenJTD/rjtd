@@ -42,7 +42,9 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
             let vector_commands = fdm_vector_command_candidates(vector_prefix, segment.start);
             let connector_candidates = fdm_connector_candidates(&vector_commands);
 
+            let bbox = ObjectFdmIndexBbox::new(entry.left, entry.top, entry.right, entry.bottom);
             fdm_entries.push(ObjectFdmIndexEntryCandidate {
+                marker_fill: marker_fill(vector_prefix, bbox),
                 index_path: actual_index_path.clone(),
                 vector_path: candidate.path().to_string(),
                 row_index: entry.row_index,
@@ -51,7 +53,7 @@ pub(crate) fn attach_object_stream_fdm_index_entries(
                 next_vector_offset: segment.end,
                 vector_len: segment.end.saturating_sub(segment.start),
                 kind: entry.kind,
-                bbox: ObjectFdmIndexBbox::new(entry.left, entry.top, entry.right, entry.bottom),
+                bbox,
                 valid_vector_offset: entry.valid_vector_offset,
                 vector_prefix: vector_prefix
                     [..vector_prefix.len().min(OBJECT_STREAM_PREFIX_PREVIEW_BYTES)]
@@ -760,4 +762,58 @@ pub(crate) fn project_fdm_single_page_diagram(
         pages.truncate(1);
     }
     true
+}
+
+// Inspect the complete bounded shape before reducing it to a diagnostic
+// prefix. Nested figure storages need not be retained as raw streams.
+fn marker_fill(r: &[u8], b: ObjectFdmIndexBbox) -> Option<u32> {
+    if r.len() != 80
+        || r.get(..20)?
+            != [
+                1, 0, 10, 96, 0, 80, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0,
+            ]
+        || r.get(44..62)? != [0, 46, 255, 0, 4, 96, 0, 34, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]
+        || r.get(74..)? != [0, 0, 90, 0, 0, 0]
+    {
+        return None;
+    }
+    let color = read_be32_at(r, 36)?;
+    if color != read_be32_at(r, 40)? || color > 0xffffff {
+        return None;
+    }
+
+    for (offset, expected) in [
+        (20, b.left()),
+        (24, b.right()),
+        (28, b.top()),
+        (32, b.bottom()),
+    ] {
+        if read_i32_be_at(r, offset)? != expected {
+            return None;
+        }
+    }
+
+    Some(color)
+}
+
+#[test]
+fn recorded_marker_requires_a_complete_fill_and_matching_axis_pairs() {
+    let mut raw = [0u8; 80];
+    raw[..8].copy_from_slice(&[1, 0, 10, 96, 0, 80, 0, 1]);
+    raw[16] = 8;
+    raw[31] = 42;
+    raw[35] = 42;
+    raw[39] = 255;
+    raw[43] = 255;
+    raw[44..56].copy_from_slice(&[0, 46, 255, 0, 4, 96, 0, 34, 0, 0, 0, 8]);
+    raw[76] = 90;
+    let b = ObjectFdmIndexBbox::new(0, 42, 0, 42);
+    assert_eq!(marker_fill(&raw, b), Some(255));
+    assert_eq!(marker_fill(&raw[..79], b), None);
+    assert_eq!(
+        marker_fill(&raw, ObjectFdmIndexBbox::new(0, 41, 0, 42)),
+        None
+    );
+    raw[39] = 0;
+    assert_eq!(marker_fill(&raw, b), None);
 }

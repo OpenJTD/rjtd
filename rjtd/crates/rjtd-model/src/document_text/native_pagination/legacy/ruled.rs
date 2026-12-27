@@ -164,7 +164,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         pages: vec![slices],
         boxes: None,
         pictures: RecordedPictures::default(),
-        connectors: BTreeMap::new(),
+        figures: BTreeMap::new(),
     })
 }
 

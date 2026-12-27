@@ -1,15 +1,22 @@
-//! Bind a plain FDM line to its recorded paragraph or text frame. Figure
+//! Bind checked FDM geometry to its recorded paragraph or text frame. Figure
 //! slots are local to one storage, while frame IDs are document-wide.
 use super::*;
+mod outline;
 
-pub(super) type PageConnectors = BTreeMap<usize, Vec<Connector>>;
+pub(super) type PageFigures = BTreeMap<usize, Vec<Figure>>;
 
 #[derive(Debug, Clone)]
-pub(super) struct Connector {
+pub(super) struct Figure {
     id: u16,
     slot: usize,
     stream: usize,
-    points: [f32; 4],
+    shape: Shape,
+}
+
+#[derive(Debug, Clone)]
+enum Shape {
+    Line([f32; 4]),
+    Outline(outline::Outline),
 }
 
 fn check_extent(lo: i32, hi: i32, extent: u32) -> Option<()> {
@@ -29,6 +36,19 @@ fn axis(origin: u32, extent: u32, lo: i32, hi: i32, a: i32, b: i32) -> Option<[f
     Some([at(a), at(b)])
 }
 
+fn command_at(
+    vector: &ObjectStreamCandidate,
+    offset: usize,
+) -> Option<&ObjectFdmVectorCommandCandidate> {
+    // Single primitives have no child offset table. The original stream
+    // scan emits commands in byte order, including stand-alone ones.
+    let commands = vector.fdm_raw_vector_commands();
+    let at = commands
+        .binary_search_by_key(&Some(offset), |c| c.source_vector_relative_offset())
+        .ok()?;
+    commands.get(at)
+}
+
 fn points(
     vector: &ObjectStreamCandidate,
     entry: &ObjectFdmIndexEntryCandidate,
@@ -41,15 +61,7 @@ fn points(
     {
         return None;
     }
-    // Single primitives have no child offset table. The original stream
-    // scan emits commands in byte order, including stand-alone ones.
-    let commands = vector.fdm_raw_vector_commands();
-    let at = commands
-        .binary_search_by_key(&Some(entry.vector_offset()), |c| {
-            c.source_vector_relative_offset()
-        })
-        .ok()?;
-    let command = &commands[at];
+    let command = command_at(vector, entry.vector_offset())?;
     let [a, b] = command.path_points() else {
         return None;
     };
@@ -66,7 +78,7 @@ pub(super) fn collect(
     doc: &Document,
     sheet: &Sheet,
     anchors: &[FrameAnchor],
-) -> Option<PageConnectors> {
+) -> Option<PageFigures> {
     let mut sources = doc.raw_streams().iter().filter(|s| s.name() == "/Figure");
     let bytes = sources
         .next()?
@@ -105,7 +117,7 @@ pub(super) fn collect(
         }
     }
     let mut seen = BTreeSet::new();
-    let mut result = PageConnectors::new();
+    let mut result = PageFigures::new();
     for (f, row) in frames.into_iter().zip(rows) {
         let id = f.object_id();
         let frame = frame_at(doc, id)?;
@@ -146,7 +158,9 @@ pub(super) fn collect(
             let b = entry.bbox();
             check_extent(b.left(), b.top(), u32::from(f.width()))?;
             check_extent(b.right(), b.bottom(), u32::from(f.height()))?;
-            continue;
+            if owner.is_none() || !matches!(entry.kind(), 0xa00 | 0xb00) {
+                continue;
+            }
         }
         let raw = f.raw_bytes();
         if read_be16_at(raw, 16)? != 1
@@ -157,35 +171,54 @@ pub(super) fn collect(
         {
             return None;
         }
-        let points = points(v, entry, sheet.frame_bounds(f, a)?)?;
-        result.entry(a.page).or_default().push(Connector {
+        let shape = if entry.kind() == 0x100 {
+            Shape::Line(points(v, entry, sheet.frame_bounds(f, a)?)?)
+        } else {
+            let Some(mark) = outline::project(v, entry, sheet.frame_bounds(f, a)?) else {
+                continue;
+            };
+            Shape::Outline(mark)
+        };
+        result.entry(a.page).or_default().push(Figure {
             id,
             slot,
             stream,
-            points,
+            shape,
         });
     }
     Some(result)
 }
 
 impl DocumentCore {
-    fn connectors_on(&self, page: usize) -> &[Connector] {
+    fn figures_on(&self, page: usize) -> &[Figure] {
         self.recorded_layout
             .as_ref()
-            .and_then(|l| l.connectors.get(&page))
+            .and_then(|l| l.figures.get(&page))
             .map_or(&[], Vec::as_slice)
     }
-    pub(crate) fn push_recorded_connectors_svg(&self, out: &mut String, page: usize) {
+    pub(crate) fn push_recorded_figures_svg(&self, out: &mut String, page: usize) {
         let pen = hundredth_millimeters_to_css_px(20);
-        for line in self.connectors_on(page) {
-            let [x1, y1, x2, y2] = line.points;
+        for line in self.figures_on(page) {
+            let [x1, y1, x2, y2] = match &line.shape {
+                Shape::Line(p) => *p,
+                Shape::Outline(mark) => {
+                    out.push_str(&format!(r##"<path class="rjtd-recorded-outline" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="true" d="{}" fill="{}" stroke="#000000" stroke-width="{:.3}"/>"##,line.id,line.stream,line.slot,mark.d,mark.fill.as_deref().unwrap_or("none"),mark.pen));
+                    continue;
+                }
+            };
             out.push_str(&format!(r##"<line class="rjtd-recorded-connector" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="true" x1="{x1:.3}" y1="{y1:.3}" x2="{x2:.3}" y2="{y2:.3}" stroke="#000000" stroke-width="{pen:.3}"/>"##,line.id,line.stream,line.slot));
         }
     }
-    pub(crate) fn push_recorded_connectors_layer(&self, layers: &mut PageLayerOutput, page: usize) {
+    pub(crate) fn push_recorded_figures_layer(&self, layers: &mut PageLayerOutput, page: usize) {
         let pen = hundredth_millimeters_to_css_px(20);
-        for line in self.connectors_on(page) {
-            let [x1, y1, x2, y2] = line.points;
+        for line in self.figures_on(page) {
+            let [x1, y1, x2, y2] = match &line.shape {
+                Shape::Line(p) => *p,
+                Shape::Outline(mark) => {
+                    layers.push(|out|out.push_str(&format!(r##"{{"type":"path","projectionKind":"recordedFrameOutline","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":true,"d":{},"fillColor":{},"strokeColor":"#000000","strokeWidth":{:.3}}}"##,line.id,line.stream,line.slot,json_string(&mark.d),mark.fill.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.pen)));
+                    continue;
+                }
+            };
             layers.push(|out|out.push_str(&format!(r##"{{"type":"line","projectionKind":"recordedFrameConnector","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":true,"visible":true,"x1":{x1:.3},"y1":{y1:.3},"x2":{x2:.3},"y2":{y2:.3},"strokeColor":"#000000","strokeWidth":{pen:.3}}}"##,line.id,line.stream,line.slot)));
         }
     }

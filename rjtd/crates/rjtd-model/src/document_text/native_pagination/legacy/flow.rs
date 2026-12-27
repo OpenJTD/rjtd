@@ -186,7 +186,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         rules,
         boxes,
         pictures,
-        connectors: connectors::collect(doc, sheet, &anchors).unwrap_or_default(),
+        figures: figures::collect(doc, sheet, &anchors).unwrap_or_default(),
         layout: sheet.layout,
         pages,
     })
