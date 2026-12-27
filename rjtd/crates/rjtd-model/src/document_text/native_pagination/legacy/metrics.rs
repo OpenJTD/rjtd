@@ -321,7 +321,7 @@ pub(super) fn wrap_body(
         rects.sort_unstable();
         for line in &mut pages[page - 1] {
             let slot = &mut line.slot;
-            if slot.ruled {
+            if slot.kind == SlotKind::Ruled {
                 continue;
             }
             let y = slot.top;

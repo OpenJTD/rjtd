@@ -584,7 +584,7 @@ pub(super) fn project_row(
                 top: sheet.top + top,
                 width,
                 font: sheet.font,
-                ruled: false,
+                kind: SlotKind::Flow,
                 advance: None,
             }
         };

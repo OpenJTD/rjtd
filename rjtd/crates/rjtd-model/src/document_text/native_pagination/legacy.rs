@@ -12,6 +12,7 @@ mod obstacles;
 mod paired;
 mod pictures;
 use pictures::RecordedPictures;
+mod reports;
 mod ruled;
 mod spacing;
 use super::source::{
@@ -22,12 +23,20 @@ use crate::document_text_text_style::document_view_style_payload;
 use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    Flow,
+    Ruled,
+    SavedRow,
+    ReflowedRow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordedSlot {
     x: u32,
     top: u32,
     width: u32,
     font: u16,
-    ruled: bool,
+    kind: SlotKind,
     advance: Option<u16>,
 }
 
@@ -36,7 +45,12 @@ impl RecordedSlot {
     const FLOW: &'static str = "legacy-source-line-candidate";
 
     pub(crate) fn basis(self) -> &'static str {
-        if self.ruled { Self::GRID } else { Self::FLOW }
+        match self.kind {
+            SlotKind::Ruled => Self::GRID,
+            SlotKind::Flow => Self::FLOW,
+            SlotKind::SavedRow => "indexed-report-row-candidate",
+            SlotKind::ReflowedRow => "report-row-reflow-candidate",
+        }
     }
 
     pub(crate) fn has_grid_advance(self) -> bool {
@@ -76,7 +90,7 @@ impl RecordedSlot {
         let columns = text_display_column_width(text).max(1) as f32;
         DocumentTextFontSize {
             px: em.min(width * 2.0 / columns),
-            basis: if self.ruled {
+            basis: if self.kind == SlotKind::Ruled {
                 "ruled-sheet-fit-candidate"
             } else {
                 "source-line-fit-candidate"
@@ -404,6 +418,12 @@ pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<SavedPla
 }
 
 fn horizontal_pages(doc: &Document) -> Option<RecordedPages> {
+    if matches!(
+        document_view_style_payload(doc, 0x1001)?,
+        [0x40, 8, 4, 1, 0, ..]
+    ) {
+        return reports::project(doc);
+    }
     let sheet = Sheet::read(doc)?;
     let flow = doc.document_text_flow()?;
     let bytes = raw_stream_bytes(doc, "/DocumentText")?;

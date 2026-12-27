@@ -65,7 +65,11 @@ impl Metrics {
             let (value, rest) = fields.get(4..)?.split_at_checked(len)?;
             fields = rest;
             match tag {
-                0x6004 if size.is_none() && matches!(value, [3, 0, 0xff | 0xf7, 0, 0, ..]) => {
+                0x6004
+                    if size.is_none()
+                        && (matches!(value, [3, 0, 0xff | 0xf7, 0, 0, ..])
+                            || (value.len() == 75 && value.starts_with(&[3, 1, 0xff, 0, 0]))) =>
+                {
                     size = Some(u32::from(read_be16_at(value, 5)?));
                 }
                 0x6009 if gap.is_none() && value.starts_with(&[255, 1]) => {

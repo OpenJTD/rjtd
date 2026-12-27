@@ -35,7 +35,7 @@ impl Sheet {
             top: self.top + top,
             width,
             font: self.font,
-            ruled: true,
+            kind: SlotKind::Ruled,
             advance: None,
         })
     }
