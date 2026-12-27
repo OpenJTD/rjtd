@@ -492,13 +492,31 @@ Independent synthetic checks for [#31](https://github.com/OpenJTD/rjtd/issues/31
 [#33](https://github.com/OpenJTD/rjtd/issues/33) move the boundary through
 a ruby pair and a supplementary character, then permute storage blocks.
 They verify logical text and physical byte ranges. The original private
-documents were unavailable for comparison. Line and page breaks and the
-placement of ruby across lines remain separate rendering questions.
+documents were unavailable for comparison.
 
-Long documents saved by Ichitaro 2026 use the same layout. An index of up to 30
+For [#34](https://github.com/OpenJTD/rjtd/issues/34), the renderer can use
+horizontal `0x0915` line marks with fixed84 pages and ordered QLST parts.
+It measures the saved intervals in concatenated payload units, then maps
+each boundary back to the physical data. A row ending exactly at a seam
+ends before the style tail. The following row starts in the next part.
+Source spans and style lookups keep their physical offsets.
+
+This candidate requires a uniform body size, supported text or complete
+grouped kana ruby, and matching text, row counts, page starts and pitch.
+The last row includes an implicit terminator. In the checked profile the
+following record has flag 2 and a 16-bit value of `−(visible units + 2)`
+modulo 65,536, counting line feeds and excluding ruby readings and frames.
+It can look like another positive line length. The renderer checks this
+record and complete payload coverage before using the saved rows. Each
+line feed must match a saved paragraph boundary. An empty source line
+occupies a row. Unused page capacity does not. If the model has acquired
+an extra paragraph through editing, the renderer falls back to reflow.
+
+The [#30 report](https://github.com/OpenJTD/rjtd/pull/30) describes QLST
+storage in long documents saved by Ichitaro 2026. An index of up to 30
 body blocks fits in one storage block; a longer one spans several contiguous
 storage blocks and is read in the same way. The word after the last
-(length, ID) pair stays opaque. In the 69 private documents examined, which have
+(length, ID) pair stays opaque. In the 69 private documents examined by the contributor, which have
 2, 3, 5, 6, 8, 23, 30 to 33 and 100 body blocks, it was always between 0 and
 N - 1 for N body blocks, so an index with a larger value is rejected. Six of the
 69 are real-world documents; each has an index of one storage block and a last
@@ -911,7 +929,8 @@ the remaining width between cells, with half a gap at either edge. It retains
 
 For horizontal fullwidth text with a uniform base size, a complete fixed84
 page plan and `0x0915` line marks, every group must fit in one saved line
-interval. The plain control requires one text event and at least two lines.
+interval. The plain control requires one text event or a single paragraph
+across checked QLST parts, with at least two lines.
 Every nonfinal row must fill the calculated number of cells. The renderer
 estimates a cell from the body width and the number of whole default ems
 that fit. A group reserves the larger of the base cell count and half the
@@ -931,6 +950,15 @@ PDF comparison, the largest differences in the extracted body and reading
 origins were below 0.27 pt horizontally and 0.02 pt vertically. This
 comparison covers these three pairs only. Other grouping records, mixed
 scripts and split pairs retain the fallback path.
+
+For [#35](https://github.com/OpenJTD/rjtd/issues/35), if fallback wrapping
+splits a base of `B` characters, the boundary after character `i` uses
+`floor(i × R / B)` of the `R` reading units. Attached kana voicing marks,
+combining accents and variation selectors stay with the preceding character.
+Using the same boundary on adjacent lines or pages emits each unit once.
+The original annotation, its side, the base spans and the stored type size
+are preserved. This is a rendering estimate. The three native pairs above
+keep each group together and cannot establish the native split point.
 
 ## Bounded selected-page character spacing
 

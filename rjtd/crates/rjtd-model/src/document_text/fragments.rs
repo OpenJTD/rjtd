@@ -195,18 +195,19 @@ pub(crate) fn paragraph_line_fragments(
 
         let relative_start = overlap_start - inline_start;
         let relative_end = overlap_end - inline_start;
-        let annotation = if ruby_annotation.is_some()
-            && overlap_start == inline_start
-            && overlap_end == inline_end
-        {
-            ruby_annotation.map(|ruby| PageRuby {
-                text: ruby.annotation_text().to_owned(),
+        let annotation = ruby_annotation.and_then(|ruby| {
+            let reading = ruby_reading_slice(
+                ruby.annotation_text(),
+                inline_len,
+                relative_start,
+                relative_end,
+            );
+            (!reading.is_empty()).then(|| PageRuby {
+                text: reading.to_owned(),
                 selector: ruby.annotation_selector(),
                 below: ruby.below_base_candidate(),
             })
-        } else {
-            None
-        };
+        });
         fragments.push(PageLayerTextFragment {
             text: text_by_char_range(text, relative_start, relative_end),
             paragraph_index: Some(paragraph_index),
@@ -219,6 +220,27 @@ pub(crate) fn paragraph_line_fragments(
     }
 
     fragments
+}
+
+/// A group reading has no proven per-character correspondence. If a line
+/// cuts the base, use the same proportional boundary on both sides of the
+/// cut, including across pages. This is a paint estimate, not a text edit.
+fn ruby_reading_slice(reading: &str, base_len: usize, start: usize, end: usize) -> &str {
+    if start == 0 && end == base_len {
+        return reading;
+    }
+    // Keep voiced kana, combining accents and variation selectors together.
+    let starts = reading.char_indices().filter(|&(i, c)| {
+        i == 0
+            || !matches!(c as u32, 0x0300..=0x036f | 0x3099..=0x309a | 0xfe00..=0xfe0f
+            | 0xff9e..=0xff9f | 0xe0100..=0xe01ef)
+    });
+    let count = starts.clone().count();
+    let boundary = |offset: usize| {
+        let n = (offset as u128 * count as u128 / base_len as u128) as usize;
+        starts.clone().nth(n).map_or(reading.len(), |(i, _)| i)
+    };
+    &reading[boundary(start)..boundary(end)]
 }
 
 pub(crate) fn text_by_char_range(text: &str, start: usize, end: usize) -> String {

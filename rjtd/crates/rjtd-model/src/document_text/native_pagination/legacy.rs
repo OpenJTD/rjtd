@@ -17,19 +17,10 @@ mod ruled;
 mod spacing;
 use super::source::{
     NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
-    native_page_source_runs, source_runs,
+    native_page_source_runs, ordered_qlst_spans, physical_rows, source_runs,
 };
 use crate::document_text_text_style::document_view_style_payload;
 use crate::*;
-
-// These layout profiles use binary searches on physical offsets. The text
-// decoder can follow an interleaved allocation even when layout cannot.
-fn ordered_qlst_spans(
-    bytes: &[u8],
-) -> Option<Vec<rjtd_core::document_text::DocumentTextSourceSpan>> {
-    let spans = rjtd_core::document_text::document_text_qlst_spans(bytes)?;
-    spans.is_sorted_by_key(|s| s.unit_start()).then_some(spans)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
@@ -459,29 +450,4 @@ fn horizontal_pages(doc: &Document) -> Option<RecordedPages> {
         return ruled::project(doc, &sheet);
     }
     flow::project(doc, &sheet)
-}
-
-// The end of a slice at a seam lies before the preceding style tail.
-// The next slice starts at the first unit of the following payload.
-fn physical_rows(
-    rows: &mut [ShanaiLanLineMarkInterval],
-    spans: &[rjtd_core::document_text::DocumentTextSourceSpan],
-) -> Option<()> {
-    use rjtd_core::layout_mark::line_mark::BASE_UNIT;
-    let physical = |mut n: usize, is_end: bool| {
-        n = n.checked_sub(BASE_UNIT)?;
-        for span in spans {
-            let count = span.unit_end() - span.unit_start();
-            if n < count || (is_end && n == count) {
-                return Some(span.unit_start() + n);
-            }
-            n -= count;
-        }
-        None
-    };
-    for row in rows {
-        row.unit_start = physical(row.unit_start, false)?;
-        row.unit_end = physical(row.unit_end, true)?;
-    }
-    Some(())
 }

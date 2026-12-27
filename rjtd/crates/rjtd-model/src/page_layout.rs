@@ -1132,10 +1132,7 @@ pub(super) fn page_layer_projection_json(
                 character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
                 let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
                 let native_body_top = line
-                    .native_line_mark_index
-                    .and_then(|record| native_rule_line_placement(&core.document, layout, record))
-                    .filter(|(page, _, _)| *page == page_num as usize + 1)
-                    .map(|(_, top, _)| top)
+                    .native_line_top(&core.document, layout, page_num as usize + 1)
                     .or_else(|| {
                         fragment.source_span.as_ref().and_then(|span| {
                             native_rule_body_top_y(

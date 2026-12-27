@@ -86,7 +86,7 @@ another page instead of copying its task list or results.
 | Question | Maintained document |
 | --- | --- |
 | What works, and within which limits? | [Feature status](docs/FEATURE-STATUS.md) |
-| What was actually checked? | [Validation](docs/VALIDATION.md#latest-checkpoint-2026-10-18) |
+| What was actually checked? | [Validation](docs/VALIDATION.md) |
 | What should be done next? | [TODO](TODO.md); [roadmap](docs/ROADMAP.md) owns sequence and acceptance criteria |
 | What are the project and code boundaries? | [Charter](docs/CHARTER.md); [architecture](docs/ARCHITECTURE.md) |
 | How are the workspace and CLI used? | [Workspace guide](rjtd/README.md); [CLI diagnostics](rjtd/docs/CLI-DIAGNOSTICS.md) |
