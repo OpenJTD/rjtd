@@ -1,6 +1,7 @@
 //! Older vertical books store one LineMark record per column. A trailing
 //! page-shaped record and unused capacity do not identify printed pages.
 mod geometry;
+mod manuscript;
 use super::super::source::{NativeSourceLineRange, native_page_source_line_range};
 use super::*;
 use geometry::Geometry;
@@ -78,6 +79,9 @@ impl ColumnPages {
 
 pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
     let line = raw_stream_bytes(doc, "/LineMark")?;
+    if read_be16_at(line, 0)? == 0x0909 {
+        return manuscript::project(doc, line);
+    }
     if read_be16_at(line, 0)? != 0x0914 {
         return None;
     }

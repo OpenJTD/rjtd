@@ -1184,8 +1184,8 @@ pub(super) fn page_layer_projection_json(
                         .map(|_| "linked-footnote-literal-rows")
                     },
                 );
-                if line.recorded_column.is_some() {
-                    y += RecordedColumn::advance(
+                if let Some(column) = line.recorded_column {
+                    y += column.advance(
                         &fragment.text,
                         font_size.map_or(APP_FONT_SIZE_PX, |size| size.px),
                     );

@@ -5,9 +5,10 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordedColumn {
     pub(crate) record: usize,
-    right: u32,
-    top: u32,
-    font: u16,
+    pub(super) right: u32,
+    pub(super) top: u32,
+    pub(super) font: u16,
+    pub(super) cell: Option<u16>,
 }
 
 impl RecordedColumn {
@@ -23,8 +24,17 @@ impl RecordedColumn {
         f64::from(hundredth_millimeters_to_css_px(u32::from(self.font)))
     }
 
-    pub(crate) fn advance(text: &str, font: f32) -> f64 {
-        text_display_column_width(text) as f64 * f64::from(font) / 2.0
+    pub(crate) fn cell_pitch(self) -> Option<f32> {
+        self.cell
+            .map(|n| hundredth_millimeters_to_css_px(u32::from(n)))
+    }
+
+    pub(crate) fn step(self) -> f64 {
+        self.cell_pitch().map_or_else(|| self.em(), f64::from)
+    }
+
+    pub(crate) fn advance(self, text: &str, font: f32) -> f64 {
+        text_display_column_width(text) as f64 * f64::from(self.cell_pitch().unwrap_or(font)) / 2.0
     }
 }
 
@@ -158,6 +168,7 @@ impl Geometry {
                 record: r.record_index,
                 right,
                 top: style.top,
+                cell: None,
                 font,
             });
             if i < last && r.flag_word & 8 == 0 {
@@ -174,7 +185,7 @@ impl RecordedColumn {
             self.font = (size / FRAME_RECORD_UNIT_TO_CSS_PX).round() as u16;
         }
         if title {
-            let extent = Self::advance(line.text(), size);
+            let extent = self.advance(line.text(), size);
             let top = (f64::from(height) - extent) / 2.0;
             if top > self.y() {
                 self.top = (top / f64::from(FRAME_RECORD_UNIT_TO_CSS_PX)).round() as u32;

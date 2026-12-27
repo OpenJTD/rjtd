@@ -74,11 +74,14 @@ pub(crate) fn push_page_layer_text_run_json(
     };
     let font_scale = f64::from(font_size / APP_FONT_SIZE_PX);
     let source_line_basis = recorded_slot.map(RecordedSlot::basis).or(source_line_basis);
-    let advance = recorded_slot.map_or(font_size, |s| s.advance_px(font_size));
-    let (width, height) = if line.recorded_column.is_some() {
+    let advance = line
+        .recorded_column
+        .and_then(RecordedColumn::cell_pitch)
+        .unwrap_or_else(|| recorded_slot.map_or(font_size, |s| s.advance_px(font_size)));
+    let (width, height) = if let Some(column) = line.recorded_column {
         (
             f64::from(font_size),
-            RecordedColumn::advance(&fragment.text, font_size),
+            column.advance(&fragment.text, font_size),
         )
     } else if recorded_slot.is_some() {
         (
@@ -164,7 +167,12 @@ pub(crate) fn push_page_layer_text_run_json(
     };
     push_f64_array_json(output, &positions);
     if let Some(column) = line.recorded_column {
-        output.push_str(&format!(r#","lineMarkRecordIndex":{},"pageAssignmentCandidate":true,"sourceLineBasis":"indexed-vertical-column-candidate","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#,column.record));
+        let basis = if column.cell_pitch().is_some() {
+            "vertical-manuscript-candidate"
+        } else {
+            "indexed-vertical-column-candidate"
+        };
+        output.push_str(&format!(r#","lineMarkRecordIndex":{},"pageAssignmentCandidate":true,"sourceLineBasis":"{basis}","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#,column.record));
     } else if let Some(record) = line.native_line_mark_index {
         output.push_str(&format!(",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true,\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false"));
     }

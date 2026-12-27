@@ -558,3 +558,64 @@ fn indexed_vertical_page_breaks_agree_with_all_stored_chapter_labels_when_availa
         );
     }
 }
+
+#[test]
+fn vertical_manuscript_keeps_panel_order_and_recovers_the_last_paragraph_when_available() {
+    let path = local_samples_dir()
+        .join("justsystems-20090825102932-jp-school-academy-report-files-kibasen.jtd");
+    if !path.exists() {
+        return;
+    }
+    let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    core.set_file_name("renamed.jtd");
+    assert_eq!(core.writing_mode(), WritingMode::VerticalRl);
+    assert_eq!(core.page_count(), 3);
+    assert_eq!(
+        core.page_layout().width_px(),
+        hundredth_millimeters_to_css_px(29700)
+    );
+    assert_eq!(
+        core.page_layout().height_px(),
+        hundredth_millimeters_to_css_px(21000)
+    );
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let mut all = String::new();
+    for (page, (cols, chars)) in core.pages.iter().zip([(20, 304), (20, 336), (8, 126)]) {
+        assert_eq!(page.len(), cols);
+        assert!(
+            page.windows(2)
+                .all(|p| p[0].recorded_column.unwrap().x() > p[1].recorded_column.unwrap().x())
+        );
+        let body = visible(&page.iter().map(PageTextLine::text).collect::<String>());
+        assert_eq!(body.chars().count(), chars);
+        all.push_str(&body);
+    }
+    assert!(all == visible(&core.plain_text()));
+    let tail = &core.pages[2][0];
+    let p = tail.paragraph_index().unwrap();
+    let start = tail.char_start();
+    let a = core.cursor_rect_for(p, start).unwrap();
+    let b = core.cursor_rect_for(p, start + 1).unwrap();
+    assert_eq!(a.page_index, 2);
+    assert!((b.y - a.y - f64::from(hundredth_millimeters_to_css_px(860))).abs() < 0.001);
+    assert!(core.hit_test(2, b.x, b.y).unwrap().contains(&format!(
+        r#""paragraphIndex":{p},"charOffset":{},"#,
+        start + 1
+    )));
+    let layer = core.get_page_layer_tree(2).unwrap();
+    assert_eq!(layer.matches("vertical-manuscript-candidate").count(), 133);
+    assert_eq!(
+        core.render_page_svg(2)
+            .unwrap()
+            .matches("class=\"rjtd-text\"")
+            .count(),
+        133
+    );
+    core.insert_text(0, p as u32, start as u32, "X").unwrap();
+    assert!(
+        core.pages
+            .iter()
+            .flatten()
+            .all(|l| l.recorded_column.is_none())
+    );
+}

@@ -1183,7 +1183,7 @@ pub(crate) fn cursor_rect_from_line(
             page_index,
             line_index,
             x: column.x(),
-            y: column.y() + units * column.em() / 2.0,
+            y: column.y() + units * column.step() / 2.0,
             height: column.em(),
         };
     }
@@ -1225,7 +1225,7 @@ pub(crate) fn column_units_before(line: &PageTextLine, char_offset: usize) -> f6
 
 pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64) -> usize {
     let (origin, advance) = match (line.recorded_column, line.recorded_slot) {
-        (Some(column), _) => (column.y(), column.em() / 2.0),
+        (Some(column), _) => (column.y(), column.step() / 2.0),
         (_, Some(slot)) => (
             slot.placement().x,
             f64::from(slot.advance_px(slot.font_size(line.text()).px)) * 0.5,

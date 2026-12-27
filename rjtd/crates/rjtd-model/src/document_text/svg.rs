@@ -212,8 +212,8 @@ pub(crate) fn render_text_page_svg(
                         None,
                     );
                 }
-                y += if line.recorded_column.is_some() {
-                    RecordedColumn::advance(&fragment.text, font_size) as f32
+                y += if let Some(column) = line.recorded_column {
+                    column.advance(&fragment.text, font_size) as f32
                 } else {
                     vertical_text_advance_px(&fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
                 };

@@ -53,6 +53,33 @@ pub(crate) fn page_text_line_style_fragments(
     resolver: Option<&rjtd_core::document_text::DocumentTextStyleResolver>,
 ) -> Vec<PageLayerTextFragment> {
     let fragments = page_text_line_fragments(document, line);
+    if line
+        .recorded_column
+        .and_then(RecordedColumn::cell_pitch)
+        .is_some()
+    {
+        // An explicit manuscript grid has a pitch independent of the type
+        // size. Keep each origin and its exact editable source span together.
+        let mut cells = Vec::new();
+        for f in fragments {
+            let mut unit = f.source_span.as_ref().map(TextSourceSpan::unit_start);
+            for (i, ch) in f.text.chars().enumerate() {
+                let start = f.char_start + i;
+                let source_span =
+                    unit.map(|u| text_source_span_from_document_text_units(u, u + ch.len_utf16()));
+                unit = source_span.as_ref().map(TextSourceSpan::unit_end);
+                cells.push(PageLayerTextFragment {
+                    text: ch.to_string(),
+                    paragraph_index: f.paragraph_index,
+                    char_start: start,
+                    char_end: start + 1,
+                    source_span,
+                    ruby_annotation: None,
+                });
+            }
+        }
+        return cells;
+    }
     let Some(resolver) = resolver else {
         return fragments;
     };
