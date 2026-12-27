@@ -109,11 +109,16 @@ struct BoxSource<'a> {
     start: usize,
 }
 
+pub(crate) struct RecordedBoxes {
+    pub(crate) pages: BTreeMap<usize, LayoutBoxTextProjection>,
+    pub(crate) children: Vec<FrameAnchor>,
+}
+
 pub(crate) fn recorded_box_text(
     doc: &Document,
     layout: PageLayout,
     anchors: &[FrameAnchor],
-) -> Option<BTreeMap<usize, LayoutBoxTextProjection>> {
+) -> Option<RecordedBoxes> {
     if anchors.is_empty() {
         return None;
     }
@@ -158,6 +163,7 @@ pub(crate) fn recorded_box_text(
         .map(|a| (a, None))
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
+    let mut nested = Vec::new();
     let mut pages = BTreeMap::new();
     let tables = raw_stream_bytes(doc, LAYOUT_BOX_TEXT_POSITION_TABLES_PATH).is_some();
     let mut index = 0;
@@ -186,6 +192,7 @@ pub(crate) fn recorded_box_text(
         let children = source.project(layout, anchor, parent, &mut page.slots)?;
         for child in children {
             if !sources.contains_key(&child.id) {
+                nested.push(child);
                 continue;
             }
             if parent.is_some() {
@@ -194,7 +201,10 @@ pub(crate) fn recorded_box_text(
             todo.push((child, Some(anchor.id)));
         }
     }
-    (seen.len() == sources.len() && !pages.is_empty()).then_some(pages)
+    (seen.len() == sources.len() && !pages.is_empty()).then_some(RecordedBoxes {
+        pages,
+        children: nested,
+    })
 }
 
 struct Piece<'a> {

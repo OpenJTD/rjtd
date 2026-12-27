@@ -399,14 +399,14 @@ pub(crate) fn visual_list_horizontal_run_height(scale_y: f32) -> f32 {
 pub(crate) fn push_image_payload_diagnostic_svg(
     svg: &mut String,
     layout: PageLayout,
-    document: &Document,
+    core: &DocumentCore,
     page_number: usize,
 ) {
     if page_number != 1 {
         return;
     }
 
-    for (overlay_index, diagnostic) in image_payload_diagnostics(document)
+    for (overlay_index, diagnostic) in image_payload_diagnostics(core)
         .into_iter()
         .take(APP_IMAGE_DIAGNOSTIC_MAX_OVERLAYS)
         .enumerate()

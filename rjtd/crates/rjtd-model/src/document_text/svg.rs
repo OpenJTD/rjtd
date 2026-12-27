@@ -50,6 +50,7 @@ pub(crate) fn render_text_page_svg(
     let native_figures = native_figure_projection(document, layout, page_number, writing_mode);
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
+    core.push_recorded_pictures_svg(&mut svg, page_number);
     if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }
@@ -414,7 +415,7 @@ pub(crate) fn render_text_page_svg(
     );
     push_table_grid_candidate_svg(&mut svg, document, lines, &table_projection.grids);
     if native_image.is_none() {
-        push_image_payload_diagnostic_svg(&mut svg, layout, document, page_number);
+        push_image_payload_diagnostic_svg(&mut svg, layout, core, page_number);
     }
     if !fdm_vector_primitives_rendered && native_image.is_none() && native_equation.is_none() {
         push_fdm_command_diagnostic_svg(&mut svg, layout, document, page_number);

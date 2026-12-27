@@ -2,6 +2,67 @@ use super::*;
 use crate::*;
 use std::fs;
 
+#[cfg(feature = "bitmap-images")]
+#[test]
+fn recorded_pictures_follow_source_pages_when_available() {
+    for (name, expected) in [
+        (
+            "ichitaro-20050214114830-seminar2004-part2_3-img-toolbox.jtd",
+            &[11][..],
+        ),
+        (
+            "ichitaro-20030316045013-success-002-success_data-resume.jtd",
+            &[0, 1, 0],
+        ),
+        (
+            "ichitaro-20030422200204-success-002-success_data-kafun.jtd",
+            &[2],
+        ),
+        (
+            "ichitaro-20030326021145-success-002-success_data-tounyou.jtd",
+            &[7],
+        ),
+        (
+            "ichitaro-20030422210439-success-002-success_data-natsu.jtd",
+            &[9, 0],
+        ),
+        (
+            "ichitaro-20030415170937-success-001-success_data-fujimoto_file.jtd",
+            &[3, 0, 0],
+        ),
+        (
+            "ichitaro-20030316043238-success-001-success_data-iwata_file.jtd",
+            &[0, 0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(core.page_count() as usize, expected.len());
+        for (index, &count) in expected.iter().enumerate() {
+            let page = index as u32;
+            let svg = core.render_page_svg(page).unwrap();
+            let ops = core.get_page_layer_tree(page).unwrap();
+            assert_eq!(
+                svg.matches("class=\"rjtd-recorded-picture\"").count(),
+                count,
+                "{name}, {page}"
+            );
+            assert_eq!(
+                ops.matches("DocumentText+Frame+EmbeddingInfo+Contents")
+                    .count(),
+                count,
+                "{name}, {page}"
+            );
+            if name.ends_with("-toolbox.jtd") {
+                assert_eq!(ops.matches("data:image/gif;base64,").count(), count);
+            }
+        }
+    }
+}
+
 #[test]
 fn recorded_text_frames_follow_body_pages_when_available() {
     for (name, expected) in [
@@ -416,7 +477,7 @@ fn local_samples_project_image_payload_diagnostics_when_available() {
         let bytes = fs::read(&path).unwrap();
         match DocumentCore::from_bytes(&bytes) {
             Ok(core) => {
-                let current_payload_count = image_payload_diagnostics(core.document()).len();
+                let current_payload_count = image_payload_diagnostics(&core).len();
                 if current_payload_count == 0 {
                     continue;
                 }

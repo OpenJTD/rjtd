@@ -1,6 +1,9 @@
 //! Project physical source lines only when their text and page ranges agree.
 //! These older layout profiles do not establish decoded geometry.
 mod flow;
+mod metrics;
+mod pictures;
+use pictures::RecordedPictures;
 mod ruled;
 use super::source::{
     NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
@@ -74,6 +77,7 @@ type PageBoxes = BTreeMap<usize, LayoutBoxTextProjection>;
 pub(crate) struct RecordedLayout {
     original: PageLayout,
     boxes: Option<PageBoxes>,
+    pictures: RecordedPictures,
 }
 
 impl DocumentCore {
@@ -104,6 +108,7 @@ impl DocumentCore {
 
 pub(crate) struct RecordedPages {
     boxes: Option<PageBoxes>,
+    pictures: RecordedPictures,
     layout: PageLayout,
     pages: Vec<Vec<Slice>>,
 }
@@ -150,9 +155,27 @@ impl RecordedPages {
         core.recorded_layout = Some(RecordedLayout {
             original: core.page_layout,
             boxes: self.boxes,
+            pictures: self.pictures,
         });
         core.page_layout = self.layout;
     }
+}
+
+fn frame_at(doc: &Document, id: u16) -> Option<&ObjectFrameRecordCandidate> {
+    let frame = doc.object_frame_records().get(usize::from(id))?;
+    (frame.object_id() == id
+        && frame.row_index() == usize::from(id)
+        && frame.record_kind() == 0x102
+        && frame.declared_record_bytes() == 56
+        && frame.record_len() == 60
+        && matches!(read_be16_at(frame.raw_bytes(), 8)?, 1 | 2 | 4)
+        && read_be16_at(frame.raw_bytes(), 10)? == 0
+        && frame.width() != 0
+        && frame.height() != 0
+        && [26, 30, 34, 38]
+            .into_iter()
+            .all(|i| read_be16_at(frame.raw_bytes(), i) == Some(0)))
+    .then_some(frame)
 }
 
 struct Sheet {
@@ -169,6 +192,43 @@ struct Sheet {
 }
 
 impl Sheet {
+    fn frame_bounds(
+        &self,
+        frame: &ObjectFrameRecordCandidate,
+        a: &FrameAnchor,
+    ) -> Option<[u32; 4]> {
+        let width = u32::from(frame.width());
+        let height = u32::from(frame.height());
+        let (left, top) = match read_be16_at(frame.raw_bytes(), 16)? {
+            0 if self.columns == 2 && width <= self.column_width()? => (a.x, a.y),
+            1 if self.columns == 1 => match read_be16_at(frame.raw_bytes(), 22)? {
+                0 => (a.x, a.y),
+                1 if frame.x() == 0 && a.x == self.left => {
+                    (a.x + self.body_width.checked_sub(width)? / 2, a.y)
+                }
+                _ => return None,
+            },
+            2 if self.columns == 1 => (0, 0),
+            _ => return None,
+        };
+        let x = left.checked_add(u32::from(frame.x()))?;
+        let y = top.checked_add(u32::from(frame.y()))?;
+        if hundredth_millimeters_to_css_px(x.checked_add(width)?) > self.layout.width_px()
+            || hundredth_millimeters_to_css_px(y.checked_add(height)?) > self.layout.height_px()
+        {
+            return None;
+        }
+        Some([x, y, width, height])
+    }
+
+    fn column_width(&self) -> Option<u32> {
+        let available = self
+            .body_width
+            .checked_sub(self.gap * (self.columns as u32 - 1))?
+            / self.columns as u32;
+        (available > 0).then_some(available)
+    }
+
     fn read(doc: &Document) -> Option<Self> {
         let line = raw_stream_bytes(doc, "/LineMark")?;
         let paper = raw_stream_bytes(doc, "/PaperMark")?;

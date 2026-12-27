@@ -49,6 +49,16 @@ fn sheet(
 }
 
 fn recorded_doc(columns: usize, words: &[u16], lines: &[u16], page: &[u16]) -> Document {
+    recorded_doc_with_streams(columns, words, lines, page, &[])
+}
+
+fn recorded_doc_with_streams(
+    columns: usize,
+    words: &[u16],
+    lines: &[u16],
+    page: &[u16],
+    extra: &[(&str, &[u8])],
+) -> Document {
     let multi = columns > 1;
     let mut view = vec![0; 10];
     let mut record = |code: u16, payload: &[u8]| {
@@ -81,17 +91,18 @@ fn recorded_doc(columns: usize, words: &[u16], lines: &[u16], page: &[u16]) -> D
     text[28..32].copy_from_slice(&(words.len() as u32).to_be_bytes());
     extend_units(&mut text, words);
     let bytes = |w: &[u16]| w.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>();
-    parse_document(&cfb_with_streams(&[
-        ("/DocumentText", &text),
-        ("/LineMark", &bytes(lines)),
-        ("/PageMark", &bytes(page)),
-        (
-            "/PaperMark",
-            &bytes(&[0, 3, 0, 12, 0, 2, 0, 0, if multi { 2 } else { 1 }, 16]),
-        ),
+    let line = bytes(lines);
+    let mark = bytes(page);
+    let paper = bytes(&[0, 3, 0, 12, 0, 2, 0, 0, if multi { 2 } else { 1 }, 16]);
+    let mut streams = vec![
+        ("/DocumentText", text.as_slice()),
+        ("/LineMark", &line),
+        ("/PageMark", &mark),
+        ("/PaperMark", &paper),
         (DOCUMENT_VIEW_STYLES_PATH, &view),
-    ]))
-    .unwrap()
+    ];
+    streams.extend_from_slice(extra);
+    parse_document(&cfb_with_streams(&streams)).unwrap()
 }
 
 #[test]
@@ -301,5 +312,111 @@ fn continuation_requires_body_extent_and_independent_page_mark() {
             WritingMode::Horizontal
         )
         .is_none()
+    );
+}
+
+#[cfg(feature = "bitmap-images")]
+#[test]
+fn recorded_picture_only_follows_a_unique_bounded_owner() {
+    use super::fdm_and_embedded_press::{
+        frame_record_fixture, image_payload_with_header_fixture, minimal_png_payload,
+    };
+    let mut info = vec![0; 16];
+    info[0] = 1;
+    let name = "JS.PictureCtrl.1\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let mut entry = [0; 46];
+    entry[..8].copy_from_slice(&[0, 1, 0, 0, 2, 0, 0, 0]);
+    entry[8] = 1;
+    entry[14] = 60;
+    entry[18] = 90;
+    entry[42] = name.len() as u8;
+    info.extend(entry);
+    info.extend(name);
+    let mut trailer = [0; 80];
+    trailer[4] = 60;
+    trailer[8] = 90;
+    info.extend(trailer);
+    let mut frames = vec![0; FRAME_RECORD_HEADER_BYTES];
+    frames[FRAME_RECORD_DECLARED_COUNT_OFFSET + 1] = 1;
+    let mut frame = frame_record_fixture(0, 1, (0, 0, 60, 90));
+    frame[9] = 1;
+    frame[17] = 1;
+    frame[23] = 1;
+    frames.extend(frame);
+    let png = minimal_png_payload();
+    let (mut contents, _, _) = image_payload_with_header_fixture(png.len());
+    contents[4..8].copy_from_slice(&60u32.to_le_bytes());
+    contents[8..12].copy_from_slice(&90u32.to_le_bytes());
+    contents.extend(png);
+    let build = |contents: &[u8], duplicate: bool| {
+        let anchor = [28, 0, 14, 0, 48, 65535, 0x507, 18, 0, 0, 14, 0, 0, 31];
+        let mut words = vec![65, 10];
+        words.extend(anchor);
+        if duplicate {
+            words.extend(anchor);
+        }
+        words.extend([66, 10]);
+        let lines = [
+            0x908,
+            0,
+            1,
+            0,
+            4,
+            0,
+            1,
+            0,
+            3,
+            2,
+            3,
+            words.len() as u16 - 2,
+            0x8003,
+            1,
+            2,
+            0xfff0,
+            2,
+        ];
+        DocumentCore::from_document(recorded_doc_with_streams(
+            1,
+            &words,
+            &lines,
+            &page_headers(&[(0, 1, 0, 0), (1, 1, 1, 2)]),
+            &[
+                ("/Frame", &frames),
+                (EMBEDDING_INFO_PATH, &info),
+                ("/EmbedItems/Embedding 1/Contents", contents),
+            ],
+        ))
+    };
+    let label = "rjtd-recorded-picture";
+    let core = build(&contents, false);
+    assert_eq!(core.page_count(), 2);
+    assert!(!core.render_page_svg(0).unwrap().contains(label));
+    assert!(image_payload_diagnostics(&core).is_empty());
+    let svg = core.render_page_svg(1).unwrap();
+    assert_eq!(svg.matches(label).count(), 1);
+    assert!(svg.contains(&format!(
+        "x=\"{:.3}\"",
+        hundredth_millimeters_to_css_px(4970)
+    )));
+    assert!(
+        core.get_page_layer_tree(1)
+            .unwrap()
+            .contains("DocumentText+Frame+EmbeddingInfo+Contents")
+    );
+    let other = build(&contents, true);
+    assert!(!other.render_page_svg(1).unwrap().contains(label));
+    contents[4] = 61;
+    let unbound = build(&contents, false);
+    assert!(!unbound.render_page_svg(1).unwrap().contains(label));
+    assert_eq!(image_payload_diagnostics(&unbound).len(), 1);
+    contents[4] = 60;
+    assert!(
+        !build(&contents[..contents.len() - 1], false)
+            .render_page_svg(1)
+            .unwrap()
+            .contains(label)
     );
 }

@@ -112,7 +112,11 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     }
     let mut pages = vec![];
     let mut anchors = Vec::new();
+    let offsets = metrics::row_offsets(doc, sheet, &rows, &marks, &starts)?;
+    let width = sheet.column_width()?;
     for (j, &start) in starts.iter().enumerate() {
+        let column = j % sheet.columns;
+        let x = sheet.left + (width + sheet.gap) * column as u32;
         let stop = starts.get(j + 1).copied().unwrap_or(rows.len());
         if j % sheet.columns == 0 {
             pages.push(Vec::new());
@@ -140,16 +144,15 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             if row.flag_word == 0x82 {
                 return None;
             }
-            if sheet.columns == 1 {
-                for event in flow.events_overlapping(row.unit_start..row.unit_end) {
-                    if let Some(id) = event.frame_anchor_id() {
-                        anchors.push(FrameAnchor {
-                            id,
-                            page: pages.len(),
-                            x: sheet.left,
-                            y: sheet.top.checked_add(sheet.pitch.checked_mul(i as u32)?)?,
-                        });
-                    }
+            let offset = offsets[start + i];
+            for event in flow.events_overlapping(row.unit_start..row.unit_end) {
+                if let Some(id) = event.frame_anchor_id() {
+                    anchors.push(FrameAnchor {
+                        id,
+                        page: pages.len(),
+                        x,
+                        y: sheet.top.checked_add(offset.anchor)?,
+                    });
                 }
             }
             project_row(
@@ -158,17 +161,25 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                 flow,
                 row,
                 sheet,
-                j % sheet.columns,
-                i,
+                column,
+                offset.text,
             )?;
         }
     }
-    let boxes = recorded_box_text(doc, sheet.layout, &anchors);
+    if sheet.columns == 1 {
+        metrics::wrap_body(doc, sheet, &anchors, &mut pages);
+    }
+    let boxes = recorded_box_text(doc, sheet.layout, &anchors).map(|boxes| {
+        anchors.extend(boxes.children);
+        boxes.pages
+    });
+    let pictures = RecordedPictures::collect(doc, sheet, &anchors);
     if require_frames && boxes.is_none() {
         return None;
     }
     Some(RecordedPages {
         boxes,
+        pictures,
         layout: sheet.layout,
         pages,
     })
@@ -371,7 +382,7 @@ fn project_row(
     row: &Row,
     sheet: &Sheet,
     column: usize,
-    index: usize,
+    top: u32,
 ) -> Option<()> {
     let mut cells = Vec::new();
     let mut grid = None;
@@ -434,17 +445,13 @@ fn project_row(
         }
         let slot = if let Some(grid) = grid {
             let (_, left, right) = *cells.get(cell.checked_sub(1)?)?;
-            sheet.slot(column, index, grid, left, right)?
+            sheet.slot(column, top, grid, left, right)?
         } else {
             if out.len() != initial {
                 return None;
             }
-            let width = sheet
-                .body_width
-                .checked_sub(sheet.gap * (sheet.columns as u32 - 1))?
-                / sheet.columns as u32;
-            let top = sheet.pitch.checked_mul(index as u32)?;
-            if width == 0 || top + u32::from(sheet.font) > sheet.body_height {
+            let width = sheet.column_width()?;
+            if top.checked_add(u32::from(sheet.font))? > sheet.body_height {
                 return None;
             }
             RecordedSlot {

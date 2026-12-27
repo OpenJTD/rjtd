@@ -708,7 +708,7 @@ mod frame_link_tests {
         };
         let layout = PageLayout::default();
         let doc = recorded_document(9, 9);
-        let pages = recorded_box_text(&doc, layout, &[anchor]).unwrap();
+        let pages = recorded_box_text(&doc, layout, &[anchor]).unwrap().pages;
         assert_eq!(pages.len(), 1);
         let slots = &pages[&2].slots;
         assert_eq!(slots.len(), 2);

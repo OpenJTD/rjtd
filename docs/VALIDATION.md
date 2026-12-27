@@ -85,6 +85,13 @@ formats, fresh exports matched the page counts and MediaBox dimensions
 (within 1 pt per axis) on all 39 pages. This excludes the unverified
 `46.pdf` pairing. These checks do not establish text, rule or image placement.
 
+For seven of these pairs, the recorded-row renderer placed 37 embedded
+pictures on the expected pages in SVG and the layer tree. This includes
+11 single-frame GIFs in two columns. Each requires an unambiguous frame
+reference, matching dimensions and a bounded payload. Positions, wrapping
+and paint order remain candidates. Vector art and classless objects are
+outside this check.
+
 Controlled latest-version results do not resolve historical real-world
 pagination/orientation counterexamples. Preserve those experiments and verify
 applicability by rule and authoring version. Lack of an isolated contrast limits

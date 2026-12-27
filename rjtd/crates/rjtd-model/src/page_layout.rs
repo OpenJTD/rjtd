@@ -450,6 +450,7 @@ pub(super) fn page_layer_projection_json(
         lines,
         &BTreeMap::new(),
     );
+    core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
     let page_frame_projection =
         page_frame_projection(&core.document, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()
@@ -1242,7 +1243,7 @@ pub(super) fn page_layer_projection_json(
             );
         }
 
-        for (overlay_index, diagnostic) in image_payload_diagnostics(&core.document)
+        for (overlay_index, diagnostic) in image_payload_diagnostics(core)
             .into_iter()
             .filter(|_| native_image.is_none())
             .take(APP_IMAGE_DIAGNOSTIC_MAX_OVERLAYS)

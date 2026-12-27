@@ -5,15 +5,12 @@ impl Sheet {
     pub(super) fn slot(
         &self,
         column: usize,
-        row: usize,
+        top: u32,
         grid: u16,
         start: u16,
         end: u16,
     ) -> Option<RecordedSlot> {
-        let available = self
-            .body_width
-            .checked_sub(self.gap * (self.columns as u32 - 1))?
-            / self.columns as u32;
+        let available = self.column_width()?;
         // Without an explicit view grid, require a match to the nominal
         // quarter-em width within one em of the available column.
         let span = u32::from(grid) * u32::from(self.font) / 4;
@@ -27,7 +24,6 @@ impl Sheet {
         {
             return None;
         }
-        let top = self.pitch.checked_mul(row as u32)?;
         if top.checked_add(u32::from(self.font))? > self.body_height {
             return None;
         }
@@ -103,7 +99,13 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             };
             let start = offset + char_offset_at_utf16_unit(text, from - span.unit_start())?;
             let end = offset + char_offset_at_utf16_unit(text, to - span.unit_start())?;
-            let slot = sheet.slot(column, row, grid, left, right)?;
+            let slot = sheet.slot(
+                column,
+                sheet.pitch.checked_mul(row as u32)?,
+                grid,
+                left,
+                right,
+            )?;
             slices.push(Slice {
                 paragraph: *para,
                 start,
@@ -116,6 +118,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         layout: sheet.layout,
         pages: vec![slices],
         boxes: None,
+        pictures: RecordedPictures::default(),
     })
 }
 
