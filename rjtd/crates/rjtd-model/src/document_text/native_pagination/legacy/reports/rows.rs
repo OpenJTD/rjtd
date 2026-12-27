@@ -14,6 +14,7 @@ pub(super) struct Run<'a> {
 
 pub(super) struct Body<'a> {
     pub(super) bytes: Vec<u8>,
+    pub(super) bases: Vec<(usize, usize)>,
     pub(super) runs: Vec<Run<'a>>,
     pub(super) rows: Vec<Row>,
 }
@@ -66,7 +67,16 @@ impl<'a> Body<'a> {
             return None;
         }
         let rows = rows(&flow)?;
-        Some(Self { bytes, runs, rows })
+        let bases = bases
+            .into_iter()
+            .zip(spans.iter().map(|s| s.unit_start()))
+            .collect();
+        Some(Self {
+            bytes,
+            bases,
+            runs,
+            rows,
+        })
     }
 }
 
@@ -77,6 +87,7 @@ pub(super) struct Row {
     pub(super) hard: bool,
     pub(super) section: Option<u16>,
     pub(super) grid: Option<u16>,
+    pub(super) grid_fields: Option<std::ops::Range<usize>>,
     pub(super) anchors: Vec<(usize, u16)>,
     pub(super) cells: Vec<(usize, u16, u16)>,
     pub(super) pitch: Option<(u16, u16)>,
@@ -104,6 +115,8 @@ impl Row {
                         return None;
                     }
                     self.grid = Some(extent);
+                    let first = e.unit_start() + 6 + i;
+                    self.grid_fields = Some(first..first + args.len());
                 }
                 (0x20, [mode @ (8 | 9), v, _, _]) if *v > 0 => {
                     if self.pitch.replace((*mode, *v)).is_some() {

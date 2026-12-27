@@ -160,7 +160,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     }
     (e == events.len() && !slices.is_empty() && ruled.iter().all(|r| *r)).then_some(RecordedPages {
         layout: sheet.layout,
-        rules,
+        rules: rules.map(borders::Rules::Sheets),
         pages: vec![slices],
         boxes: None,
         pictures: RecordedPictures::default(),

@@ -292,6 +292,7 @@ pub(crate) enum RecordedRuleProfile {
     Form,
     Paired,
     Indexed,
+    Report,
 }
 
 pub(crate) fn recorded_rule_border_segment(
@@ -336,6 +337,13 @@ fn border_segment(
         (None | Some(RecordedRuleProfile::Form | RecordedRuleProfile::Paired), Some(4)) => {
             (0.8, true)
         }
+        // Report widths are nominal. The visibility bits remain separate
+        // from the preset, including on ruled cells with hidden sides.
+        (Some(RecordedRuleProfile::Report), None | Some(0 | 1 | 0xffff)) => (0.64, false),
+        (Some(RecordedRuleProfile::Report), Some(2)) => (0.96, false),
+        // Retain unresolved report styles in the layer tree, without
+        // synthesizing a solid stroke or discarding unrelated sides.
+        (Some(RecordedRuleProfile::Report), Some(7 | 15)) => (0.0, false),
         // Approximate legacy strokes from the local print profiles.
         // Unknown presets leave the entire legacy grid unpainted.
         (Some(RecordedRuleProfile::Compact), Some(0 | 0xffff)) => (0.32, false),
@@ -372,14 +380,14 @@ fn border_segment(
         _ => return None,
     };
     Some(NativeRuleBorderSegment {
-        reference_backed: profile.is_some(),
+        reference_backed: profile.is_some_and(|p| p != RecordedRuleProfile::Report),
         points,
         source_unit,
         direction,
         preset,
         transparency,
         color,
-        visible: transparency != Some(1),
+        visible: width > 0.0 && transparency != Some(1),
         stroke: format!(
             "#{:02x}{:02x}{:02x}",
             bgr & 0xff,
@@ -409,8 +417,13 @@ pub(crate) fn push_native_rule_borders_svg(svg: &mut String, segments: &[NativeR
 
 pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -> String {
     let [x0, y0, x1, y1] = segment.points;
+    let blocked = if segment.width == 0.0 {
+        r#","paintBlockedReason":"unsupported-rule-preset""#
+    } else {
+        ""
+    };
     format!(
-        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":{},\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false,\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
+        "{{\"type\":\"line\",\"projectionKind\":\"nativeRuleBorderProjection\",\"sourceBacked\":true,\"referenceBacked\":{},\"decoded\":false,\"geometryDecoded\":false,\"paintDecoded\":false{blocked},\"sourceUnit\":{},\"direction\":\"{}\",\"rawPreset\":{},\"rawTransparency\":{},\"rawColor\":{},\"visible\":{},\"x1\":{x0:.3},\"y1\":{y0:.3},\"x2\":{x1:.3},\"y2\":{y1:.3},\"strokeColor\":\"{}\",\"strokeWidth\":{:.3},\"strokeDasharray\":{}}}",
         segment.reference_backed,
         segment.source_unit,
         segment.direction,

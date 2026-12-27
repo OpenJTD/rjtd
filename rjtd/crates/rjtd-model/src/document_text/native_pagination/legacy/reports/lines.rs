@@ -8,6 +8,7 @@ use std::ops::Range;
 pub(super) struct Line {
     pub(super) slices: Vec<Slice>,
     anchors: Vec<u16>,
+    grid_row: Option<usize>,
     pub(super) pitch: u32,
     pub(super) height: u32,
 }
@@ -20,16 +21,21 @@ impl Line {
         top: u32,
         step: u32,
         number: usize,
-        anchors: &mut Vec<FrameAnchor>,
+        placed: &mut Placement,
     ) -> Option<()> {
         let available = sheet.body_height.checked_sub(top)?.min(step);
-        anchors.extend(self.anchors.into_iter().map(|id| FrameAnchor {
-            parent: None,
-            id,
-            page: number,
-            x: sheet.left,
-            y: sheet.top + top,
-        }));
+        if let Some(start) = self.grid_row {
+            placed.record(start, number, sheet.top + top, available)?;
+        }
+        placed
+            .anchors
+            .extend(self.anchors.into_iter().map(|id| FrameAnchor {
+                parent: None,
+                id,
+                page: number,
+                x: sheet.left,
+                y: sheet.top + top,
+            }));
         for mut slice in self.slices {
             if available == 0 {
                 return None;
@@ -189,6 +195,7 @@ impl Typesetter<'_> {
         lines.push(line);
         let height = lines.iter().map(|l| l.height).max()?.max(1);
         for line in &mut lines {
+            line.grid_row = row.grid.map(|_| row.start);
             if line.slices.is_empty() {
                 line.height = u32::from(self.sheet.font);
             }

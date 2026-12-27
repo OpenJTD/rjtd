@@ -277,7 +277,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         return None;
     }
     Some(RecordedPages {
-        rules,
+        rules: rules.map(borders::Rules::Sheets),
         boxes,
         pictures,
         figures: figures::collect(doc, sheet, &anchors).unwrap_or_default(),

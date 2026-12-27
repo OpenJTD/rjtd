@@ -114,7 +114,7 @@ pub(crate) struct RecordedLayout {
     boxes: Option<PageBoxes>,
     pictures: RecordedPictures,
     figures: figures::PageFigures,
-    rules: Option<borders::SheetRules>,
+    rules: Option<borders::Rules>,
 }
 
 impl DocumentCore {
@@ -147,7 +147,7 @@ pub(crate) struct RecordedPages {
     boxes: Option<PageBoxes>,
     pictures: RecordedPictures,
     figures: figures::PageFigures,
-    rules: Option<borders::SheetRules>,
+    rules: Option<borders::Rules>,
     layout: PageLayout,
     pages: Vec<Vec<Slice>>,
 }

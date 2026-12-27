@@ -69,6 +69,23 @@ fn recorded_report_prefix_and_reflow_preserve_every_paragraph_when_available() {
         }
         if id == "j200303c.jtd" {
             assert!(core.has_recorded_boxes());
+            let strokes = (1..=count)
+                .flat_map(|p| core.recorded_rule_borders(p as usize).unwrap_or_default())
+                .collect::<Vec<_>>();
+            assert_eq!(strokes.len(), 8647);
+            assert_eq!(strokes.iter().filter(|s| s.visible).count(), 6795);
+            assert!(strokes.iter().all(|s| !s.reference_backed));
+            assert!(
+                strokes
+                    .iter()
+                    .filter(|s| matches!(s.preset, Some(7 | 15)))
+                    .all(|s| !s.visible)
+            );
+            assert!(
+                core.get_page_layer_tree(9)
+                    .unwrap()
+                    .contains("nativeRuleBorderProjection")
+            );
             let layer = core.get_page_layer_tree(1).unwrap();
             assert!(layer.contains("recorded-frame-text-candidate"));
             assert!(layer.contains("indexed-report-row-candidate"));

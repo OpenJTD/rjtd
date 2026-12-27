@@ -3,6 +3,9 @@
 //! The saved logical count is a veto, never a target for splitting text.
 mod lines;
 mod rows;
+mod rules;
+use rules::Placement;
+pub(super) use rules::ReportRules;
 mod saved;
 
 use super::*;
@@ -82,7 +85,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
     };
     let mut rows = body.rows.iter().peekable();
     let mut pages = Vec::new();
-    let mut anchors = Vec::new();
+    let mut placed = Placement::default();
     for frame in &saved.pages {
         let mut lines = Vec::new();
         for r in &saved.lines[frame.first..=frame.last] {
@@ -104,7 +107,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
             frame,
             lines,
             pages.len() + 1,
-            &mut anchors,
+            &mut placed,
         )?);
     }
     if rows.peek()?.start != saved.lines.last()?.unit_end {
@@ -137,7 +140,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
                 pages.push(std::mem::take(&mut page));
                 top = 0;
             }
-            line.place(&mut page, &sheet, top, step, pages.len() + 1, &mut anchors)?;
+            line.place(&mut page, &sheet, top, step, pages.len() + 1, &mut placed)?;
             top += step;
         }
         if row.hard {
@@ -151,6 +154,8 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
     if pages.len() != count {
         return None;
     }
+    let mut anchors = placed.anchors;
+    let rules = ReportRules::read(&body, &sheet, placed.rows);
     let boxes = recorded_box_text(doc, sheet.layout, &anchors).map(|b| {
         anchors.extend(b.children);
         b.pages
@@ -161,7 +166,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
         boxes,
         pictures: RecordedPictures::collect(doc, &sheet, &anchors),
         figures: figures::collect(doc, &sheet, &anchors).unwrap_or_default(),
-        rules: None,
+        rules: Some(borders::Rules::Reports(rules)),
     })
 }
 
@@ -172,7 +177,7 @@ fn saved_page(
     frame: &saved::SavedPage,
     lines: Vec<Line>,
     number: usize,
-    anchors: &mut Vec<FrameAnchor>,
+    placed: &mut Placement,
 ) -> Option<Vec<Slice>> {
     let n = lines.len().checked_sub(1)?;
     let total = lines[..n].iter().map(|l| u64::from(l.pitch)).sum::<u64>();
@@ -190,7 +195,7 @@ fn saved_page(
             let distance = position * u64::from(frame.bottom - frame.top) / total;
             (frame.top + u32::try_from(distance).ok()?).checked_sub(top)?
         };
-        line.place(&mut page, sheet, top, step, number, anchors)?;
+        line.place(&mut page, sheet, top, step, number, placed)?;
         top += step;
     }
     Some(page)

@@ -23,6 +23,12 @@ pub(super) struct SheetRules {
     pub(super) gap: u32,
 }
 
+#[derive(Debug, Clone)]
+pub(super) enum Rules {
+    Sheets(SheetRules),
+    Reports(reports::ReportRules),
+}
+
 impl DocumentCore {
     pub(crate) fn recorded_rule_borders(
         &self,
@@ -31,6 +37,10 @@ impl DocumentCore {
         let rules = self.recorded_layout.as_ref()?.rules.as_ref()?;
         let resolver =
             crate::document_text_text_style::document_text_style_resolver(&self.document)?;
+        let rules = match rules {
+            Rules::Sheets(sheet) => sheet,
+            Rules::Reports(rows) => return rows.segments(page, &resolver),
+        };
         let flow = self.document.document_text_flow()?;
         let mut segments = Vec::new();
         let start = rules.rows.partition_point(|row| row.page < page);
@@ -153,7 +163,7 @@ impl SheetRules {
 // A mid-line horizontal run reserves its entire length. Its final
 // half-strip can overlap the next joint. Bottom rules leave cells open.
 // A gap in a mid-line rule (e.g. for a page number) must own a real cell.
-fn walk(
+pub(super) fn walk(
     grid: u16,
     inset: u16,
     pairs: &[u16],
@@ -175,6 +185,7 @@ fn walk(
         }
     }
     let form = profile == RecordedRuleProfile::Form;
+    let report = profile == RecordedRuleProfile::Report;
     let (pairs, tail) = pairs.as_chunks::<2>();
     if !tail.is_empty() || pairs.is_empty() || grid == 0 {
         return None;
@@ -183,12 +194,18 @@ fn walk(
     let mut next_cell = 0;
     let mut horizontal = false;
     for (i, &[state, count]) in pairs.iter().enumerate() {
-        let end = position.checked_add(count)?.checked_add(1)?;
+        let mut end = position.checked_add(count)?.checked_add(1)?;
+        // One report writer includes a terminal unit of blank padding.
+        // Only discard it after the final unpainted run.
+        if report && state == 0 && i + 1 == pairs.len() && end.checked_sub(1) == Some(grid) {
+            end = grid;
+        }
         if end > grid {
             return None;
         }
         let half = match (indexed, state) {
             (_, 0 | 8) => 0,
+            (false, 0x21 | 0x22) if report && count == 0 => 2,
             (false, 0x13 | 0x1b | 0x23 | 0x2b) if count == 0 => state >> 4,
             (true, 0x11..=0x13 | 0x15 | 0x16 | 0x115 | 0x116 | 0x214) if count == 0 => 1,
             (true, 0x14) => 1,
@@ -196,7 +213,12 @@ fn walk(
         };
         if half != 0 {
             let left = position.checked_sub(half)?;
-            if left < next_cell && !horizontal {
+            let double = report
+                && state == 0x2b
+                && i > 0
+                && pairs[i - 1] == [0x1b, 0]
+                && position == next_cell;
+            if left < next_cell && !horizontal && !double {
                 return None;
             }
             if left > next_cell {
@@ -225,6 +247,8 @@ fn walk(
         match cells.next() {
             Some(cell) if cell == (next_cell, grid) => {}
             None if form && next_cell + 1 == grid => {}
+            // An empty report divider contains no cell or visible text.
+            None if report && next_cell == 0 => {}
             _ => return None,
         }
     }
@@ -329,4 +353,27 @@ fn recorded_paired_rules_only_admit_empty_markers_on_closed_rows() {
     assert!(check(&closed, &[(2, 104)]).is_none());
     assert!(check(&open, &[(0, 0)]).is_none());
     assert!(check(&open, &[(2, 104)]).is_some());
+}
+
+#[test]
+fn recorded_report_rules_check_terminal_blank_and_double_boundaries() {
+    let accepts = |grid, pairs: &[u16], cells: &[(u16, u16)]| {
+        walk(
+            grid,
+            0,
+            pairs,
+            cells.iter().copied(),
+            RecordedRuleProfile::Report,
+            |_, _, _, _| Some(()),
+        )
+        .is_some()
+    };
+    assert!(accepts(226, &[8, 217, 8, 5, 0, 1], &[(0, 226)]));
+    assert!(!accepts(226, &[8, 217, 8, 5, 8, 1], &[(0, 226)]));
+    assert!(!accepts(226, &[8, 217, 8, 5, 0, 2], &[(0, 226)]));
+    let paired = [0x1b, 0, 8, 12, 0x1b, 0, 0x2b, 0, 8, 41, 0x13, 0];
+    assert!(accepts(60, &paired, &[(2, 14), (18, 58)]));
+    assert!(!accepts(60, &paired, &[(2, 14), (17, 58)]));
+    assert!(!accepts(60, &paired, &[]));
+    assert!(accepts(190, &[8, 175, 0, 12], &[]));
 }

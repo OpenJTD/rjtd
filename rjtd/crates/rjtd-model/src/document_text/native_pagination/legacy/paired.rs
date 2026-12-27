@@ -173,7 +173,7 @@ pub(super) fn project(
     let boxes = recorded_box_text(doc, sheet.layout, &anchors)?;
     anchors.extend(boxes.children);
     Some(RecordedPages {
-        rules: Some(rules),
+        rules: Some(borders::Rules::Sheets(rules)),
         boxes: Some(boxes.pages),
         pictures: RecordedPictures::collect(doc, sheet, &anchors),
         figures: figures::collect(doc, sheet, &anchors).unwrap_or_default(),
@@ -189,6 +189,6 @@ impl DocumentCore {
         self.recorded_layout
             .as_ref()
             .and_then(|layout| layout.rules.as_ref())
-            .is_some_and(|r| r.profile == borders::RecordedRuleProfile::Paired)
+            .is_some_and(|r| matches!(r,borders::Rules::Sheets(s) if s.profile==borders::RecordedRuleProfile::Paired))
     }
 }
