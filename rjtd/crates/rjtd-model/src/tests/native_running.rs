@@ -1,18 +1,7 @@
 use super::*;
 use crate::*;
 
-fn running_document(facing: bool, cover_off: bool, number_flag: u32) -> Document {
-    let values: Vec<(u32, &str)> = if facing {
-        vec![
-            (0, "- ? -"),
-            (1, "ODD<&"),
-            (2, "EVEN"),
-            (5, "BOTTOM"),
-            (6, "BOTTOM"),
-        ]
-    } else {
-        vec![(0, "- ? -"), (1, "TOP<&"), (5, "BOTTOM")]
-    };
+fn running_header(values: &[(u32, &str)]) -> Vec<u8> {
     let mut header = vec![0; 16 + values.len() * 536 + 8];
     header[..8].copy_from_slice(b"SsmgV.01");
     header[8..12].copy_from_slice(&(values.len() as u32).to_be_bytes());
@@ -38,6 +27,22 @@ fn running_document(facing: bool, cover_off: bool, number_flag: u32) -> Document
             header[at..at + 4].copy_from_slice(&value.to_be_bytes());
         }
     }
+    header
+}
+
+fn running_document(facing: bool, cover_off: bool, number_flag: u32) -> Document {
+    let values: Vec<(u32, &str)> = if facing {
+        vec![
+            (0, "- ? -"),
+            (1, "ODD<&"),
+            (2, "EVEN"),
+            (5, "BOTTOM"),
+            (6, "BOTTOM"),
+        ]
+    } else {
+        vec![(0, "- ? -"), (1, "TOP<&"), (5, "BOTTOM")]
+    };
+    let header = running_header(&values);
     let mut view = vec![0, 1, 0, 2, 0x10, 0, 0, 0, 0, 0];
     let mut record = |code: u16, payload: &[u8]| {
         view.extend(code.to_be_bytes());
@@ -219,4 +224,53 @@ fn running_cover_suppression_keeps_page_numbers_and_rejects_unknown_configuratio
     let bytes = view.payload()[..view.payload().len() - 1].to_vec();
     *view = UnknownStyle::from_stream(DOCUMENT_VIEW_STYLES_PATH, bytes);
     assert!(native_running_text(&truncated, layout, WritingMode::Horizontal, 1).is_none());
+}
+
+#[test]
+fn number_only_template_does_not_enable_printing_on_its_own() {
+    let template = running_header(&[(0, "- ? -")]);
+    for (mode, active, centered, distance, expected) in [
+        (8, 1, 1, 1800u16, true),
+        (0, 1, 1, 1800, false),
+        (8, 0, 1, 1800, false),
+        (8, 1, 0, 1800, false),
+        (8, 1, 1, 0, false),
+        (8, 1, 1, 4000, false),
+    ] {
+        let mut doc = running_document(false, false, 0);
+        doc.raw_streams.retain(|s| s.name() != "/Header");
+        doc.push_raw_stream(RawStream::new("/Header", template.clone()));
+        doc.push_raw_stream(RawStream::new("/LineMark", vec![9, 8]));
+        let mut view = vec![0; 10];
+        let mut record = |code: u16, v: &[u8]| {
+            view.extend(code.to_be_bytes());
+            view.extend((v.len() as u16).to_be_bytes());
+            view.extend(v);
+        };
+        let mut font = [0; 21];
+        font[0] = 31;
+        font[3..5].copy_from_slice(&370_u16.to_be_bytes());
+        record(0x1006, &font);
+        record(0x1007, &[0x84, 7, 0, 0, 0x84, 0, 7, 5, 1, 1, mode, 0]);
+        let [hi, lo] = distance.to_be_bytes();
+        record(0x3106, &[3, 0, 9, centered, hi, lo]);
+        let mut style = [0; 21];
+        style[1] = 0x3f;
+        style[19] = active;
+        record(0x3107, &style);
+        doc.unknown_styles.clear();
+        doc.push_unknown_style(UnknownStyle::from_stream(DOCUMENT_VIEW_STYLES_PATH, view));
+        let layout = PageLayout::default().with_margin_px(120.0);
+        let result = native_running_text(&doc, layout, WritingMode::Horizontal, 3);
+        assert_eq!(result.is_some(), expected);
+        if let Some(items) = result {
+            assert_eq!(items.len(), 1);
+            let mut svg = String::new();
+            push_native_running_svg(&mut svg, &items, "serif");
+            assert!(svg.contains(">- 3 -</text>"));
+            let mut json = String::new();
+            push_native_running_layer_json(&mut json, &items, "serif");
+            assert!(json.contains(r#""text":"- 3 -""#));
+        }
+    }
 }

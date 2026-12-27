@@ -24,7 +24,22 @@ pub(crate) fn native_running_text(
     if writing_mode.is_vertical() || page_number == 0 {
         return None;
     }
-    let source = native_running_source(document)?;
+    let Some(source) = native_running_source(document) else {
+        let (slot, mm100) = super::source::recorded_number_slot(document)?;
+        let offset = hundredth_millimeters_to_css_px(u32::from(mm100));
+        let font_size = document_default_font_size_px(document)?;
+        // Distance is measured to the baseline, not the top of the em.
+        if offset >= layout.margin_bottom_px() || offset + font_size >= layout.height_px() {
+            return None;
+        }
+        return Some(vec![number_item(
+            slot,
+            page_number,
+            layout,
+            offset,
+            font_size,
+        )]);
+    };
     let slots = source.slots;
     let facing = source.facing;
     let cover_off = source.cover_off;
@@ -76,17 +91,33 @@ pub(crate) fn native_running_text(
         });
     }
     if page_number_enabled {
-        output.push(NativeRunningText {
-            slot: slots[0].clone(),
-            role: "pageNumber",
-            text: format!("- {page_number} -"),
-            x: layout.width_px() / 2.0,
-            baseline: layout.height_px() - number_offset,
-            anchor: "middle",
+        output.push(number_item(
+            slots[0].clone(),
+            page_number,
+            layout,
+            number_offset,
             font_size,
-        });
+        ));
     }
     Some(output)
+}
+
+fn number_item(
+    slot: HeaderTextCandidate,
+    page_number: usize,
+    layout: PageLayout,
+    offset: f32,
+    font_size: f32,
+) -> NativeRunningText {
+    NativeRunningText {
+        slot,
+        role: "pageNumber",
+        text: format!("- {page_number} -"),
+        x: layout.width_px() / 2.0,
+        baseline: layout.height_px() - offset,
+        anchor: "middle",
+        font_size,
+    }
 }
 
 pub(crate) fn push_native_running_svg(

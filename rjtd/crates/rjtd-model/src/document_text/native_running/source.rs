@@ -32,6 +32,38 @@ pub struct NativeRunningSource {
     pub(super) number_mm100: u16,
 }
 
+// Older horizontal documents can store the default number template even
+// when printing is off. Require the single-slot profile, page mode, centred
+// number record and its active style together. The modern trailer policy
+// belongs to a different source profile.
+#[cfg(feature = "rendering")]
+pub(super) fn recorded_number_slot(document: &Document) -> Option<(HeaderTextCandidate, u16)> {
+    use crate::document_text_text_style::document_view_style_payload;
+    use crate::{raw_stream_bytes, read_be16_at};
+    if read_be16_at(raw_stream_bytes(document, "/LineMark")?, 0)? != 0x0908
+        || document
+            .unknown_styles()
+            .iter()
+            .any(|s| s.name() == Some(PAGE_LAYOUT_STYLE_PATH))
+        || document_view_style_payload(document, 0x1007)?
+            != [0x84, 7, 0, 0, 0x84, 0, 7, 5, 1, 1, 8, 0]
+    {
+        return None;
+    }
+    let [3, 0, 9, 1, hi, lo] = document_view_style_payload(document, 0x3106)? else {
+        return None;
+    };
+    let distance = u16::from_be_bytes([*hi, *lo]);
+    let mut style = [0; 21];
+    style[1] = 0x3f;
+    style[19] = 1;
+    if distance == 0 || document_view_style_payload(document, 0x3107)? != style {
+        return None;
+    }
+    let [slot]: [HeaderTextCandidate; 1] = document.header_text_candidates().try_into().ok()?;
+    (slot.slot_id() == 0 && slot.text() == "- ? -").then_some((slot, distance))
+}
+
 pub(super) fn native_running_source(document: &Document) -> Option<NativeRunningSource> {
     if document
         .unknown_styles()
