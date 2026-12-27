@@ -52,7 +52,6 @@ pub(super) fn indexed_grid(
     marks: &[PageMarkRecordHeader],
     starts: &[usize],
 ) -> Option<(Vec<RowOffset>, borders::SheetRules)> {
-    use rjtd_core::document_text::DocumentTextStyleTypedValue::{U8, U16};
     let resolver = crate::document_text_text_style::document_text_style_resolver(doc)?;
     let flow = doc.document_text_flow()?;
     let mut offsets = Vec::with_capacity(rows.len());
@@ -79,18 +78,8 @@ pub(super) fn indexed_grid(
                     continue;
                 }
                 for unit in event.unit_start()..event.unit_end() {
-                    let value = |key| resolver.uniform_optional_value_in_range(unit, unit + 1, key);
-                    let em = match value(2)? {
-                        None | Some(U16(0)) => sheet.font,
-                        Some(U16(n @ 1..=0xfffc)) => n,
-                        _ => return None,
-                    };
-                    let scaled = match value(5)? {
-                        None | Some(U8(0 | 100)) => em,
-                        Some(U8(200)) => em.checked_mul(2)?,
-                        _ => return None,
-                    };
-                    height = height.max(scaled);
+                    let size = indexed::Size::read(&resolver, sheet.font, unit, unit + 1)?;
+                    height = height.max(size.height);
                 }
             }
             if y.checked_add(u32::from(height))? > sheet.body_height {

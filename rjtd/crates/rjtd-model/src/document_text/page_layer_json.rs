@@ -58,14 +58,16 @@ pub(crate) fn push_page_layer_text_run_json(
     native_line_mark_index: Option<usize>,
     character_style: &DocumentTextCharacterStyle,
     field: Option<&DocumentTextFieldCandidate>,
+    recorded_slot: Option<RecordedSlot>,
     source_line_basis: Option<&str>,
 ) {
     let font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
     let font_scale = f64::from(font_size / APP_FONT_SIZE_PX);
-    let recorded = RecordedSlot::matches_basis(source_line_basis);
-    let (width, height) = if recorded {
+    let source_line_basis = recorded_slot.map(RecordedSlot::basis).or(source_line_basis);
+    let advance = recorded_slot.map_or(font_size, |s| s.advance_px(font_size));
+    let (width, height) = if recorded_slot.is_some() {
         (
-            text_display_column_width(&fragment.text) as f64 * f64::from(font_size) * 0.5,
+            text_display_column_width(&fragment.text) as f64 * f64::from(advance) * 0.5,
             f64::from(font_size),
         )
     } else if writing_mode.is_vertical() {
@@ -91,6 +93,12 @@ pub(crate) fn push_page_layer_text_run_json(
         let basis = size.basis;
         output.push_str(&format!(
             ",\"fontSize\":{font_size:.3},\"fontSizeBasis\":\"{basis}\""
+        ));
+    }
+    if advance != font_size {
+        output.push_str(&format!(
+            ",\"gridScaleCandidate\":{:.6}",
+            advance / font_size
         ));
     }
     if let Some(flags) = character_style.flags {
@@ -131,8 +139,8 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if recorded {
-        recorded_text_positions(&fragment.text, font_size)
+    let positions = if recorded_slot.is_some() {
+        recorded_text_positions(&fragment.text, advance)
     } else {
         text_positions_px_for_mode(layout, writing_mode, &fragment.text)
             .into_iter()

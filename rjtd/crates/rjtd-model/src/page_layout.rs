@@ -1157,9 +1157,8 @@ pub(super) fn page_layer_projection_json(
                     line.native_line_mark_index,
                     &character_style,
                     field,
-                    if let Some(slot) = line.recorded_slot {
-                        Some(slot.basis())
-                    } else if core.writing_mode.is_vertical() {
+                    line.recorded_slot,
+                    if line.recorded_slot.is_some() || core.writing_mode.is_vertical() {
                         None
                     } else {
                         linked_footnote_body_line_top(
@@ -1173,9 +1172,9 @@ pub(super) fn page_layer_projection_json(
                 );
                 if core.writing_mode.is_vertical() {
                     y += vertical_text_advance_px(&fragment.text) * font_scale;
-                } else if let Some(size) = fit {
+                } else if let Some((slot, size)) = line.recorded_slot.zip(fit) {
                     x += text_display_column_width(&fragment.text) as f64
-                        * f64::from(size.px * character_style.font_scale())
+                        * f64::from(slot.advance_px(size.px * character_style.font_scale()))
                         * 0.5;
                 } else {
                     x += text_width_px(layout, &fragment.text) * font_scale;

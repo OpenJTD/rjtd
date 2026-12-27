@@ -36,6 +36,7 @@ impl Sheet {
             width,
             font: self.font,
             ruled: true,
+            advance: None,
         })
     }
 }

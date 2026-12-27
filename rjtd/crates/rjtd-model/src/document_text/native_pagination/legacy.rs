@@ -3,6 +3,7 @@
 mod borders;
 mod flow;
 mod headers;
+mod indexed;
 mod metrics;
 mod pictures;
 use pictures::RecordedPictures;
@@ -22,6 +23,7 @@ pub(crate) struct RecordedSlot {
     width: u32,
     font: u16,
     ruled: bool,
+    advance: Option<u16>,
 }
 
 impl RecordedSlot {
@@ -32,8 +34,13 @@ impl RecordedSlot {
         if self.ruled { Self::GRID } else { Self::FLOW }
     }
 
-    pub(crate) fn matches_basis(basis: Option<&str>) -> bool {
-        matches!(basis, Some(Self::GRID | Self::FLOW))
+    pub(crate) fn has_grid_advance(self) -> bool {
+        self.advance.is_some()
+    }
+
+    pub(crate) fn advance_px(self, font_size: f32) -> f32 {
+        self.advance
+            .map_or(font_size, |n| hundredth_millimeters_to_css_px(u32::from(n)))
     }
 
     pub(crate) fn placement(self) -> PageLayerTextPlacement {
@@ -54,6 +61,12 @@ impl RecordedSlot {
 
     pub(crate) fn font_size(self, text: &str) -> DocumentTextFontSize {
         let em = hundredth_millimeters_to_css_px(u32::from(self.font));
+        if self.advance.is_some() {
+            return DocumentTextFontSize {
+                px: em,
+                basis: "indexed-cell-scale-candidate",
+            };
+        }
         let width = hundredth_millimeters_to_css_px(self.width);
         let columns = text_display_column_width(text).max(1) as f32;
         DocumentTextFontSize {

@@ -56,6 +56,14 @@ pub(crate) fn page_text_line_style_fragments(
     let Some(resolver) = resolver else {
         return fragments;
     };
+    resolved_style_fragments(document, fragments, resolver)
+}
+
+pub(crate) fn resolved_style_fragments(
+    document: &Document,
+    fragments: Vec<PageLayerTextFragment>,
+    resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
+) -> Vec<PageLayerTextFragment> {
     fragments
         .into_iter()
         .flat_map(|mut fragment| {

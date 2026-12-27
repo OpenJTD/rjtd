@@ -315,6 +315,44 @@ fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
             }
         );
     }
+    let (index, heading) = core.pages[0]
+        .iter()
+        .enumerate()
+        .find(|(_, line)| {
+            let slot = line.recorded_slot.unwrap();
+            slot.has_grid_advance()
+                && slot.font_size(line.text()).px == hundredth_millimeters_to_css_px(846)
+        })
+        .unwrap();
+    let slot = heading.recorded_slot.unwrap();
+    let height = slot.font_size(heading.text()).px;
+    assert_eq!(
+        slot.advance_px(height),
+        hundredth_millimeters_to_css_px(438)
+    );
+    for offset in heading.char_start()..=heading.char_end() {
+        let cursor = cursor_rect_from_line(core.page_layout, 0, index, heading, offset);
+        assert_eq!(
+            char_offset_for_x(core.page_layout, heading, cursor.x),
+            offset
+        );
+    }
+    // Local glyph bounds in the PDF measurement pass can change the
+    // glyph transform, but never the x origins of subsequent fragments.
+    let targets = core.page_text_advance_targets(9).unwrap();
+    let widths = targets.into_iter().map(|unit| (unit, 42.0)).collect();
+    let first = core.render_page_svg(9).unwrap();
+    let measured = core.render_page_svg_with_text_widths(9, &widths).unwrap();
+    let origins = |svg: &str| {
+        svg.split(r#"<text class="rjtd-text" x=""#)
+            .skip(1)
+            .map(|s| s.split_once('"').unwrap().0.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(!origins(&first).is_empty());
+    assert!(first.contains("data-grid-scale-candidate"));
+    assert_ne!(first, measured);
+    assert_eq!(origins(&first), origins(&measured));
     assert_eq!(visible(&rendered), body);
     assert!(matches!(
         DocumentCore::from_document_with_limits(

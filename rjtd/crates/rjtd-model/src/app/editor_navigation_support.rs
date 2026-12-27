@@ -1180,13 +1180,13 @@ pub(crate) fn cursor_rect_from_line(
     let units = column_units_before(line, char_offset);
     if let Some(slot) = line.recorded_slot {
         let origin = slot.placement();
-        let height = f64::from(slot.font_size(line.text()).px);
+        let height = slot.font_size(line.text()).px;
         return CursorRect {
             page_index,
             line_index,
-            x: origin.x + units * height * 0.5,
+            x: origin.x + units * f64::from(slot.advance_px(height)) * 0.5,
             y: origin.y,
-            height,
+            height: f64::from(height),
         };
     }
     let x = layout.margin_px() as f64 + units * column_width_px(layout);
@@ -1218,7 +1218,7 @@ pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64)
     let (origin, advance) = match line.recorded_slot {
         Some(slot) => (
             slot.placement().x,
-            f64::from(slot.font_size(line.text()).px) * 0.5,
+            f64::from(slot.advance_px(slot.font_size(line.text()).px)) * 0.5,
         ),
         None => (layout.margin_px() as f64, column_width_px(layout)),
     };

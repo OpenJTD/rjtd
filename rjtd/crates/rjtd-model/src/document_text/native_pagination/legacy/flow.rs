@@ -167,7 +167,9 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             project_row(pages.last_mut()?, &runs, flow, row, sheet, column, offset)?;
         }
     }
-    if sheet.columns == 1 {
+    if let Some(grid) = &rules {
+        indexed::refine(doc, sheet, grid, &mut pages);
+    } else if sheet.columns == 1 {
         metrics::wrap_body(doc, sheet, &anchors, &mut pages);
     }
     let boxes = recorded_box_text(doc, sheet.layout, &anchors).map(|boxes| {
@@ -463,6 +465,7 @@ fn project_row(
                 width,
                 font: sheet.font,
                 ruled: false,
+                advance: None,
             }
         };
         if let Some(font) = metrics.font {

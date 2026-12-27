@@ -305,13 +305,31 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .map_or(font_family.as_str(), |(_, family)| family.as_str());
                 let font_size = unscaled_font_size * character_style.font_scale();
-                let width = fragment
+                let measured = fragment
                     .source_span
                     .as_ref()
                     .and_then(|span| measured_widths.get(&span.unit_start()))
                     .copied()
-                    .filter(|width| width.is_finite() && *width > 0.0)
-                    .unwrap_or_else(|| {
+                    .filter(|width| width.is_finite() && *width > 0.0);
+                // The PDF pass measures glyphs in the text node's local
+                // coordinates, before its enclosing scale. Fit those glyphs
+                // into the grid rather than moving the following run.
+                let (width, scale) = if let Some(slot) =
+                    line.recorded_slot.filter(|s| s.has_grid_advance())
+                {
+                    let ems = text_display_column_width(&fragment.text) as f32 * 0.5;
+                    let width = ems * slot.advance_px(font_size);
+                    let scale = width / measured.unwrap_or(ems * font_size);
+                    (
+                        width,
+                        if scale.is_finite() && scale > 0.0 {
+                            scale
+                        } else {
+                            1.0
+                        },
+                    )
+                } else {
+                    let width = measured.unwrap_or_else(|| {
                         if fit.is_some() {
                             return text_display_column_width(&fragment.text) as f32
                                 * font_size
@@ -319,6 +337,8 @@ pub(crate) fn render_text_page_svg(
                         }
                         text_width_px(layout, &fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
                     });
+                    (width, 1.0)
+                };
                 let baseline = fragment
                     .source_span
                     .as_ref()
@@ -343,6 +363,9 @@ pub(crate) fn render_text_page_svg(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
+                if scale != 1.0 {
+                    svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-grid-scale-candidate="true">"#, x * (1.0 - scale)));
+                }
                 push_svg_text_run(
                     &mut svg,
                     "rjtd-text",
@@ -356,6 +379,9 @@ pub(crate) fn render_text_page_svg(
                     Some(&character_style),
                     field,
                 );
+                if scale != 1.0 {
+                    svg.push_str("</g>");
+                }
                 if let Some(annotation) = &fragment.ruby_annotation {
                     push_svg_ruby_annotation(
                         &mut svg,
