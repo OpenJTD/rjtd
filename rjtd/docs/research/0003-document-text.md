@@ -475,6 +475,15 @@ has no single physical span. A boundary inside a surrogate pair or a
 delimited inline value disqualifies the indexed scan. Page layout
 separately checks row ends, table grids and page ranges.
 
+Long documents saved by Ichitaro 2026 use the same layout. An index of up to 30
+body blocks fits in one storage block; a longer one spans several contiguous
+storage blocks and is read in the same way. The word after the last
+(length, ID) pair stays opaque. In the 69 private documents examined, which have
+2, 3, 5, 6, 8, 23, 30 to 33 and 100 body blocks, it was always between 0 and
+N - 1 for N body blocks, so an index with a larger value is rejected. Six of the
+69 are real-world documents; each has an index of one storage block and a last
+word of 0 or 1. Other block counts are assumed to use the same layout.
+
 Core inline map ranges include `0x001d`/`0x001e`. Model text ranges now exclude
 those wrappers when their length equals the complete visible UTF-16 string
 plus two units; malformed or non-contiguous inline strings have no guessed
