@@ -83,7 +83,7 @@ scripts/regenerate-pdf-output.sh
 | 確認したいこと | 管理文書 |
 | --- | --- |
 | 何が動き、どこまで対応するか | [機能状況](docs/FEATURE-STATUS.ja.md) |
-| 実際に何を検証したか | [検証](docs/VALIDATION.ja.md#最新-checkpoint-2026-10-18) |
+| 実際に何を検証したか | [検証](docs/VALIDATION.ja.md) |
 | 次に何をするか | [TODO](TODO.ja.md)。順序と完了条件は [roadmap](docs/ROADMAP.ja.md) |
 | project と code の境界 | [憲章](docs/CHARTER.ja.md)、[architecture](docs/ARCHITECTURE.ja.md) |
 | workspace と CLI の使い方 | [workspace guide](rjtd/README.ja.md)、[CLI 診断](rjtd/docs/CLI-DIAGNOSTICS.ja.md) |

@@ -1,11 +1,24 @@
 # rjtd Validation Record
 
-Latest implementation checkpoint: 2026-10-18. This records checks and their
-limits; it does not define future priorities or certify complete JTD fidelity.
+This record describes the scope and limits of local checks.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
 
-## Latest Checkpoint (2026-10-18)
+## Indexed pagination and wrapped ruby (2026-12-27)
+
+The originals reported in [#34](https://github.com/OpenJTD/rjtd/issues/34)
+and [#35](https://github.com/OpenJTD/rjtd/issues/35) were unavailable.
+The checks below use independent fixtures. See [research record 0003](../rjtd/docs/research/0003-document-text.md)
+for the conditions under which the model uses saved rows.
+
+| Check | Result | Limit |
+| --- | --- | --- |
+| Synthetic 60,000 UTF-16 units in three parts, 127 characters plus LF per complete paragraph, 40 cells and 40 rows per page | Exact extracted body with both builds. The 0.0.3 PDF wrapped at 35 characters and had 62 pages. The revised PDF matched all 1,875 expected rows across 47 pages. | The boundaries come from fixture construction. A continuous 60,000-unit control with 40 cells produced 1,500 rows across 38 pages. |
+| Local 90-paragraph control with the same body and saved marks repacked into three QLST parts | Five pages became three. The native reference and the new PDF both had 40, 40 and 10 lines. | The comparison omitted spaces in native PDF text extraction. The revised baselines were 1.2–1.4 pt lower. |
+| Three [public ruby controls](https://github.com/OpenJTD/corpus/tree/main/samples/native) repacked into QLST parts | Body line endings and reading placement by line matched the native PDFs. Separate 10.5 pt fallback fixtures rendered `よみがなを` on one line or `よみ` and `がなを` on successive lines, each once. | Native controls keep groups together. The split is an estimate. |
+| Unmodified local controls, 63 JTD, one JTT and one JTTC | Extraction and page counts matched 0.0.3. All 65 page counts matched the native PDFs. | This check does not compare individual glyphs or images. |
+
+## Implementation checkpoint (2026-10-18)
 
 Scope: `ca4bdf38faca902df3632e33518cb07049c57914` plus the uncommitted portable
 interpretation, original-CFB retention, restricted source-patch and hardening
