@@ -212,7 +212,7 @@ fn indexed_rows(doc: &Document, sheet: &Sheet, rows: &mut Vec<Row>, line: &[u8])
         let a = pair[0].unit_end();
         let b = pair[1].unit_start();
         // A split frame or stale fallback text in the gap must disqualify
-        // the whole plan. The core scanner only joins plain text seams.
+        // this grid profile. Its split rows require plain text seams.
         let mut events = flow.events_overlapping(a - 1..b + 1);
         let before = events.next()?;
         let gap = events.next()?;

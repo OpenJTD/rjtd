@@ -100,7 +100,9 @@ pub(super) fn qlst_parts(bytes: &[u8]) -> Option<Vec<(DocumentTextSourceSpan, us
     if head.id != 0
         || index.get(..8)? != b"QLSTV.01"
         || word(index, 8)? != count
-        || word(index, 12 + count * 8)? != 0
+        // Both final words occur with complete, ordered payloads. The
+        // trailing field is outside the (length, id) pairs and is opaque.
+        || !matches!(word(index, 12 + count * 8)?, 0 | 1)
         || head.len != 16 + count * 8
         || parts.last()?.start >= head.start
         || parts.windows(2).any(|w| w[0].start >= w[1].start)
@@ -442,6 +444,16 @@ mod tests {
     }
 
     #[test]
+    fn a_nonzero_index_tail_does_not_extend_the_last_payload() {
+        let mut data = segmented(&[65], &[66]);
+        let end = START + 2 * BLOCK + 32;
+        data[end - 1] = 1;
+        assert_eq!(extract_document_text(&data), "AB");
+        data[end - 1] = 2;
+        assert!(document_text_qlst_spans(&data).is_none());
+    }
+
+    #[test]
     fn rejects_missing_or_inconsistent_directory_fields() {
         let data = segmented(&[65], &[66]);
         assert_eq!(document_text_qlst_spans(&data).unwrap().len(), 2);
@@ -469,15 +481,51 @@ mod tests {
     }
 
     #[test]
-    fn split_metadata_or_surrogates_do_not_create_false_source_spans() {
+    fn indexed_seams_keep_ruby_context_and_hide_both_style_tails() {
+        let units = [28, 1, 7, 0, 0, 3, 29, 65, 30, 5, 0, 1, 31, 66];
+        for seam in [1, 3, 6, 9, 11, 13] {
+            let data = segmented(&units[..seam], &units[seam..]);
+            assert_eq!(extract_document_text(&data), "AB");
+            let map = map_document_text(&data);
+            let inline = map.entries().iter().find(|e| e.text() == "A").unwrap();
+            assert_eq!(
+                inline.unit_start(),
+                if seam <= 6 { 138 + 6 - seam } else { 16 }
+            );
+            assert_eq!(inline.unit_end(), inline.unit_start() + 3);
+        }
+    }
+
+    #[test]
+    fn split_frames_stay_opaque_without_a_false_contiguous_record() {
+        let data = segmented(
+            &[65, 28, 48, 12, 0, 1, 65],
+            &[66, 0, 12, 0, 48, 31, 66, 28, 32, 7, 7, 0, 32, 31, 67],
+        );
+        assert_eq!(extract_document_text(&data), "ABC");
+        let map = map_document_text(&data);
+        assert_eq!(map.records().len(), 1);
+        assert_eq!(map.records()[0].source_span().unit_start(), 145);
+        assert!(parse_document_text_row_headers(&data).is_empty());
+    }
+
+    #[test]
+    fn split_inline_values_or_surrogates_do_not_create_false_source_spans() {
         for (left, right) in [
             (&[65, 0xd83d][..], &[0xde00, 66][..]),
-            (&[28, 48, 12, 0, 1, 65][..], &[66, 0, 12, 0, 48, 31, 66][..]),
+            (
+                &[28, 1, 7, 0, 0, 3, 29, 65][..],
+                &[66, 30, 5, 0, 1, 31, 67][..],
+            ),
         ] {
             let bytes = segmented(left, right);
-            let spans = document_text_qlst_spans(&bytes).unwrap();
-            assert!(!super::super::scanner::plain_text_seams(&bytes, &spans));
-            assert!(parse_document_text_row_headers(&bytes).is_empty());
+            assert!(document_text_qlst_spans(&bytes).is_some());
+            assert!(
+                map_document_text(&bytes)
+                    .entries()
+                    .iter()
+                    .all(|e| e.text() != "AB" && e.text() != "A😀B")
+            );
         }
     }
 }

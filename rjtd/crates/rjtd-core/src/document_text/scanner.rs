@@ -1,8 +1,7 @@
 use super::*;
 
-/// Shared scanner for plain text, source mapping and record inventory. Indices
-/// passed to the sinks are absolute UTF-16 word offsets. The local slice keeps
-/// inline lookbehind and lookahead inside the same content segment.
+/// Shared scanner for plain text, source mapping and record inventory. The
+/// sinks receive physical UTF-16 offsets even for a segmented logical body.
 pub(super) fn scan(
     data: &[u8],
     range: Option<std::ops::Range<usize>>,
@@ -10,71 +9,96 @@ pub(super) fn scan(
     mut record: impl FnMut(DocumentTextRecord),
 ) {
     if range.is_none()
-        && let Some(spans) = document_text_qlst_spans(data)
-        && plain_text_seams(data, &spans)
+        && let Some(body) = IndexedBody::read(data)
     {
-        for span in spans {
-            scan_range(
-                data,
-                Some(span.unit_start()..span.unit_end()),
-                &mut emit,
-                &mut record,
-            );
-        }
+        // Read lookbehind, lookahead and frame footers in logical order.
+        // A record that straddles storage blocks has no single physical
+        // span. Preserve its opener and opaque bytes without inventing one.
+        scan_range(
+            &body.bytes,
+            Some(0..body.bytes.len() / 2),
+            &body.ends,
+            |start, end, element| {
+                let (offset, limit) = body.location(start);
+                debug_assert!(end <= limit);
+                emit(offset + start, offset + end, element);
+            },
+            |frame| {
+                let span = frame.source_span();
+                let (offset, limit) = body.location(span.unit_start());
+                if span.unit_end() <= limit
+                    && let Some(physical) =
+                        DocumentTextRecord::in_content(data, offset + span.unit_start())
+                {
+                    record(physical);
+                }
+            },
+        );
         return;
     }
-    scan_range(data, range, emit, record);
+    scan_range(data, range, &[], emit, record);
 }
 
-// The current map can represent two adjacent text runs at distinct source
-// offsets. A split frame, cache or scalar cannot be represented by one span.
-// Require every seam to be inside visible text in a single bounded traversal.
-pub(super) fn plain_text_seams(data: &[u8], spans: &[DocumentTextSourceSpan]) -> bool {
-    // Cheaply rule out seams touching controls before allocating a joined
-    // validation buffer. Most segmented records in the corpus split here.
-    if spans.windows(2).any(|pair| {
-        let end = pair[0].byte_end();
-        let start = pair[1].byte_start();
-        [end - 2, start]
-            .iter()
-            .any(|&i| is_control_boundary(u16::from_be_bytes([data[i], data[i + 1]])))
-    }) {
-        return false;
-    }
-    let mut logical = Vec::new();
-    let mut seams = Vec::new();
-    for span in spans {
-        if !logical.is_empty() {
-            seams.push(logical.len() / 2);
+struct IndexedBody {
+    bytes: Vec<u8>,
+    ends: Vec<usize>,
+    offsets: Vec<usize>,
+}
+
+impl IndexedBody {
+    fn read(data: &[u8]) -> Option<Self> {
+        let spans = document_text_qlst_spans(data)?;
+        let mut body = Self {
+            bytes: Vec::new(),
+            ends: Vec::new(),
+            offsets: Vec::new(),
+        };
+        for span in spans {
+            body.offsets
+                .push(span.unit_start().checked_sub(body.bytes.len() / 2)?);
+            body.bytes
+                .extend_from_slice(&data[span.byte_start()..span.byte_end()]);
+            body.ends.push(body.bytes.len() / 2);
         }
-        logical.extend_from_slice(&data[span.byte_start()..span.byte_end()]);
-    }
-    let mut next = 0;
-    scan_range(
-        &logical,
-        Some(0..logical.len() / 2),
-        |start, end, element| {
-            if !matches!(element, DocumentTextElement::TextRun(_)) {
-                return;
+        // A scalar or a delimited inline value requires a single source
+        // span. Validate before sending anything to either sink. Seams in
+        // the metadata *around* a ruby value do not split the value.
+        for &end in body.ends.iter().take(body.ends.len() - 1) {
+            let word = |i| u16::from_be_bytes([body.bytes[2 * i], body.bytes[2 * i + 1]]);
+            if (0xd800..=0xdbff).contains(&word(end - 1)) && (0xdc00..=0xdfff).contains(&word(end))
+            {
+                return None;
             }
-            while let Some(&at) = seams.get(next) {
-                if !(start < at && at < end)
-                    || (0xdc00..=0xdfff)
-                        .contains(&u16::from_be_bytes([logical[at * 2], logical[at * 2 + 1]]))
+        }
+        let mut valid = true;
+        scan_range(
+            &body.bytes,
+            Some(0..body.bytes.len() / 2),
+            &[],
+            |start, end, element| {
+                if matches!(
+                    element,
+                    DocumentTextElement::InlineText(_) | DocumentTextElement::SkippedInlineText(_)
+                ) && body.location(start).1 < end
                 {
-                    break;
+                    valid = false;
                 }
-                next += 1;
-            }
-        },
-        |_| {},
-    );
-    next == seams.len()
+            },
+            |_| {},
+        );
+        valid.then_some(body)
+    }
+
+    fn location(&self, logical: usize) -> (usize, usize) {
+        let part = self.ends.partition_point(|&end| end <= logical);
+        (self.offsets[part], self.ends[part])
+    }
 }
 
 fn scan_range(
     data: &[u8],
     range: Option<std::ops::Range<usize>>,
+    ends: &[usize],
     mut emit: impl FnMut(usize, usize, DocumentTextElement),
     mut record: impl FnMut(DocumentTextRecord),
 ) {
@@ -131,7 +155,11 @@ fn scan_range(
             continue;
         }
         let mut run = String::new();
-        while let Some(ch) = text_scalar_at(&units, i) {
+        let limit = ends
+            .get(ends.partition_point(|&end| end <= i))
+            .copied()
+            .unwrap_or(units.len());
+        while let Some(ch) = text_scalar_at(&units[..limit], i) {
             run.push(ch);
             i += ch.len_utf16();
         }
