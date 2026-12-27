@@ -576,6 +576,7 @@ pub(crate) fn push_page_layer_visual_list_diagnostic_json(
     output: &mut String,
     layout: PageLayout,
     diagnostic: VisualListDiagnostic<'_>,
+    renderable: bool,
 ) {
     output.push_str("{\"type\":\"visualListRasterDiagnostic\",\"bbox\":");
     output.push_str(&format!(
@@ -583,7 +584,8 @@ pub(crate) fn push_page_layer_visual_list_diagnostic_json(
         layout.width_px(),
         layout.height_px()
     ));
-    output.push_str(",\"source\":\"objectStreamCandidate\",\"projectionKind\":\"visualListRasterProjection\",\"decoded\":false,\"geometryDecoded\":false,\"placementProven\":true,\"renderable\":true");
+    output.push_str(",\"source\":\"objectStreamCandidate\",\"projectionKind\":\"visualListRasterProjection\",\"decoded\":false,\"geometryDecoded\":false,\"placementProven\":true,\"renderable\":");
+    output.push_str(if renderable { "true" } else { "false" });
     output.push_str(",\"sourcePath\":");
     output.push_str(&json_string(diagnostic.candidate.path()));
     output.push_str(",\"objectCandidateIndex\":");

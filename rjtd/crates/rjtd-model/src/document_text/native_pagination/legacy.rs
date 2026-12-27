@@ -9,6 +9,7 @@ mod headers;
 mod indexed;
 mod metrics;
 mod obstacles;
+mod paired;
 mod pictures;
 use pictures::RecordedPictures;
 mod ruled;
@@ -189,9 +190,14 @@ impl RecordedPages {
 
 fn frame_at(doc: &Document, id: u16) -> Option<&ObjectFrameRecordCandidate> {
     let frame = doc.object_frame_records().get(usize::from(id))?;
-    (frame.object_id() == id
-        && frame.row_index() == usize::from(id)
-        && frame.record_kind() == 0x102
+    if frame.object_id() != id || frame.row_index() != usize::from(id) {
+        return None;
+    }
+    checked_frame(frame)
+}
+
+fn checked_frame(frame: &ObjectFrameRecordCandidate) -> Option<&ObjectFrameRecordCandidate> {
+    (frame.record_kind() == 0x102
         && frame.declared_record_bytes() == 56
         && frame.record_len() == 60
         && matches!(read_be16_at(frame.raw_bytes(), 8)?, 1 | 2 | 4)
@@ -228,6 +234,13 @@ impl Sheet {
         let height = u32::from(frame.height());
         let (left, top) = match read_be16_at(frame.raw_bytes(), 16)? {
             0 if self.columns == 2 && width <= self.column_width()? => (a.x, a.y),
+            1 if self.columns == 2
+                && self.view_grid.is_some()
+                && read_be16_at(frame.raw_bytes(), 22)? == 0
+                && u32::from(frame.x()).checked_add(width)? <= self.column_width()? =>
+            {
+                (a.x, a.y)
+            }
             1 if self.columns == 1 => match read_be16_at(frame.raw_bytes(), 22)? {
                 0 => (a.x, a.y),
                 1 if frame.x() == 0 && a.x == self.left => {
@@ -284,6 +297,7 @@ impl Sheet {
             {
                 1
             }
+            (0x0902, 0x20010, 267, 0xf8, 35) if margins.get(12..14) == Some(&[0x42, 1]) => 2,
             (0x0909, 0x20010, 267, 0x78, 33) => 2,
             (0x0909, 0x20010, 267, 0xf8, 35) => 4,
             _ => return None,
@@ -330,6 +344,7 @@ impl Sheet {
         // values also occur on single-column pages. When the author saved
         // a half-width count, use two nominal text widths instead.
         let gap = match (columns, document_view_style_payload(doc, 0x100b)) {
+            (2, _) if mask == 0xf8 => u32::from(read_be16_at(margins, 10)?),
             (2, Some([0xc2, _, _, 1, hi, lo, 0, 4, 0, 0, 0, 8])) => {
                 let count = u32::from(u16::from_be_bytes([*hi, *lo]));
                 body_width.checked_sub(count * u32::from(font))?

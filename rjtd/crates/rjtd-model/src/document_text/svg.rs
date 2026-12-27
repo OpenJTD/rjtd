@@ -68,7 +68,9 @@ pub(crate) fn render_text_page_svg(
         push_page_mark_section_separator_svg(&mut svg, layout, document, page_number);
     }
     push_shanai_lan_sparse_table_borders_svg(&mut svg, layout, document, page_number);
-    push_visual_list_diagnostic_svg(&mut svg, layout, document, page_number);
+    if !core.has_paired_grid() {
+        push_visual_list_diagnostic_svg(&mut svg, layout, document, page_number);
+    }
     if native_equation.is_none() {
         push_embedding_frame_diagnostic_svg(&mut svg, layout, document, lines, page_number);
     }

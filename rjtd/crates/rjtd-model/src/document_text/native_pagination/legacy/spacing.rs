@@ -80,12 +80,12 @@ pub(super) fn style_records(
         .collect()
 }
 
-fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
+pub(super) fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
     let summary = indexed_styles(doc)?;
     let mut fonts = BTreeMap::new();
     for (number, record) in summary {
         for sub in record.subrecords().iter().filter(|s| s.code() == 0x5004) {
-            if let [0, 0, 0x41 | 0x47, 0, 0, hi, lo, ..] = sub.payload() {
+            if let [0, 0, 0x41 | 0x47 | 0x5f, 0, 0, hi, lo, ..] = sub.payload() {
                 let font = u16::from_be_bytes([*hi, *lo]);
                 if font == 0 || fonts.insert(number, font).is_some() {
                     return None;

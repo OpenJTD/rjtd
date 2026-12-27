@@ -65,6 +65,14 @@ impl RecordedPictures {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(a));
         }
+        // An object ID survives deletion of earlier frames. Join anchors
+        // by unique ID, keeping record order for the separate style list.
+        let mut by_id = BTreeMap::new();
+        for (i, frame) in doc.object_frame_records().iter().enumerate() {
+            if frame.row_index() != i || by_id.insert(frame.object_id(), frame).is_some() {
+                return Self::default();
+            }
+        }
         let mut streams = BTreeMap::new();
         for (i, s) in doc.object_stream_candidates().iter().enumerate() {
             streams
@@ -124,9 +132,18 @@ impl RecordedPictures {
                     continue;
                 }
             }
-            let Some(picture) =
-                Picture::bind(doc, sheet, anchor, e, stream, styles.get(&id).copied())
-            else {
+            let Some(&frame) = by_id.get(&id) else {
+                continue;
+            };
+            let Some(picture) = Picture::bind(
+                doc,
+                sheet,
+                anchor,
+                frame,
+                e,
+                stream,
+                styles.get(&id).copied(),
+            ) else {
                 continue;
             };
             result.pages.entry(anchor.page).or_default().push(picture);
@@ -142,11 +159,12 @@ impl Picture {
         doc: &Document,
         sheet: &Sheet,
         a: &FrameAnchor,
+        frame: &ObjectFrameRecordCandidate,
         e: &ObjectEmbeddingFrameCandidate,
         stream: usize,
         style: Option<&[u8]>,
     ) -> Option<Self> {
-        let frame = frame_at(doc, a.id)?;
+        let frame = checked_frame(frame)?;
         let (width, height) = (e.frame_width(), e.frame_height());
         if read_be16_at(frame.raw_bytes(), 8)? != 1 || width == 0 || height == 0 {
             return None;

@@ -601,6 +601,7 @@ impl IchitaroParser {
         {
             document.push_raw_stream(RawStream::new("/EmbedFrame", bytes));
         }
+        info.resolve_zero_picture(&object_frame_records);
         for record in object_frame_records {
             document.push_object_frame_record(record);
         }

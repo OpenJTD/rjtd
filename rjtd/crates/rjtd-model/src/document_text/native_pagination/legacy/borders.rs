@@ -68,7 +68,10 @@ impl SheetRules {
                 row.left + (u64::from(row.width) * u64::from(unit) / u64::from(grid)) as u32,
             )
         };
-        let indexed = self.profile == RecordedRuleProfile::Indexed;
+        let indexed = matches!(
+            self.profile,
+            RecordedRuleProfile::Indexed | RecordedRuleProfile::Paired
+        );
         let top = row.top.checked_sub(self.gap / 2)?;
         let pitch = u32::from(row.height) + self.gap;
         let [y0, y, y1] = [top, top + pitch / 2, top + pitch].map(hundredth_millimeters_to_css_px);
@@ -154,11 +157,23 @@ fn walk(
     grid: u16,
     inset: u16,
     pairs: &[u16],
-    mut cells: impl Iterator<Item = (u16, u16)>,
+    cells: impl Iterator<Item = (u16, u16)>,
     profile: RecordedRuleProfile,
     mut emit: impl FnMut(usize, u16, u32, u32) -> Option<()>,
 ) -> Option<()> {
-    let indexed = profile == RecordedRuleProfile::Indexed;
+    let indexed = matches!(
+        profile,
+        RecordedRuleProfile::Indexed | RecordedRuleProfile::Paired
+    );
+    let mut cells = cells.peekable();
+    // On the paired 0902 sheets each rule-only row still has a single
+    // empty 0030. It cannot stand for any actual opening.
+    if profile == RecordedRuleProfile::Paired && cells.peek() == Some(&(0, 0)) {
+        cells.next()?;
+        if cells.peek().is_some() {
+            return None;
+        }
+    }
     let form = profile == RecordedRuleProfile::Form;
     let (pairs, tail) = pairs.as_chunks::<2>();
     if !tail.is_empty() || pairs.is_empty() || grid == 0 {
@@ -293,4 +308,25 @@ fn recorded_form_edges_keep_the_far_side_and_only_omit_a_one_unit_tail() {
     assert!(check(212, &[(2, 50), (53, 210)]).is_none());
     assert!(check(212, &[(2, 51), (54, 210)]).is_none());
     assert!(check(213, &[(2, 51), (53, 209)]).is_none());
+}
+
+#[test]
+fn recorded_paired_rules_only_admit_empty_markers_on_closed_rows() {
+    let check = |p: &[u16], cells: &[(u16, u16)]| {
+        walk(
+            106,
+            0,
+            p,
+            cells.iter().copied(),
+            RecordedRuleProfile::Paired,
+            |_, _, _, _| Some(()),
+        )
+    };
+    let closed = [0x16, 0, 0x14, 102, 0x12, 0];
+    let open = [0x13, 0, 0, 102, 0x13, 0];
+    assert!(check(&closed, &[(0, 0)]).is_some());
+    assert!(check(&closed, &[(0, 0), (0, 0)]).is_none());
+    assert!(check(&closed, &[(2, 104)]).is_none());
+    assert!(check(&open, &[(0, 0)]).is_none());
+    assert!(check(&open, &[(2, 104)]).is_some());
 }

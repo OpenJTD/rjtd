@@ -1152,3 +1152,81 @@ fn recorded_form_and_report_rows_keep_wrapped_lines_and_anchored_cells_when_avai
         }
     }
 }
+
+#[test]
+fn recorded_paired_grid_uses_one_sheet_for_both_panels_when_available() {
+    let path = local_samples_dir().join("raihoumemo01.jtt");
+    if !path.exists() {
+        return;
+    }
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(core.page_count(), 1);
+    assert!(core.has_paired_grid() && core.has_recorded_boxes());
+    let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let body = visible(
+        &core.pages[0]
+            .iter()
+            .map(PageTextLine::text)
+            .collect::<String>(),
+    );
+    assert_eq!(body.chars().count(), 128);
+    assert!(body == visible(&core.plain_text()));
+    let titles = core.pages[0]
+        .iter()
+        .filter_map(|l| {
+            let slot = l.recorded_slot?;
+            (slot.font_size(l.text()).px == hundredth_millimeters_to_css_px(881))
+                .then(|| slot.placement())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles.len(), 2);
+    assert_eq!(titles[0].y, titles[1].y);
+    assert!(
+        (titles[1].x - titles[0].x - f64::from(hundredth_millimeters_to_css_px(12850))).abs()
+            < 0.001
+    );
+    let slots = &core.page_box_text(core.page_layout(), 1).unwrap().slots;
+    assert_eq!(slots.len(), 6);
+    assert_eq!(
+        slots
+            .iter()
+            .map(|s| visible(&s.text).chars().count())
+            .sum::<usize>(),
+        20
+    );
+    let rules = core.recorded_rule_borders(1).unwrap();
+    assert_eq!(rules.len(), 280);
+    assert_eq!(rules.iter().filter(|s| s.dashed).count(), 6);
+    for half in rules.chunks_exact(140) {
+        let bottom = half
+            .iter()
+            .filter(|s| s.direction == "right")
+            .map(|s| s.points[1])
+            .reduce(f32::max)
+            .unwrap();
+        assert_eq!(
+            bottom,
+            hundredth_millimeters_to_css_px(2000 + 13471 - 17 + 202)
+        );
+    }
+    let svg = core.render_page_svg(0).unwrap();
+    let layers = core.get_page_layer_tree(0).unwrap();
+    assert!(
+        !svg.contains("rjtd-visual-list-raster-diagnostic")
+            && !svg.contains("rjtd-title-rounded-frame")
+    );
+    assert!(
+        layers.contains(r#""placementProven":true,"renderable":false,"sourcePath":"/VisualList""#)
+    );
+    assert_eq!(
+        layers
+            .matches(r#""projectionKind":"recorded-frame-text-candidate""#)
+            .count(),
+        6
+    );
+    assert_eq!(svg.matches("class=\"rjtd-recorded-picture\"").count(), 4);
+    for (n, id) in [10, 1, 6, 0].into_iter().enumerate() {
+        assert!(core.recorded_picture_frame(id));
+        assert!(layers.contains(&format!(r#""frameId":{id},"embeddingIndex":{}"#, n + 1)));
+    }
+}

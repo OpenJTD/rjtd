@@ -33,6 +33,9 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         return None;
     }
     let line = raw_stream_bytes(doc, "/LineMark")?;
+    if read_be16_at(line, 0)? == 0x0902 {
+        return paired::project(doc, sheet, &runs, &marks, line);
+    }
     let end = flow.source_span().unit_end();
     let mut rows = shanai_lan_line_mark_intervals(doc);
     let indexed = flow.source_span().unit_start() != BASE_UNIT;
@@ -463,7 +466,7 @@ fn recover_reset(
 
 // A row may begin with frame anchors. Keep the physical 008f address
 // found by the cell pass for border styles and geometry.
-enum RowKind {
+pub(super) enum RowKind {
     Body,
     // Some older paragraphs prefix cell geometry with other items.
     // Their text can still use the existing full-width placement.
@@ -471,7 +474,7 @@ enum RowKind {
     Grid { start: usize, extent: u16 },
 }
 
-fn project_row(
+pub(super) fn project_row(
     out: &mut Vec<Slice>,
     runs: &[NativeSourceTextRun<'_>],
     flow: &DocumentTextFlow,

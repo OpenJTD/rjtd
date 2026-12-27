@@ -42,7 +42,12 @@ struct Run {
     columns: u64,
 }
 
-fn runs(doc: &Document, cell: &Slice, resolver: &DocumentTextStyleResolver) -> Option<Vec<Run>> {
+fn runs(
+    doc: &Document,
+    cell: &Slice,
+    resolver: &DocumentTextStyleResolver,
+    named: Option<&BTreeMap<u16, u16>>,
+) -> Option<Vec<Run>> {
     let paragraph = paragraph_by_index(doc, cell.paragraph)?;
     let fragments = paragraph_line_fragments(paragraph, cell.paragraph, cell.start, cell.end);
     let mut parts: Vec<Run> = Vec::new();
@@ -52,7 +57,15 @@ fn runs(doc: &Document, cell: &Slice, resolver: &DocumentTextStyleResolver) -> O
         if fragment.char_start != cursor || fragment.char_end <= cursor {
             return None;
         }
-        let size = Size::read(resolver, cell.slot.font, span.unit_start(), span.unit_end())?;
+        let mut font = cell.slot.font;
+        if let Some(styles) = named {
+            match resolver.uniform_optional_value_in_range(span.unit_start(), span.unit_end(), 1)? {
+                None | Some(U16(0 | 0xffff)) => {}
+                Some(U16(id)) => font = *styles.get(&id)?,
+                _ => return None,
+            }
+        }
+        let size = Size::read(resolver, font, span.unit_start(), span.unit_end())?;
         let columns = text_display_column_width(&fragment.text) as u64;
         if let Some(last) = parts.last_mut()
             && last.size == size
@@ -72,14 +85,22 @@ fn runs(doc: &Document, cell: &Slice, resolver: &DocumentTextStyleResolver) -> O
     (cursor == cell.end).then_some(parts)
 }
 
-fn place(
+// A source cell can contain ordinary leading spaces followed by a
+// named title. Only the styled span receives the larger advance.
+pub(super) fn place_named(
     doc: &Document,
     cell: &Slice,
-    row: &borders::RuleRow,
+    row: &mut borders::RuleRow,
     grid: u16,
     resolver: &DocumentTextStyleResolver,
+    styles: &BTreeMap<u16, u16>,
 ) -> Option<Vec<Slice>> {
-    let parts = runs(doc, cell, resolver)?;
+    let parts = runs(doc, cell, resolver, Some(styles))?;
+    row.height = row.height.max(parts.iter().map(|p| p.size.height).max()?);
+    place(cell, row, grid, parts)
+}
+
+fn place(cell: &Slice, row: &borders::RuleRow, grid: u16, parts: Vec<Run>) -> Option<Vec<Slice>> {
     let nominal: u64 = parts
         .iter()
         .map(|p| p.columns * u64::from(p.size.width))
@@ -152,7 +173,8 @@ pub(super) fn refine(
             }
             if let Some(row) = rows.peek()
                 && (row.page, row.top) == (j + 1, cell.slot.top)
-                && let Some(parts) = place(doc, &cell, row, grid, &resolver)
+                && let Some(runs) = runs(doc, &cell, &resolver, None)
+                && let Some(parts) = place(&cell, row, grid, runs)
             {
                 refined.extend(parts);
             } else {

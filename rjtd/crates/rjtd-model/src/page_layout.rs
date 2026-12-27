@@ -530,7 +530,12 @@ pub(super) fn page_layer_projection_json(
         }
         for diagnostic in visual_list_diagnostics(&core.document) {
             layers.push(|output| {
-                push_page_layer_visual_list_diagnostic_json(output, layout, diagnostic)
+                push_page_layer_visual_list_diagnostic_json(
+                    output,
+                    layout,
+                    diagnostic,
+                    !core.has_paired_grid(),
+                )
             });
         }
         for diagnostic in embedding_frame_diagnostics(&core.document)
@@ -1917,6 +1922,9 @@ fn rendered_page_frames(
     layout: PageLayout,
     page_number: usize,
 ) -> Option<PageFrameProjection> {
+    if core.has_paired_grid() && core.has_recorded_boxes() {
+        return None;
+    }
     let mut projection = page_frame_projection(&core.document, layout, page_number)?;
     projection
         .shapes
