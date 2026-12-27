@@ -79,7 +79,7 @@ fn bitmap(bytes: &[u8]) -> Option<(u32, u32, &[u8])> {
     let pixels = dib.get(40..end)?;
     if dib.len() != end.checked_next_multiple_of(4096)?
         || dib[end..].iter().any(|&b| b != 0)
-        || pixels.chunks_exact(4).any(|px| px[3] != 0)
+        || pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0)
     {
         return None;
     }

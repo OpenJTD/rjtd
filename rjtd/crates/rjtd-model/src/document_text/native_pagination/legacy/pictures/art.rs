@@ -49,11 +49,11 @@ impl Fill {
             return None;
         }
         let mut stops = Vec::with_capacity(count);
-        for pair in w[26..].chunks_exact(2) {
-            if pair[0] > 100 || pair[1] > 0xffffff {
+        for &[position, color] in w[26..].as_chunks::<2>().0 {
+            if position > 100 || color > 0xffffff {
                 return None;
             }
-            stops.push((pair[0], pair[1]));
+            stops.push((position, color));
         }
         if stops.first()?.0 != 0 || stops.last()?.0 != 100 {
             return None;
@@ -292,10 +292,11 @@ pub(super) fn frame_styles(doc: &Document) -> BTreeMap<u16, &[u8]> {
     else {
         return BTreeMap::new();
     };
-    let mut rows = data.chunks_exact(100);
-    if !rows.remainder().is_empty() {
+    let (records, tail) = data.as_chunks::<100>();
+    if !tail.is_empty() {
         return BTreeMap::new();
     }
+    let mut rows = records.iter();
     let mut result = BTreeMap::new();
     for f in doc
         .object_frame_records()
@@ -307,7 +308,7 @@ pub(super) fn frame_styles(doc: &Document) -> BTreeMap<u16, &[u8]> {
         };
         if row[..4] != [4, 1, 0, 84]
             || row[88..92] != [4, 3, 0, 8]
-            || result.insert(f.object_id(), row).is_some()
+            || result.insert(f.object_id(), row.as_slice()).is_some()
         {
             return BTreeMap::new();
         }

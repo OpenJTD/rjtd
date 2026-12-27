@@ -37,9 +37,13 @@ pub fn fdm_index_declared_count(bytes: &[u8]) -> Option<usize> {
     if header == FDM_INDEX_HEADER_BYTES {
         return Some(usize::from(u16::from_be_bytes([bytes[18], bytes[19]])));
     }
-    directory.chunks_exact(6).try_fold(0usize, |sum, d| {
-        sum.checked_add(usize::from(u16::from_be_bytes([d[4], d[5]])))
-    })
+    directory
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .try_fold(0usize, |sum, d| {
+            sum.checked_add(usize::from(u16::from_be_bytes([d[4], d[5]])))
+        })
 }
 
 fn entry(

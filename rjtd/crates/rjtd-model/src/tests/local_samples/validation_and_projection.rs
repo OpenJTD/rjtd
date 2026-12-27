@@ -1197,7 +1197,7 @@ fn recorded_paired_grid_uses_one_sheet_for_both_panels_when_available() {
     let rules = core.recorded_rule_borders(1).unwrap();
     assert_eq!(rules.len(), 280);
     assert_eq!(rules.iter().filter(|s| s.dashed).count(), 6);
-    for half in rules.chunks_exact(140) {
+    for half in rules.as_chunks::<140>().0 {
         let bottom = half
             .iter()
             .filter(|s| s.direction == "right")

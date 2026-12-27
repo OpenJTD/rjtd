@@ -39,7 +39,7 @@ pub fn logical_page_count_candidate(bytes: &[u8]) -> Option<u32> {
     if start != directory.len() + 8 {
         return None;
     }
-    for (i, item) in directory.chunks_exact(8).enumerate() {
+    for (i, item) in directory.as_chunks::<8>().0.iter().enumerate() {
         let end = if i + 1 == count {
             section.len()
         } else {
