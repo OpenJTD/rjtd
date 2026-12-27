@@ -168,6 +168,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         }
     }
     if let Some(grid) = &rules {
+        obstacles::wrap(doc, sheet, &anchors, &mut pages);
         indexed::refine(doc, sheet, grid, &mut pages);
     } else if sheet.columns == 1 {
         metrics::wrap_body(doc, sheet, &anchors, &mut pages);

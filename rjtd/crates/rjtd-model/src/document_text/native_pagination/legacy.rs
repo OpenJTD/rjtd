@@ -5,6 +5,7 @@ mod flow;
 mod headers;
 mod indexed;
 mod metrics;
+mod obstacles;
 mod pictures;
 use pictures::RecordedPictures;
 mod ruled;

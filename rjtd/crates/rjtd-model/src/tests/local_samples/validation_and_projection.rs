@@ -315,6 +315,26 @@ fn indexed_body_keeps_physical_runs_and_page_limits_when_available() {
             }
         );
     }
+    // Outer bounds of the two enlarged initials and the two left-hand
+    // pictures. Their rows must not start underneath the frame.
+    for (page, x, baseline) in [
+        (2, 6949, 3574),
+        (4, 6950, 4126),
+        (5, 8026, 7990),
+        (11, 5398, 14062),
+    ] {
+        assert!(
+            core.pages[page - 1].iter().any(|line| {
+                let slot = line.recorded_slot.unwrap();
+                let position = slot.placement();
+                let origin = f64::from(hundredth_millimeters_to_css_px(x));
+                let y = f64::from(hundredth_millimeters_to_css_px(baseline));
+                (position.x - origin).abs() < 0.01
+                    && (position.y + f64::from(slot.font_size(line.text()).px) - y).abs() < 0.01
+            }),
+            "page {page}"
+        );
+    }
     let (index, heading) = core.pages[0]
         .iter()
         .enumerate()
