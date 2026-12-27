@@ -78,14 +78,28 @@ pub(super) fn native_page_source_line_range(
     interval: &ShanaiLanLineMarkInterval,
     runs: &[NativeSourceTextRun<'_>],
 ) -> Option<NativeSourceLineRange> {
+    let (paragraph, chars) = source_char_range(interval.unit_start..interval.unit_end, runs)?;
+    Some(NativeSourceLineRange {
+        source_units: (interval.unit_start, interval.unit_end),
+        record: interval.record_index,
+        paragraph,
+        start: chars.start,
+        end: chars.end,
+    })
+}
+
+pub(super) fn source_char_range(
+    units: std::ops::Range<usize>,
+    runs: &[NativeSourceTextRun<'_>],
+) -> Option<(Option<usize>, std::ops::Range<usize>)> {
     let mut range: Option<(usize, usize, usize)> = None;
-    let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= interval.unit_start);
+    let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= units.start);
     for (paragraph, offset, span, text) in runs[first_run..]
         .iter()
-        .take_while(|(_, _, span, _)| span.unit_start() < interval.unit_end)
+        .take_while(|(_, _, span, _)| span.unit_start() < units.end)
     {
-        let from = span.unit_start().max(interval.unit_start);
-        let to = span.unit_end().min(interval.unit_end);
+        let from = span.unit_start().max(units.start);
+        let to = span.unit_end().min(units.end);
         if from >= to {
             continue;
         }
@@ -103,13 +117,7 @@ pub(super) fn native_page_source_line_range(
     let (paragraph, start, end) = range.map_or((None, 0, 0), |(paragraph, start, end)| {
         (Some(paragraph), start, end)
     });
-    Some(NativeSourceLineRange {
-        source_units: (interval.unit_start, interval.unit_end),
-        record: interval.record_index,
-        paragraph,
-        start,
-        end,
-    })
+    Some((paragraph, start..end))
 }
 
 pub(super) fn char_offset_at_utf16_unit(text: &str, offset: usize) -> Option<usize> {

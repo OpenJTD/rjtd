@@ -2,7 +2,8 @@
 //! page-shaped record and unused capacity do not identify printed pages.
 mod geometry;
 mod manuscript;
-use super::super::source::{NativeSourceLineRange, native_page_source_line_range};
+mod unmarked;
+use super::super::source::{native_page_source_line_range, source_char_range};
 use super::*;
 use geometry::Geometry;
 pub(crate) use geometry::RecordedColumn;
@@ -14,7 +15,8 @@ pub(crate) struct ColumnPages {
 }
 
 pub(super) struct Column {
-    range: NativeSourceLineRange,
+    paragraph: Option<usize>,
+    chars: std::ops::Range<usize>,
     toc: Option<usize>,
     position: Option<RecordedColumn>,
 }
@@ -34,8 +36,8 @@ impl ColumnPages {
             .map(|(index, page)| {
                 page.into_iter()
                     .map(|column| {
-                        let r = column.range;
-                        let Some(i) = r.paragraph else {
+                        let r = column.chars;
+                        let Some(i) = column.paragraph else {
                             let mut line = blank_page_text_line();
                             line.recorded_column = column.position;
                             return line;
@@ -78,12 +80,13 @@ impl ColumnPages {
 }
 
 pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
-    let line = raw_stream_bytes(doc, "/LineMark")?;
-    if read_be16_at(line, 0)? == 0x0909 {
-        return manuscript::project(doc, line);
-    }
-    if read_be16_at(line, 0)? != 0x0914 {
-        return None;
+    let line = raw_stream_bytes(doc, "/LineMark");
+    if let Some(line) = line {
+        match read_be16_at(line, 0)? {
+            0x0909 => return manuscript::project(doc, line),
+            0x0914 => {}
+            _ => return None,
+        }
     }
     let view = document_view_style_payload(doc, 0x1001)?;
     let margins = document_view_style_payload(doc, 0x1002)?;
@@ -106,15 +109,6 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
     }
     let data = raw_stream_bytes(doc, "/DocumentText")?;
     let spans = rjtd_core::document_text::document_text_qlst_spans(data)?;
-    let units = spans
-        .iter()
-        .map(|s| s.unit_end() - s.unit_start())
-        .sum::<usize>();
-    let mut rows = columns(line, units)?;
-    physical_rows(&mut rows, &spans)?;
-    let mark = raw_stream_bytes(doc, "/PageMark")?;
-    let paper = raw_stream_bytes(doc, "/PaperMark")?;
-    let pages = partitions(&rows, mark, paper)?;
     let flow = doc.document_text_flow()?;
     // All materialized values must belong to a body extent. The diagnostic
     // scanner can still recover fragments from an unsupported split value.
@@ -130,6 +124,18 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
     if runs.is_empty() || !current_text(doc, &runs) {
         return None;
     }
+    let Some(line) = line else {
+        return unmarked::project(doc, flow, &runs, grid);
+    };
+    let units = spans
+        .iter()
+        .map(|s| s.unit_end() - s.unit_start())
+        .sum::<usize>();
+    let mut rows = columns(line, units)?;
+    physical_rows(&mut rows, &spans)?;
+    let mark = raw_stream_bytes(doc, "/PageMark")?;
+    let paper = raw_stream_bytes(doc, "/PaperMark")?;
+    let pages = partitions(&rows, mark, paper)?;
     let paragraphs = document_paragraph_texts(doc);
     let mut labels = doc.toc_entries().iter().enumerate().peekable();
     let mut output = Vec::with_capacity(pages.len());
@@ -162,8 +168,7 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
                 );
                 // A two-digit cache can also be in the model as tate-chu-yoko.
                 // Draw its field only once, outside the editable title range.
-                let suffix = title.strip_prefix(entry.title())?;
-                if !suffix.is_empty() && suffix != entry.page_label() {
+                if !entry.matches_title_text(&title) {
                     return None;
                 }
                 Some(index)
@@ -171,7 +176,8 @@ pub(super) fn project(doc: &Document) -> Option<ColumnPages> {
                 None
             };
             page.push(Column {
-                range,
+                paragraph: range.paragraph,
+                chars: range.start..range.end,
                 toc,
                 position: None,
             });
@@ -345,6 +351,38 @@ mod tests {
         .into_iter()
         .flat_map(u16::to_be_bytes)
         .collect()
+    }
+
+    #[test]
+    fn vertical_toc_titles_preserve_duplicate_paragraphs_and_reject_changed_caches() {
+        let mut doc = Document::new(Metadata::default(), Vec::new());
+        for label in ["6", "12"] {
+            doc.push_toc_entry(DocumentTocEntry::new(
+                "章",
+                label,
+                TextSourceSpan::new(0, 2, 0, 1),
+            ));
+        }
+        let mut paragraphs = vec![(0, "目次".into()), (1, "章".into()), (2, "章12".into())];
+        let front = GingaFrontMatterIndices {
+            title_index: 0,
+            toc_start_index: 0,
+            body_title_index: 3,
+            body_start_index: 4,
+        };
+        let lines = projected_ginga_toc_page(&doc, &paragraphs, front, 20).unwrap();
+        let titles = lines
+            .iter()
+            .filter(|l| l.text().starts_with("章"))
+            .collect::<Vec<_>>();
+        assert_eq!(titles.len(), 2);
+        for (i, title) in titles.iter().enumerate() {
+            assert_eq!(title.paragraph_index(), Some(i + 1));
+            assert_eq!(title.char_end(), 1);
+            assert!(title.text().ends_with(doc.toc_entries()[i].page_label()));
+        }
+        paragraphs[2].1 = "章13".into();
+        assert!(projected_ginga_toc_page(&doc, &paragraphs, front, 20).is_none());
     }
 
     #[test]

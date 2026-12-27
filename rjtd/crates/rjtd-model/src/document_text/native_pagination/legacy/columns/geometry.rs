@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordedColumn {
-    pub(crate) record: usize,
+    pub(crate) record: Option<usize>,
     pub(super) right: u32,
     pub(super) top: u32,
     pub(super) font: u16,
@@ -165,7 +165,7 @@ impl Geometry {
                 return None;
             }
             out.push(RecordedColumn {
-                record: r.record_index,
+                record: Some(r.record_index),
                 right,
                 top: style.top,
                 cell: None,
@@ -222,8 +222,9 @@ mod tests {
             .collect::<Vec<_>>();
         let page = rows
             .iter()
-            .map(|r| Column {
-                range: native_page_source_line_range(r, &[]).unwrap(),
+            .map(|_| Column {
+                paragraph: None,
+                chars: 0..0,
                 toc: None,
                 position: None,
             })
@@ -251,7 +252,7 @@ mod tests {
                 < 0.001
         );
         assert_eq!(positions[3].right, 9702);
-        assert_eq!(positions[3].record, 3);
+        assert_eq!(positions[3].record, Some(3));
         for off in [6, 16, 28, 38, 42, 52, 62, 72, 76] {
             let mut bad = m;
             bad[off] ^= 1;

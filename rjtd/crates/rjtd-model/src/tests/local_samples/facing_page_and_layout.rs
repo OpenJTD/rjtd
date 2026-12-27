@@ -619,3 +619,106 @@ fn vertical_manuscript_keeps_panel_order_and_recovers_the_last_paragraph_when_av
             .all(|l| l.recorded_column.is_none())
     );
 }
+
+#[test]
+fn vertical_pitch_reflow_matches_every_cached_chapter_when_available() {
+    for (name, count) in [("a6", 114), ("shinsyo", 100)] {
+        let path = local_samples_dir().join(format!("{name}.jtd"));
+        if !path.exists() {
+            continue;
+        }
+        let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        core.set_file_name("renamed.jtd");
+        let doc = core.document();
+        assert!(
+            legacy_pages(doc, WritingMode::VerticalRl).is_some(),
+            "{name}"
+        );
+        assert_eq!(core.page_count(), count);
+        assert_eq!(doc.toc_entries().len(), 9);
+        let toc = core.page_text_lines(2).unwrap();
+        for entry in doc.toc_entries() {
+            let target = entry.page_label().parse::<u32>().unwrap() - 1;
+            assert!(
+                core.page_text_lines(target)
+                    .unwrap()
+                    .iter()
+                    .any(|l| l.text() == entry.title())
+            );
+            let line = toc
+                .iter()
+                .find(|l| l.text().starts_with(entry.title()))
+                .unwrap();
+            assert_eq!(line.text().matches(entry.page_label()).count(), 1);
+            assert!(line.text().ends_with(entry.page_label()));
+            assert_eq!(line.char_end(), entry.title().chars().count());
+        }
+        for i in [1, 3] {
+            assert!(
+                core.page_text_lines(i)
+                    .unwrap()
+                    .iter()
+                    .all(|l| l.text().is_empty())
+            );
+        }
+        assert_eq!(
+            core.page_text_lines(count - 2)
+                .unwrap()
+                .iter()
+                .all(|l| l.text().is_empty()),
+            name == "a6"
+        );
+        let text = core
+            .pages
+            .iter()
+            .skip(5)
+            .flatten()
+            .map(|l| l.text())
+            .collect::<String>();
+        let expected = document_paragraph_texts(doc)
+            .into_iter()
+            .skip(12)
+            .map(|(_, s)| s)
+            .collect::<String>();
+        assert!(text == expected, "{name} body text");
+        let layer = core.get_page_layer_tree(5).unwrap();
+        assert!(layer.contains("vertical-pitch-reflow-candidate"));
+        assert!(!layer.contains("lineMarkRecordIndex"));
+        let line = core
+            .page_text_lines(5)
+            .unwrap()
+            .iter()
+            .find(|l| l.char_start() > 0 && l.char_end() > l.char_start() + 1)
+            .unwrap();
+        let p = line.paragraph_index().unwrap();
+        let at = line.char_start() + 1;
+        let rect = core.cursor_rect_for(p, at).unwrap();
+        assert_eq!(rect.page_index, 5);
+        assert!(
+            core.hit_test(5, rect.x, rect.y)
+                .unwrap()
+                .contains(&format!(r#""paragraphIndex":{p},"charOffset":{at},"#))
+        );
+        let mut stale = doc.clone();
+        // The first page label has no visible cache in the model text.
+        // Its mismatch must reject the plan even with all source rows intact.
+        stale.toc_entries[0].page_label = "7".into();
+        assert!(legacy_pages(&stale, WritingMode::VerticalRl).is_none());
+        core.insert_text(0, p as u32, at as u32, "X").unwrap();
+        assert!(
+            core.pages
+                .iter()
+                .flatten()
+                .all(|line| line.recorded_column.is_none())
+        );
+        for entry in core.document().toc_entries() {
+            assert!(
+                core.page_text_lines(2)
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.text().starts_with(entry.title())
+                        && line.text().ends_with(entry.page_label()))
+            );
+        }
+    }
+}

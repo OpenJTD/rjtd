@@ -99,6 +99,14 @@ impl DocumentTocEntry {
         &self.page_label
     }
 
+    /// A two-digit page cache can also be exposed as tate-chu-yoko in
+    /// the paragraph. Accept exactly that field after the complete title.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn matches_title_text(&self, text: &str) -> bool {
+        text.strip_prefix(self.title())
+            .is_some_and(|suffix| suffix.is_empty() || suffix == self.page_label())
+    }
+
     pub fn source_span(&self) -> &TextSourceSpan {
         &self.source_span
     }

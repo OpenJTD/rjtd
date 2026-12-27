@@ -780,11 +780,10 @@ pub(crate) fn projected_ginga_toc_page(
         return None;
     }
 
-    let toc_title_paragraphs = paragraphs
-        [front_matter.toc_start_index + 1..front_matter.body_title_index]
-        .iter()
-        .map(|(paragraph_index, text)| (text.trim().to_string(), *paragraph_index))
-        .collect::<BTreeMap<_, _>>();
+    let titles = &paragraphs[front_matter.toc_start_index + 1..front_matter.body_title_index];
+    if titles.len() != document.toc_entries().len() {
+        return None;
+    }
     let mut lines = Vec::new();
     for _ in 0..GINGA_TOC_LEADING_BLANK_COLUMNS {
         lines.push(PageTextLine::new(String::new(), None, 0, 0));
@@ -796,11 +795,12 @@ pub(crate) fn projected_ginga_toc_page(
     ));
     let toc_columns = wrap_columns.saturating_add(GINGA_TOC_EXTRA_COLUMNS);
 
-    for entry in document.toc_entries() {
+    for ((paragraph_index, source), entry) in titles.iter().zip(document.toc_entries()) {
+        if !entry.matches_title_text(source.trim()) {
+            // Keep the original paragraphs visible after an edit invalidates the cache.
+            return None;
+        }
         let title = entry.title().trim();
-        let Some(paragraph_index) = toc_title_paragraphs.get(title) else {
-            continue;
-        };
         let text = toc_leader_line(title, entry.page_label(), toc_columns);
         let char_count = text.chars().count();
         let title_char_count = title.chars().count();

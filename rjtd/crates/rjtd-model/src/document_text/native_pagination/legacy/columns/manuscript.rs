@@ -307,7 +307,7 @@ pub(super) fn project(doc: &Document, line: &[u8]) -> Option<ColumnPages> {
             pages.push(Vec::new());
         }
         let position = RecordedColumn {
-            record: i,
+            record: Some(i),
             right: grid.right.checked_sub(
                 panel as u32 * grid.panel_step + (i % grid.columns) as u32 * grid.pitch,
             )?,
@@ -316,7 +316,8 @@ pub(super) fn project(doc: &Document, line: &[u8]) -> Option<ColumnPages> {
             cell: Some(cell),
         };
         pages.last_mut()?.push(Column {
-            range,
+            paragraph: range.paragraph,
+            chars: range.start..range.end,
             toc: None,
             position: Some(position),
         });

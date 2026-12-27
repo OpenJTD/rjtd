@@ -167,12 +167,17 @@ pub(crate) fn push_page_layer_text_run_json(
     };
     push_f64_array_json(output, &positions);
     if let Some(column) = line.recorded_column {
-        let basis = if column.cell_pitch().is_some() {
+        if let Some(record) = column.record {
+            output.push_str(&format!(r#","lineMarkRecordIndex":{record}"#));
+        }
+        let basis = if column.record.is_none() {
+            "vertical-pitch-reflow-candidate"
+        } else if column.cell_pitch().is_some() {
             "vertical-manuscript-candidate"
         } else {
             "indexed-vertical-column-candidate"
         };
-        output.push_str(&format!(r#","lineMarkRecordIndex":{},"pageAssignmentCandidate":true,"sourceLineBasis":"{basis}","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#,column.record));
+        output.push_str(&format!(r#","pageAssignmentCandidate":true,"sourceLineBasis":"{basis}","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#));
     } else if let Some(record) = line.native_line_mark_index {
         output.push_str(&format!(",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true,\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false"));
     }
