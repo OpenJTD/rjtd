@@ -133,6 +133,21 @@ pub fn layout_box_text_spans(
     bytes: &[u8],
     frame_count: usize,
 ) -> Option<Vec<(u16, Option<DocumentTextSourceSpan>)>> {
+    Some(
+        layout_box_parts(bytes, frame_count)?
+            .into_iter()
+            .map(|p| (p.id, p.body))
+            .collect(),
+    )
+}
+
+pub(super) struct BoxPart {
+    id: u16,
+    pub(super) body: Option<DocumentTextSourceSpan>,
+    pub(super) end: usize,
+}
+
+pub(super) fn layout_box_parts(bytes: &[u8], frame_count: usize) -> Option<Vec<BoxPart>> {
     let entries = directory(bytes, frame_count.min(usize::from(u16::MAX)))?;
     if entries.len() != frame_count {
         return None;
@@ -142,7 +157,11 @@ pub fn layout_box_text_spans(
         .map(|item| {
             let id = u16::try_from(item.id).ok()?;
             if item.len == 0 {
-                return Some((id, None));
+                return Some(BoxPart {
+                    id,
+                    body: None,
+                    end: item.start,
+                });
             }
             let part = bytes.get(item.start..item.start + item.len)?;
             if part.get(..8)? != super::TEXT_SEGMENT_NAME {
@@ -153,7 +172,11 @@ pub fn layout_box_text_spans(
                 return None;
             }
             let start = (item.start + 12) / 2;
-            Some((id, Some(DocumentTextSourceSpan::new(start, start + units))))
+            Some(BoxPart {
+                id,
+                body: Some(DocumentTextSourceSpan::new(start, start + units)),
+                end: item.start + item.len,
+            })
         })
         .collect()
 }
@@ -373,6 +396,25 @@ mod tests {
             ]
         );
         assert!(layout_box_text_spans(&bytes, 2).is_none());
+        use crate::document_text::{DocumentTextStyleResolver, DocumentTextStyleTypedValue};
+        let resolve = |b: &[u8]| DocumentTextStyleResolver::from_layout_box_bytes(b, 3);
+        assert!(resolve(&bytes).is_none());
+        let mut with_styles = bytes.clone();
+        for (offset, value, entry) in [(START, 1, table + 44), (START + BLOCK, 2, table)] {
+            with_styles[offset + 14..offset + 21].copy_from_slice(&[0xfe, 2, 2, 1, value, 255, 0]);
+            with_styles[entry + 11] = 21;
+        }
+        let resolver = resolve(&with_styles).unwrap();
+        for (unit, size) in [(16, 257), (144, 258)] {
+            assert_eq!(
+                resolver.style_at_unit(unit).unwrap().value(2),
+                Some(DocumentTextStyleTypedValue::U16(size))
+            );
+            assert!(resolver.style_at_unit(unit + 1).is_none());
+        }
+        with_styles[START + 20] = 1;
+        assert!(resolve(&with_styles).is_none());
+        assert!(layout_box_text_spans(&with_styles, 3).is_some());
         for (offset, value) in [
             (START, 0),
             (START + 11, 2),

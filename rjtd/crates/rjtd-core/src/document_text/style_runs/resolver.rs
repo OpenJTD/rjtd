@@ -66,7 +66,28 @@ impl DocumentTextStyleResolver {
     /// Counts cover all segments, style_start is the first tail. No style
     /// crosses a physical gap, and an incomplete tail rejects the entire map.
     pub fn from_qlst_bytes(bytes: &[u8]) -> Option<Self> {
-        let parts = crate::document_text::segments::qlst_parts(bytes)?;
+        Self::from_parts(bytes, crate::document_text::segments::qlst_parts(bytes)?)
+    }
+
+    /// Frame IDs need not follow storage order. Resolve the bounded runs
+    /// in physical order, leaving empty text frames without source spans.
+    pub fn from_layout_box_bytes(bytes: &[u8], frame_count: usize) -> Option<Self> {
+        let boxes = crate::document_text::segments::layout_box_parts(bytes, frame_count)?;
+        let mut parts: Vec<_> = boxes
+            .into_iter()
+            .filter_map(|p| {
+                let span = p.body?;
+                (span.unit_start() < span.unit_end()).then_some((span, p.end))
+            })
+            .collect();
+        parts.sort_unstable_by_key(|(s, _)| s.unit_start());
+        Self::from_parts(bytes, parts)
+    }
+
+    fn from_parts(
+        bytes: &[u8],
+        parts: Vec<(crate::document_text::DocumentTextSourceSpan, usize)>,
+    ) -> Option<Self> {
         let mut result: Option<Self> = None;
         for (span, limit) in parts {
             let count = u32::try_from(span.unit_end() - span.unit_start()).ok()?;
