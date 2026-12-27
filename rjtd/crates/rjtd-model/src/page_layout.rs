@@ -1038,8 +1038,10 @@ pub(super) fn page_layer_projection_json(
 
             let fragments =
                 page_text_line_style_fragments(&core.document, line, style_resolver.as_ref());
-            let line_font_size =
-                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size);
+            let fit = line.ruled_slot.map(|slot| slot.font_size(line.text()));
+            let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
+                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
+            });
             for mut fragment in fragments {
                 apply_print_date(&mut fragment, &fields, core.print_date.as_deref());
                 let field = fragment
@@ -1074,12 +1076,14 @@ pub(super) fn page_layer_projection_json(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
-                let font_size = style_resolver
-                    .as_ref()
-                    .zip(fragment.source_span.as_ref())
-                    .and_then(|(resolver, span)| {
-                        document_text_font_size(resolver, span, default_font_size)
-                    });
+                let font_size = fit.or_else(|| {
+                    style_resolver
+                        .as_ref()
+                        .zip(fragment.source_span.as_ref())
+                        .and_then(|(resolver, span)| {
+                            document_text_font_size(resolver, span, default_font_size)
+                        })
+                });
                 let unscaled_font_size = font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
                 let mut character_style = style_resolver
                     .as_ref()
@@ -1147,7 +1151,9 @@ pub(super) fn page_layer_projection_json(
                     line.native_line_mark_index,
                     &character_style,
                     field,
-                    if core.writing_mode.is_vertical() {
+                    if line.ruled_slot.is_some() {
+                        Some(RuledSlot::BASIS)
+                    } else if core.writing_mode.is_vertical() {
                         None
                     } else {
                         linked_footnote_body_line_top(
@@ -1161,6 +1167,10 @@ pub(super) fn page_layer_projection_json(
                 );
                 if core.writing_mode.is_vertical() {
                     y += vertical_text_advance_px(&fragment.text) * font_scale;
+                } else if let Some(size) = fit {
+                    x += text_display_column_width(&fragment.text) as f64
+                        * f64::from(size.px * character_style.font_scale())
+                        * 0.5;
                 } else {
                     x += text_width_px(layout, &fragment.text) * font_scale;
                 }

@@ -5,7 +5,7 @@ mod source;
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;
 #[cfg(feature = "rendering")]
-pub(crate) use source::document_text_style_resolver;
+pub(crate) use source::{document_text_style_resolver, document_view_style_payload};
 
 #[cfg(all(test, feature = "rendering"))]
 mod tests {

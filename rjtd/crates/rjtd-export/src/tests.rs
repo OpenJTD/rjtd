@@ -1731,10 +1731,6 @@ fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnown
             LocalReferencePdfKnownDivergence::pagination(1, 2),
         ),
         (
-            "ichitaro-20030422194039-success-003-success_data-syokuhin",
-            LocalReferencePdfKnownDivergence::pagination(1, 26),
-        ),
-        (
             "ichitaro-20030422210439-success-002-success_data-natsu",
             LocalReferencePdfKnownDivergence::pagination(2, 1),
         ),
@@ -1763,14 +1759,6 @@ fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnown
             LocalReferencePdfKnownDivergence::pagination_with_media_box(
                 1,
                 2,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-        (
-            "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                3,
                 SEMINAR2004_MEDIA_BOX_DIVERGENCE,
             ),
         ),

@@ -264,8 +264,10 @@ pub(crate) fn render_text_page_svg(
                         + (index as f32 * APP_LINE_HEIGHT_PX)
                 });
             let fragments = page_text_line_style_fragments(document, line, style_resolver.as_ref());
-            let line_font_size =
-                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size);
+            let fit = line.ruled_slot.map(|slot| slot.font_size(line.text()));
+            let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
+                text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
+            });
             for mut fragment in fragments {
                 apply_print_date(&mut fragment, &fields, print_date);
                 let field = fragment
@@ -277,12 +279,14 @@ pub(crate) fn render_text_page_svg(
                 {
                     continue;
                 }
-                let source_font_size = style_resolver
-                    .as_ref()
-                    .zip(fragment.source_span.as_ref())
-                    .and_then(|(resolver, span)| {
-                        document_text_font_size(resolver, span, default_font_size)
-                    });
+                let source_font_size = fit.or_else(|| {
+                    style_resolver
+                        .as_ref()
+                        .zip(fragment.source_span.as_ref())
+                        .and_then(|(resolver, span)| {
+                            document_text_font_size(resolver, span, default_font_size)
+                        })
+                });
                 let unscaled_font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
                 let mut character_style = style_resolver
                     .as_ref()
@@ -305,6 +309,11 @@ pub(crate) fn render_text_page_svg(
                     .copied()
                     .filter(|width| width.is_finite() && *width > 0.0)
                     .unwrap_or_else(|| {
+                        if fit.is_some() {
+                            return text_display_column_width(&fragment.text) as f32
+                                * font_size
+                                * 0.5;
+                        }
                         text_width_px(layout, &fragment.text) as f32 * font_size / APP_FONT_SIZE_PX
                     });
                 let baseline = fragment

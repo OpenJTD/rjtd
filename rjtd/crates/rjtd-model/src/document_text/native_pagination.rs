@@ -1,6 +1,10 @@
 #[cfg(feature = "rendering")]
 mod render;
+#[cfg(feature = "rendering")]
+mod ruled;
 mod source;
+#[cfg(feature = "rendering")]
+pub(crate) use ruled::{RuledSlot, ruled_page};
 
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;

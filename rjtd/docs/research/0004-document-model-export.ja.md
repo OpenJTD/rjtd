@@ -154,6 +154,15 @@ app-core navigation では、source-spanned text runs との隣接関係が安�
 
 app-core `getPageLayerTree` は fallback `pageBackground` paint op、fallback `textRun` paint ops、rhwp-shaped top-level `textSources` および per-op `source` spans を出力する。parsed `/DocumentText` spans が分かる場合、text entries は JTD byte/unit source ranges も含む。layer envelope は schema/resource table versions、output options、empty font resources、feature lists、fallback `textV2` diagnostics も含む。geometry はまだ rjtd の fallback text paginator によるもので、decoded Ichitaro page layout ではない。
 
+旧形式の横書き罫線文書では、`/LineMark` が `0x0908` または `0x0909` の場合に限り、
+1 ページに配置する候補を検討する。全行の対応と段の開始フラグが、ページ番号 0 の
+`/PageMark` の範囲（1 段なら 1 区間、4 段なら連続する 2 区間）と一致する必要がある。
+物理行の終端は `0x000e` とし、`0x0030` セル内の段落区切りでは行を進めない。
+`0x008f` のグリッドを 1/4 em 単位と仮定した幅が収まり、行送りが既定の文字サイズと
+整合する場合にのみ、現在のビューの `0x00f8` の余白を使う。明示的な改ページ、
+本文との不一致、レコードの矛盾があればこの候補を棄却する。配置は近似値
+（`decoded:false`）であり、罫線と塗りつぶしは未解決である。
+
 SVG と `getPageLayerTree` は表の配置判定を共有する。後続ページの本文を重複させる
 グリッドは 1 ページ目の診断表示にとどめる。描画する `tableProjection` のセルには
 `textSources` を参照する `sourceIds` を 1 件以上付けられる。原文の範囲と注釈を保持し、

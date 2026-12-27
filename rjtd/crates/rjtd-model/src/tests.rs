@@ -32,6 +32,8 @@ mod native_vertical;
 #[cfg(feature = "rendering")]
 mod page_grid_y_anchor_and_record_flags;
 #[cfg(feature = "rendering")]
+mod ruled_pagination;
+#[cfg(feature = "rendering")]
 mod shanai_lan;
 mod source_container;
 pub(crate) mod support;

@@ -52,7 +52,13 @@ pub(crate) fn push_page_layer_text_run_json(
 ) {
     let font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
     let font_scale = f64::from(font_size / APP_FONT_SIZE_PX);
-    let (width, height) = if writing_mode.is_vertical() {
+    let ruled = source_line_basis == Some(RuledSlot::BASIS);
+    let (width, height) = if ruled {
+        (
+            text_display_column_width(&fragment.text) as f64 * f64::from(font_size) * 0.5,
+            f64::from(font_size),
+        )
+    } else if writing_mode.is_vertical() {
         (
             APP_LINE_HEIGHT_PX.max(font_size) as f64,
             vertical_text_advance_px(&fragment.text) * font_scale,
@@ -115,10 +121,20 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = text_positions_px_for_mode(layout, writing_mode, &fragment.text)
-        .into_iter()
-        .map(|position| position * font_scale)
-        .collect::<Vec<_>>();
+    let positions = if ruled {
+        let mut units = 0;
+        std::iter::once(0.0)
+            .chain(fragment.text.chars().map(|ch| {
+                units += display_column_width(ch);
+                units as f64 * f64::from(font_size) * 0.5
+            }))
+            .collect::<Vec<_>>()
+    } else {
+        text_positions_px_for_mode(layout, writing_mode, &fragment.text)
+            .into_iter()
+            .map(|position| position * font_scale)
+            .collect::<Vec<_>>()
+    };
     push_f64_array_json(output, &positions);
     if let Some(record) = native_line_mark_index {
         output.push_str(&format!(",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true,\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false"));

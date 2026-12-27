@@ -3,6 +3,7 @@ use crate::*;
 
 /// SVG and the layer tree must agree on who paints a source span. Keep the
 /// admitted native projections, border policy and fallback grids together.
+#[derive(Default)]
 pub(crate) struct PageTableProjection<'a> {
     pub(crate) tables: Vec<NativeControlTableTextProjection>,
     pub(crate) control_flow: Option<NativeControlFlowTextProjection>,
@@ -21,6 +22,10 @@ impl<'a> PageTableProjection<'a> {
         form: Option<&ObservedFormTextProjection>,
         shanai_lan: Option<&ShanaiLanTextProjection>,
     ) -> Self {
+        // Physical cells are already placed in the page flow.
+        if lines.first().is_some_and(|line| line.ruled_slot.is_some()) {
+            return Self::default();
+        }
         let document = &core.document;
         let mut tables =
             native_control_table_text_projections(document, layout, page_number, writing_mode);

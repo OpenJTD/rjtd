@@ -164,6 +164,17 @@ For app-core navigation, rjtd can project preserved `textControlBoundaries` onto
 
 App-core `getPageLayerTree` now emits a fallback `pageBackground` paint op, fallback `textRun` paint ops, and rhwp-shaped top-level `textSources` plus per-op `source` spans. These text entries include JTD byte/unit source ranges when parsed `/DocumentText` spans are known. The layer envelope includes schema/resource table versions, output options, empty font resources, feature lists, and fallback `textV2` diagnostics. The geometry is still produced by rjtd's fallback text paginator; it is not decoded Ichitaro page layout.
 
+Older horizontal ruled sheets with `/LineMark` profiles `0x0908` and
+`0x0909` have a bounded single-page fallback. A complete line map and
+column flags must agree with one or two contiguous `/PageMark` ranges
+at page index zero for one or four columns respectively. A `0x000e`
+closes a physical row. Paragraph breaks within its `0x0030` cells do
+not advance the row. The active view's `0x00f8` margins are used only
+when the `0x008f` grid fits at the candidate quarter-em scale and the
+page pitch agrees with the default font. Explicit page breaks, stale
+text or inconsistent records reject this plan. Placement remains
+approximate (`decoded:false`). Borders and fills are unresolved.
+
 SVG and `getPageLayerTree` share the table placement decision. A grid that
 would repeat text on a later page stays diagnostic on page one. A rendered
 `tableProjection` cell can retain one or more `sourceIds` into `textSources`.

@@ -554,9 +554,24 @@ impl DocumentCore {
 
     pub fn hit_test(&self, page_num: u32, x: f64, y: f64) -> Result<String> {
         let lines = self.page_lines(page_num)?;
-        let Some((line_index, line)) =
-            nearest_text_line(lines, line_index_for_y(self.page_layout, lines.len(), y))
-        else {
+        let index = if lines.first().is_some_and(|line| line.ruled_slot.is_some()) {
+            lines
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, line)| {
+                    Some((
+                        idx,
+                        line.ruled_slot?
+                            .distance(normalize_coordinate(x), normalize_coordinate(y)),
+                    ))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|v| v.0)
+                .unwrap_or(0)
+        } else {
+            line_index_for_y(self.page_layout, lines.len(), y)
+        };
+        let Some((line_index, line)) = nearest_text_line(lines, index) else {
             return Ok(format!(
                 "{{\"hit\":false,\"sectionIndex\":0,\"paragraphIndex\":0,\"charOffset\":0,\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1}}}",
                 page_num,
@@ -940,6 +955,14 @@ impl DocumentCore {
     }
 
     pub(crate) fn refresh_pages(&mut self) {
+        if let Some(plan) = ruled_page(&self.document, self.writing_mode) {
+            plan.apply(self);
+            return;
+        }
+        self.refresh_flow_pages();
+    }
+
+    fn refresh_flow_pages(&mut self) {
         self.pages = paginate_document_text(&self.document, self.page_layout, self.writing_mode);
         if project_fdm_single_page_diagram(&self.document, &mut self.pages) {
             return;
@@ -955,9 +978,14 @@ impl DocumentCore {
     }
 
     pub(crate) fn refresh_pages_with_budget(&mut self, budget: &mut ResourceBudget) -> Result<()> {
+        if let Some(plan) = ruled_page(&self.document, self.writing_mode) {
+            budget.reserve_page_output(1, plan.line_count())?;
+            plan.apply(self);
+            return Ok(());
+        }
         let shape = page_construction_shape(&self.document, self.page_layout, self.writing_mode)?;
         budget.reserve_page_output(shape.pages, shape.lines)?;
-        self.refresh_pages();
+        self.refresh_flow_pages();
         Ok(())
     }
 

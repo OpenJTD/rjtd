@@ -417,37 +417,43 @@ fn local_samples_project_image_payload_diagnostics_when_available() {
 }
 
 #[test]
-fn local_table_cells_are_not_repeated_on_the_first_page_when_available() {
-    let path =
-        local_samples_dir().join("ichitaro-20030422194039-success-003-success_data-syokuhin.jtd");
-    if !path.exists() {
-        return;
-    }
-
-    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
-    let body = core.plain_text();
-    let first = core.render_page_svg(0).unwrap();
-    let mut checked = 0;
-    // A unique source label already painted on a later page cannot also belong to page one.
-    for page in 1..core.page_count() {
-        let svg = core.render_page_svg(page).unwrap();
-        for line in &core.pages[page as usize] {
-            for fragment in page_text_line_fragments(core.document(), line) {
-                let text = fragment.text.trim();
-                if text.is_empty() || body.matches(text).count() != 1 {
-                    continue;
-                }
+fn local_ruled_sheets_keep_all_text_on_their_original_page_when_available() {
+    for (name, landscape) in [
+        (
+            "ichitaro-20030422194039-success-003-success_data-syokuhin.jtd",
+            false,
+        ),
+        (
+            "ichitaro-20050214115206-seminar2004-part2_3-img-shortcutkey3.jtd",
+            true,
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(core.page_count(), 1);
+        assert_eq!(core.page_layout().landscape(), landscape);
+        let lines = core.page_text_lines(0).unwrap();
+        let body = core.plain_text();
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| line.text().chars())
+                .eq(body.chars().filter(|c| *c != '\n'))
+        );
+        let svg = core.render_page_svg(0).unwrap();
+        let mut checked = 0;
+        for line in lines {
+            let text = line.text();
+            if !text.trim().is_empty() && body.matches(text).count() == 1 {
                 let label = format!(">{}</text>", escape_xml(text));
-                if svg.contains(&label) {
-                    assert!(
-                        !first.contains(&label),
-                        "duplicated text from page {}",
-                        page + 1
-                    );
-                    checked += 1;
-                }
+                let count = svg.matches(&label).count();
+                assert!(count <= 1);
+                checked += count;
             }
         }
+        assert!(checked > 0);
     }
-    assert!(checked > 0);
 }

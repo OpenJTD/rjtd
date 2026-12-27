@@ -40,7 +40,7 @@ impl Document {
     }
 }
 
-fn document_view_style_payload(document: &Document, code: u16) -> Option<&[u8]> {
+pub(crate) fn document_view_style_payload(document: &Document, code: u16) -> Option<&[u8]> {
     let styles = document
         .unknown_styles()
         .iter()

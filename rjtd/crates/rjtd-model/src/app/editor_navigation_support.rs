@@ -1177,8 +1177,19 @@ pub(crate) fn cursor_rect_from_line(
     char_offset: usize,
 ) -> CursorRect {
     let char_offset = char_offset.clamp(line.char_start(), line.char_end());
-    let x = layout.margin_px() as f64
-        + column_units_before(line, char_offset) * column_width_px(layout);
+    let units = column_units_before(line, char_offset);
+    if let Some(slot) = line.ruled_slot {
+        let origin = slot.placement();
+        let height = f64::from(slot.font_size(line.text()).px);
+        return CursorRect {
+            page_index,
+            line_index,
+            x: origin.x + units * height * 0.5,
+            y: origin.y,
+            height,
+        };
+    }
+    let x = layout.margin_px() as f64 + units * column_width_px(layout);
     let y = layout.margin_px() as f64 + line_index as f64 * APP_LINE_HEIGHT_PX as f64;
 
     CursorRect {
@@ -1204,8 +1215,14 @@ pub(crate) fn column_units_before(line: &PageTextLine, char_offset: usize) -> f6
 }
 
 pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64) -> usize {
-    let target_units =
-        ((normalize_coordinate(x) - layout.margin_px() as f64) / column_width_px(layout)).max(0.0);
+    let (origin, advance) = match line.ruled_slot {
+        Some(slot) => (
+            slot.placement().x,
+            f64::from(slot.font_size(line.text()).px) * 0.5,
+        ),
+        None => (layout.margin_px() as f64, column_width_px(layout)),
+    };
+    let target_units = ((normalize_coordinate(x) - origin) / advance).max(0.0);
     let mut units = 0.0;
 
     for (char_offset, character) in (line.char_start()..).zip(line.text().chars()) {
