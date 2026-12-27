@@ -45,6 +45,7 @@ pub(super) fn unknown_object_from_skipped_inline(
 pub(super) fn object_stream_candidates_from_cfb(
     data: &[u8],
     budget: &mut ResourceBudget,
+    snapshots: &mut BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
 ) -> Result<Vec<ObjectStreamCandidate>> {
     let Ok(entries) = inspect_cfb_entries(data) else {
         return Ok(Vec::new());
@@ -61,7 +62,10 @@ pub(super) fn object_stream_candidates_from_cfb(
         let Ok(stream) = read_cfb_stream(data, path) else {
             continue;
         };
-        if let Some(candidate) = classify_object_stream_candidate(path, &stream, budget)? {
+        if let Some(mut candidate) = classify_object_stream_candidate(path, &stream, budget)? {
+            if let Some(Some(frame)) = snapshots.remove(path) {
+                candidate.dib = EmbeddedDib::parse(frame, &stream, budget)?;
+            }
             candidates.push(candidate);
         }
         streams.push((path.to_string(), stream));

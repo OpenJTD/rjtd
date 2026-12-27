@@ -1539,14 +1539,20 @@ fn embedding_info_retains_a_zero_picture_reference_and_skips_only_bounded_empty_
         )
         .unwrap()
     };
-    let frames = parse(&info);
+    let info_rows = parse(&info);
+    assert_eq!(info_rows.snapshots.len(), 1);
+    let mut bad_count = info.clone();
+    bad_count[0] += 1;
+    assert!(parse(&bad_count).snapshots.is_empty());
+    let frames = info_rows.named;
     assert_eq!(frames.len(), 2);
     assert_eq!(frames[0].frame_ref(), 0);
     assert_eq!(frames[1].row_index(), 2);
     assert_eq!(frames[1].embedding_index(), 3);
-    assert_eq!(parse(&info[..info.len() - 1]).len(), 1);
+    assert_eq!(parse(&info[..info.len() - 1]).named.len(), 1);
+    assert!(parse(&info[..info.len() - 1]).snapshots.is_empty());
     info[16 + 126 + picture.len() + 4] = 2;
-    assert_eq!(parse(&info).len(), 1);
+    assert_eq!(parse(&info).named.len(), 1);
     info[16 + 14] = 50;
-    assert!(parse(&info).is_empty());
+    assert!(parse(&info).named.is_empty());
 }

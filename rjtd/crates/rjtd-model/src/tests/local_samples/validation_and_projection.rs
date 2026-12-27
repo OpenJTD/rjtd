@@ -134,7 +134,7 @@ fn recorded_pictures_follow_source_pages_when_available() {
         ),
         (
             "ichitaro-20030316043238-success-001-success_data-iwata_file.jtd",
-            &[0, 0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 1, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0],
         ),
     ] {
         let path = local_samples_dir().join(name);
@@ -153,11 +153,14 @@ fn recorded_pictures_follow_source_pages_when_available() {
                 "{name}, {page}"
             );
             assert_eq!(
-                ops.matches("DocumentText+Frame+EmbeddingInfo+Contents")
-                    .count(),
+                ops.matches("DocumentText+Frame+EmbeddingInfo+").count(),
                 count,
                 "{name}, {page}"
             );
+            if name.ends_with("-iwata_file.jtd") && page == 10 {
+                assert!(ops.contains(r#""source":"DocumentText+Frame+EmbeddingInfo+EmbeddedPress+DIB","frameId":8,"embeddingIndex":12"#));
+                assert!(svg.contains("data:image/png;base64,"));
+            }
             // Compare the top of each bounded raster with the local PDF,
             // not the order of the embedding streams or unrelated vector art.
             if name.ends_with("-fujimoto_file.jtd") && page == 0 {

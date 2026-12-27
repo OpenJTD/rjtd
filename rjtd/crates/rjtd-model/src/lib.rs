@@ -531,7 +531,7 @@ impl IchitaroParser {
             "/FigureData/main_data/FDMVector",
             "/FigureData/main_data/FDMIndex",
             "/FigureData/main_data/AlphaBlend",
-            "/EmbedItems/EmbeddingInfo",
+            EMBEDDING_INFO_PATH,
             "/EmbedItems/Embedding 1/JSEQ3Contents",
             "/EmbedItems/Embedding 1/\x03EmbeddedPress",
         ] {
@@ -578,15 +578,20 @@ impl IchitaroParser {
                 &paper_mark,
             ));
         }
-        for candidate in object_stream_candidates_from_cfb(source_container, budget)? {
+        let mut info = match raw_stream_bytes(&document, EMBEDDING_INFO_PATH) {
+            Some(bytes) => object_embedding_frames_from_stream(EMBEDDING_INFO_PATH, bytes, budget)?,
+            None => EmbeddingInfo::default(),
+        };
+        for candidate in
+            object_stream_candidates_from_cfb(source_container, budget, &mut info.snapshots)?
+        {
             document.push_object_stream_candidate(candidate);
         }
         let object_frame_records = object_frame_records_from_cfb(source_container, budget)?;
         for record in object_frame_records {
             document.push_object_frame_record(record);
         }
-        let object_embedding_frames = object_embedding_frames_from_cfb(source_container, budget)?;
-        for frame in object_embedding_frames {
+        for frame in info.named {
             document.push_object_embedding_frame(frame);
         }
         if let Ok(position_tables) = read_document_text_position_tables(source_container) {

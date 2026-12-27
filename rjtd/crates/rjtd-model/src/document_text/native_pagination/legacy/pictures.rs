@@ -1,6 +1,6 @@
 //! Legacy picture ownership is independent of stream order. Resolve the
 //! reference on a physical row through Frame and EmbeddingInfo to one
-//! bounded Contents payload. Never follow an embedded external path.
+//! bounded Contents or DIB payload. Never follow an embedded external path.
 use super::*;
 
 pub(super) fn panel_image_height(
@@ -28,12 +28,18 @@ pub(super) fn panel_image_height(
     Some(u32::from(frame.height()))
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PictureSource {
+    Contents(usize),
+    Dib,
+}
+
 #[derive(Debug, Clone)]
 struct Picture {
     frame: u16,
     embedding: usize,
     stream: usize,
-    payload: usize,
+    source: PictureSource,
     bbox: [u32; 4],
 }
 
@@ -47,7 +53,7 @@ pub(super) struct RecordedPictures {
 impl RecordedPictures {
     pub(super) fn collect(doc: &Document, sheet: &Sheet, anchors: &[FrameAnchor]) -> Self {
         let mut result = Self::default();
-        if anchors.is_empty() || doc.object_embedding_frames().is_empty() {
+        if anchors.is_empty() {
             return result;
         }
         let mut owners = BTreeMap::new();
@@ -64,24 +70,33 @@ impl RecordedPictures {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(i));
         }
+        let frames = || {
+            doc.object_embedding_frames().iter().chain(
+                doc.object_stream_candidates()
+                    .iter()
+                    .filter_map(|s| s.dib.as_ref().map(|d| &d.frame)),
+            )
+        };
         let mut refs = BTreeSet::new();
         let mut ids = BTreeSet::new();
-        for e in doc.object_embedding_frames() {
+        for e in frames() {
             if !refs.insert(e.frame_ref()) || !ids.insert(e.embedding_index()) {
                 return Self::default();
             }
         }
-        for e in doc.object_embedding_frames() {
-            if e.class_name() != "JS.PictureCtrl.1" {
-                continue;
-            }
+        for e in frames() {
+            let leaf = match e.class_name() {
+                "JS.PictureCtrl.1" => "Contents",
+                "" => "\x03EmbeddedPress",
+                _ => continue,
+            };
             let Ok(id) = u16::try_from(e.frame_ref()) else {
                 continue;
             };
             let Some(Some(anchor)) = owners.get(&id) else {
                 continue;
             };
-            let path = format!("/EmbedItems/Embedding {}/Contents", e.embedding_index());
+            let path = format!("/EmbedItems/Embedding {}/{leaf}", e.embedding_index());
             let Some(&Some(stream)) = streams.get(path.as_str()) else {
                 continue;
             };
@@ -113,6 +128,27 @@ impl Picture {
         }
         let [x, y, _, _] = sheet.frame_bounds(frame, a)?;
         let candidate = doc.object_stream_candidates().get(stream)?;
+        let source = if e.class_name().is_empty() {
+            if &candidate.dib.as_ref()?.frame != e {
+                return None;
+            }
+            PictureSource::Dib
+        } else {
+            PictureSource::Contents(Self::contents(candidate, e)?)
+        };
+        Some(Self {
+            frame: a.id,
+            embedding: e.embedding_index(),
+            stream,
+            source,
+            bbox: [x, y, width, height],
+        })
+    }
+
+    fn contents(
+        candidate: &ObjectStreamCandidate,
+        e: &ObjectEmbeddingFrameCandidate,
+    ) -> Option<usize> {
         let mut outer = candidate
             .image_payload_spans()
             .iter()
@@ -135,22 +171,16 @@ impl Picture {
         {
             return None;
         }
-        Some(Self {
-            frame: a.id,
-            embedding: e.embedding_index(),
-            stream,
-            payload,
-            bbox: [x, y, width, height],
-        })
+        Some(payload)
     }
 
     #[cfg(feature = "bitmap-images")]
     fn uri(&self, doc: &Document) -> Option<String> {
-        let span = doc
-            .object_stream_candidates()
-            .get(self.stream)?
-            .image_payload_spans()
-            .get(self.payload)?;
+        let candidate = doc.object_stream_candidates().get(self.stream)?;
+        let PictureSource::Contents(index) = self.source else {
+            return candidate.dib.as_ref()?.png_uri();
+        };
+        let span = candidate.image_payload_spans().get(index)?;
         Some(format!(
             "data:{};base64,{}",
             span.mime(),
@@ -200,8 +230,12 @@ impl DocumentCore {
                 continue;
             };
             layers.push(|out| {
+                let (source, payload) = match p.source {
+                    PictureSource::Contents(i) => ("Contents",i.to_string()),
+                    PictureSource::Dib => ("EmbeddedPress+DIB","null".to_owned()),
+                };
                 let [x, y, width, height] = p.bbox.map(hundredth_millimeters_to_css_px);
-                out.push_str(&format!(r#"{{"type":"image","bbox":{{"x":{x:.3},"y":{y:.3},"width":{width:.3},"height":{height:.3}}},"dataUri":"{uri}","source":"DocumentText+Frame+EmbeddingInfo+Contents","frameId":{},"embeddingIndex":{},"objectCandidateIndex":{},"payloadIndex":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"pageAssignmentDecoded":false}}"#,p.frame,p.embedding,p.stream,p.payload));
+                out.push_str(&format!(r#"{{"type":"image","bbox":{{"x":{x:.3},"y":{y:.3},"width":{width:.3},"height":{height:.3}}},"dataUri":"{uri}","source":"DocumentText+Frame+EmbeddingInfo+{source}","frameId":{},"embeddingIndex":{},"objectCandidateIndex":{},"payloadIndex":{payload},"decoded":false,"geometryDecoded":false,"placementProven":false,"pageAssignmentDecoded":false}}"#,p.frame,p.embedding,p.stream));
             });
         }
     }

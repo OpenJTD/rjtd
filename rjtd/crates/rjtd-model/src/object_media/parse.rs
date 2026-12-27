@@ -1,28 +1,24 @@
 use super::*;
 use crate::*;
 
-pub(crate) fn object_embedding_frames_from_cfb(
-    data: &[u8],
-    budget: &mut ResourceBudget,
-) -> Result<Vec<ObjectEmbeddingFrameCandidate>> {
-    let Ok(stream) = read_cfb_stream(data, EMBEDDING_INFO_PATH) else {
-        return Ok(Vec::new());
-    };
-
-    object_embedding_frames_from_stream(EMBEDDING_INFO_PATH, &stream, budget)
+#[derive(Default)]
+pub(crate) struct EmbeddingInfo {
+    pub(crate) named: Vec<ObjectEmbeddingFrameCandidate>,
+    pub(crate) snapshots: BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
 }
 
 pub(crate) fn object_embedding_frames_from_stream(
     path: &str,
     stream: &[u8],
     budget: &mut ResourceBudget,
-) -> Result<Vec<ObjectEmbeddingFrameCandidate>> {
+) -> Result<EmbeddingInfo> {
     let Some(declared_count) = read_le32_at(stream, 0).map(|value| value as usize) else {
-        return Ok(Vec::new());
+        return Ok(EmbeddingInfo::default());
     };
 
-    let mut frames = Vec::new();
+    let mut frames = EmbeddingInfo::default();
     let mut cursor = EMBEDDING_INFO_HEADER_BYTES;
+    let mut rows = 0;
     for row_index in 0..declared_count {
         let Some(class_len_offset) = cursor.checked_add(EMBEDDING_INFO_CLASS_LENGTH_OFFSET) else {
             break;
@@ -48,9 +44,24 @@ pub(crate) fn object_embedding_frames_from_stream(
         };
         let trailing = &stream[class_end..row_end];
         budget.reserve_record(row.len())?;
+        rows += 1;
         // A length-zero type 3 row still owns a complete trailing record.
         // Preserve its index without fabricating a class or losing later rows.
         if class_len == 0 && row.starts_with(&[0, 1, 0, 0, 3, 0, 0, 0]) {
+            if let Some(candidate) =
+                ObjectEmbeddingFrameCandidate::new(path, row_index, cursor, row, "", trailing)
+                && candidate.embedding_index() > 0
+            {
+                let key = format!(
+                    "/EmbedItems/Embedding {}/\x03EmbeddedPress",
+                    candidate.embedding_index()
+                );
+                frames
+                    .snapshots
+                    .entry(key)
+                    .and_modify(|frame| *frame = None)
+                    .or_insert(Some(candidate));
+            }
             cursor = row_end;
             continue;
         }
@@ -66,11 +77,14 @@ pub(crate) fn object_embedding_frames_from_stream(
             break;
         };
         if embedding_frame_candidate_is_plausible(&frame) {
-            frames.push(frame);
+            frames.named.push(frame);
         }
         cursor = row_end;
     }
 
+    if cursor != stream.len() || rows != declared_count {
+        frames.snapshots.clear();
+    }
     Ok(frames)
 }
 
