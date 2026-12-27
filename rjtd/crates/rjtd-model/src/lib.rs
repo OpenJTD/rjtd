@@ -588,6 +588,19 @@ impl IchitaroParser {
             document.push_object_stream_candidate(candidate);
         }
         let object_frame_records = object_frame_records_from_cfb(source_container, budget)?;
+        // Keep only a complete fixed-width set of embedded frame styles.
+        // It is indexed by the subsequence of type-1 frames, not by ID.
+        let embed_count = object_frame_records
+            .iter()
+            .filter(|f| read_be16_at(f.raw_bytes(), 8) == Some(1))
+            .count();
+        if embed_count > 0
+            && let Ok(bytes) = read_cfb_stream(source_container, "/EmbedFrame")
+            && bytes.len() == 8 + 100 * embed_count
+            && bytes.starts_with(&[0, 1, 0, 4, 0, 1, 0, 1])
+        {
+            document.push_raw_stream(RawStream::new("/EmbedFrame", bytes));
+        }
         for record in object_frame_records {
             document.push_object_frame_record(record);
         }

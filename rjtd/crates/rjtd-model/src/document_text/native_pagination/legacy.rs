@@ -203,6 +203,7 @@ fn frame_at(doc: &Document, id: u16) -> Option<&ObjectFrameRecordCandidate> {
 }
 
 struct Sheet {
+    paper_width: u32,
     layout: PageLayout,
     columns: usize,
     left: u32,
@@ -232,7 +233,11 @@ impl Sheet {
                 }
                 _ => return None,
             },
-            2 if self.columns == 1 => (0, 0),
+            2 if self.columns == 1 => match read_be16_at(frame.raw_bytes(), 22)? {
+                0 => (0, 0),
+                1 if frame.x() == 0 => (self.paper_width.checked_sub(width)? / 2, 0),
+                _ => return None,
+            },
             _ => return None,
         };
         let x = left.checked_add(u32::from(frame.x()))?;
@@ -325,6 +330,7 @@ impl Sheet {
             _ => u32::from(read_be16_at(margins, 10)?),
         };
         Some(Self {
+            paper_width: width,
             view_grid,
             layout,
             columns,

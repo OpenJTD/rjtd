@@ -1,6 +1,7 @@
 //! Legacy picture ownership is independent of stream order. Resolve the
 //! reference on a physical row through Frame and EmbeddingInfo to one
 //! bounded Contents or DIB payload. Never follow an embedded external path.
+mod art;
 use super::*;
 
 pub(super) fn panel_image_height(
@@ -28,8 +29,9 @@ pub(super) fn panel_image_height(
     Some(u32::from(frame.height()))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum PictureSource {
+    Art(art::Artwork),
     Contents(usize),
     Dib,
 }
@@ -72,11 +74,16 @@ impl RecordedPictures {
         }
         let frames = || {
             doc.object_embedding_frames().iter().chain(
-                doc.object_stream_candidates()
-                    .iter()
-                    .filter_map(|s| s.dib.as_ref().map(|d| &d.frame)),
+                doc.object_stream_candidates().iter().filter_map(|s| {
+                    s.dib.as_ref().map(|d| &d.frame).or_else(|| {
+                        s.embedded_press_snapshot_candidate()?
+                            .zero_art_frame
+                            .as_deref()
+                    })
+                }),
             )
         };
+        let styles = art::frame_styles(doc);
         let mut refs = BTreeSet::new();
         let mut ids = BTreeSet::new();
         for e in frames() {
@@ -87,7 +94,7 @@ impl RecordedPictures {
         for e in frames() {
             let leaf = match e.class_name() {
                 "JS.PictureCtrl.1" => "Contents",
-                "" => "\x03EmbeddedPress",
+                "" | "JSFart.Art.2" => "\x03EmbeddedPress",
                 _ => continue,
             };
             let Ok(id) = u16::try_from(e.frame_ref()) else {
@@ -100,7 +107,26 @@ impl RecordedPictures {
             let Some(&Some(stream)) = streams.get(path.as_str()) else {
                 continue;
             };
-            let Some(picture) = Picture::bind(doc, sheet, anchor, e, stream) else {
+            if e.class_name() == "JSFart.Art.2" {
+                let art = format!(
+                    "/EmbedItems/Embedding {}/JSFart2Contents",
+                    e.embedding_index()
+                );
+                let Some(&Some(index)) = streams.get(art.as_str()) else {
+                    continue;
+                };
+                if !doc.object_stream_candidates()[index]
+                    .jsfart_stream_profile_candidate()
+                    .is_some_and(|s| {
+                        s.magic_family() == "jsfart-object-utf16le" && s.magic_offset() == 0
+                    })
+                {
+                    continue;
+                }
+            }
+            let Some(picture) =
+                Picture::bind(doc, sheet, anchor, e, stream, styles.get(&id).copied())
+            else {
                 continue;
             };
             result.pages.entry(anchor.page).or_default().push(picture);
@@ -118,21 +144,39 @@ impl Picture {
         a: &FrameAnchor,
         e: &ObjectEmbeddingFrameCandidate,
         stream: usize,
+        style: Option<&[u8]>,
     ) -> Option<Self> {
         let frame = frame_at(doc, a.id)?;
-        let (width, height) = (u32::from(frame.width()), u32::from(frame.height()));
-        if read_be16_at(frame.raw_bytes(), 8)? != 1
-            || (width, height) != (e.frame_width(), e.frame_height())
+        let (width, height) = (e.frame_width(), e.frame_height());
+        if read_be16_at(frame.raw_bytes(), 8)? != 1 || width == 0 || height == 0 {
+            return None;
+        }
+        let [x, y, w, h] = sheet.frame_bounds(frame, a)?;
+        if (w, h) != (width, height)
+            && !(e.class_name() == "JSFart.Art.2"
+                && width < w
+                && height < h
+                && frame.x() == 0
+                && read_be16_at(frame.raw_bytes(), 16)? == 1
+                && read_be16_at(frame.raw_bytes(), 22)? == 1
+                && read_be16_at(frame.raw_bytes(), 54)? == 0x100
+                && style?.get(68..88)?
+                    == [0, 0, 0, 0, 0, 15, 1, 0, 0, 3, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0])
         {
             return None;
         }
-        let [x, y, _, _] = sheet.frame_bounds(frame, a)?;
         let candidate = doc.object_stream_candidates().get(stream)?;
         let source = if e.class_name().is_empty() {
             if &candidate.dib.as_ref()?.frame != e {
                 return None;
             }
             PictureSource::Dib
+        } else if e.class_name() == "JSFart.Art.2" {
+            PictureSource::Art(art::Artwork::read(
+                candidate.embedded_press_snapshot_candidate()?,
+                e,
+                art::decoration(style, a.id, [x, y, w, h]),
+            )?)
         } else {
             PictureSource::Contents(Self::contents(candidate, e)?)
         };
@@ -177,8 +221,10 @@ impl Picture {
     #[cfg(feature = "bitmap-images")]
     fn uri(&self, doc: &Document) -> Option<String> {
         let candidate = doc.object_stream_candidates().get(self.stream)?;
-        let PictureSource::Contents(index) = self.source else {
-            return candidate.dib.as_ref()?.png_uri();
+        let index = match self.source {
+            PictureSource::Art(_) => return None,
+            PictureSource::Dib => return candidate.dib.as_ref()?.png_uri(),
+            PictureSource::Contents(i) => i,
         };
         let span = candidate.image_payload_spans().get(index)?;
         Some(format!(
@@ -216,6 +262,13 @@ impl DocumentCore {
 
     pub(crate) fn push_recorded_pictures_svg(&self, output: &mut String, page: usize) {
         for p in self.pictures_on(page) {
+            if let PictureSource::Art(art) = &p.source {
+                for rect in &art.decoration {
+                    rect.push_svg(output);
+                }
+                art.paths(p, &self.document, |path| path.svg(output));
+                continue;
+            }
             let Some(uri) = p.uri(&self.document) else {
                 continue;
             };
@@ -226,14 +279,21 @@ impl DocumentCore {
 
     pub(crate) fn push_recorded_pictures_layer(&self, layers: &mut PageLayerOutput, page: usize) {
         for p in self.pictures_on(page) {
+            let (source, payload) = match &p.source {
+                PictureSource::Art(art) => {
+                    for rect in &art.decoration {
+                        layers.push(|out| rect.push_layer(out, "/EmbedFrame"));
+                    }
+                    art.paths(p, &self.document, |path| layers.push(|out| path.layer(out)));
+                    continue;
+                }
+                PictureSource::Contents(i) => ("Contents", i.to_string()),
+                PictureSource::Dib => ("EmbeddedPress+DIB", "null".to_owned()),
+            };
             let Some(uri) = p.uri(&self.document) else {
                 continue;
             };
             layers.push(|out| {
-                let (source, payload) = match p.source {
-                    PictureSource::Contents(i) => ("Contents",i.to_string()),
-                    PictureSource::Dib => ("EmbeddedPress+DIB","null".to_owned()),
-                };
                 let [x, y, width, height] = p.bbox.map(hundredth_millimeters_to_css_px);
                 out.push_str(&format!(r#"{{"type":"image","bbox":{{"x":{x:.3},"y":{y:.3},"width":{width:.3},"height":{height:.3}}},"dataUri":"{uri}","source":"DocumentText+Frame+EmbeddingInfo+{source}","frameId":{},"embeddingIndex":{},"objectCandidateIndex":{},"payloadIndex":{payload},"decoded":false,"geometryDecoded":false,"placementProven":false,"pageAssignmentDecoded":false}}"#,p.frame,p.embedding,p.stream));
             });

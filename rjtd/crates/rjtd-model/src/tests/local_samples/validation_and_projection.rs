@@ -266,6 +266,75 @@ fn recorded_styled_frames_keep_their_paint_and_picture_clearance_when_available(
 }
 
 #[test]
+fn recorded_art_uses_verified_frame_coordinates_on_the_original_page_when_available() {
+    for (name, page, expected) in [
+        (
+            "ichitaro-20030422210439-success-002-success_data-natsu.jtd",
+            0,
+            &[(0, 14)][..],
+        ),
+        (
+            "ichitaro-20030315133825-success-001-success_data-kazoku_ryoko.jtd",
+            0,
+            &[(0, 14), (2, 7)],
+        ),
+        (
+            "ichitaro-20030326021145-success-002-success_data-tounyou.jtd",
+            0,
+            &[(0, 8), (1, 24)],
+        ),
+        (
+            "ichitaro-20030422200204-success-002-success_data-kafun.jtd",
+            0,
+            &[(0, 8), (1, 34)],
+        ),
+        (
+            "ichitaro-20030415170937-success-001-success_data-fujimoto_file.jtd",
+            0,
+            &[(0, 537), (4, 447), (5, 281)],
+        ),
+        (
+            "ichitaro-20030316043238-success-001-success_data-iwata_file.jtd",
+            10,
+            &[(0, 27), (9, 8)],
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        let svg = core.render_page_svg(page).unwrap();
+        let ops = core.get_page_layer_tree(page).unwrap();
+        assert!(!svg.contains("rjtd-title-rounded-frame"), "{name}");
+        assert!(!ops.contains("titleRoundedFrame"));
+        let total: usize = expected.iter().map(|(_, n)| n).sum();
+        assert_eq!(
+            ops.matches(r#""projectionKind":"recordedArtwork""#).count(),
+            total,
+            "{name}"
+        );
+        for &(frame, n) in expected {
+            let prefix = format!(r#"class="rjtd-recorded-art" data-frame-id="{frame}""#);
+            assert_eq!(svg.matches(&prefix).count(), n, "{name}, frame {frame}");
+        }
+        if page == 10 {
+            assert!(
+                !core
+                    .render_page_svg(0)
+                    .unwrap()
+                    .contains("rjtd-recorded-art")
+            );
+            assert!(ops.contains("foreground-only"));
+        }
+        if name.ends_with("-kazoku_ryoko.jtd") {
+            assert!(ops.contains("palette-even-spacing"));
+            assert!(ops.contains(r#""sourceStream":"/EmbedFrame""#));
+        }
+    }
+}
+
+#[test]
 fn recorded_figure_lines_follow_their_own_frame_storages_when_available() {
     for (name, ids) in [
         (

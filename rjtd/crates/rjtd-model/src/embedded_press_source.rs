@@ -79,8 +79,8 @@ pub(crate) fn embedded_press_snapshot_candidate_from_stream(
         return None;
     }
     let vector_segments = embedded_press_snapshot_vector_segments(stream, width, height);
-    let vector_paths = embedded_press_snapshot_vector_paths(stream, width, height);
-    Some(ObjectEmbeddedPressSnapshotCandidate::new(
+    let (vector_paths, record_count) = embedded_press_snapshot_vector_paths(stream, width, height);
+    let mut snapshot = ObjectEmbeddedPressSnapshotCandidate::new(
         body_length_candidate,
         format_marker,
         object_count_candidate,
@@ -91,17 +91,30 @@ pub(crate) fn embedded_press_snapshot_candidate_from_stream(
         stream[..stream.len().min(OBJECT_STREAM_PREFIX_PREVIEW_BYTES)].to_vec(),
         vector_segments,
         vector_paths,
-    ))
+    );
+    // In this bounded GCI profile word 14 counts records. Leave the raw
+    // field and the more permissive diagnostic projection unchanged.
+    snapshot.complete_vector_records = record_count == Some(object_table_offset_candidate as usize)
+        && Some(body_length_candidate as usize) == stream.len().checked_sub(32)
+        && Some(payload_length_candidate as usize)
+            == stream
+                .len()
+                .checked_sub(EMBEDDED_PRESS_SNAPSHOT_RECORD_OFFSET)
+        && stream.get(44..48) == Some(b"GCI\0")
+        && object_count_candidate == 17;
+    Some(snapshot)
 }
 
 pub(crate) fn embedded_press_snapshot_vector_paths(
     stream: &[u8],
     width: u32,
     height: u32,
-) -> Vec<ObjectEmbeddedPressVectorPathCandidate> {
+) -> (Vec<ObjectEmbeddedPressVectorPathCandidate>, Option<usize>) {
     if width == 0 || height == 0 || EMBEDDED_PRESS_SNAPSHOT_RECORD_OFFSET + 8 > stream.len() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
+    let mut records = 0;
+    let mut complete = true;
 
     let mut paths = Vec::new();
     let mut current = None;
@@ -124,6 +137,35 @@ pub(crate) fn embedded_press_snapshot_vector_paths(
         }
 
         let payload = &stream[offset + 8..offset + record_size];
+        records += 1;
+        complete &=
+            match record_type {
+                EMBEDDED_PRESS_RECORD_BEGIN_PATH => payload.is_empty() && current.is_none(),
+                EMBEDDED_PRESS_RECORD_END_PATH => {
+                    payload.is_empty()
+                        && current.as_ref().is_some_and(
+                            |p: &ObjectEmbeddedPressVectorPathBuilder| !p.commands.is_empty(),
+                        )
+                }
+                EMBEDDED_PRESS_RECORD_MOVE_TO => {
+                    current.is_some()
+                        && payload.len() == 8
+                        && embedded_press_path_point(payload, 0, width, height).is_some()
+                }
+                EMBEDDED_PRESS_RECORD_CLOSE_PATH => current.is_some() && payload == [1, 0, 0, 0],
+                EMBEDDED_PRESS_RECORD_BEZIER_TO | EMBEDDED_PRESS_RECORD_TEXTURE_BEZIER => {
+                    current.is_some()
+                }
+                0x40 | 0x46 | 0x48 => current.is_none() && matches!(payload, [0 | 1, 0, 0, 0]),
+                0x60 => current.is_none() && matches!(payload, [16 | 17, 0, 0, 0, 0, 0, 0, 0]),
+                0x65 => current.is_none() && matches!(payload, [16 | 17, 0, 0, 0]),
+                0x70 | 0x82 => {
+                    current.is_none()
+                        && read_le32_at(payload, 0)
+                            .is_some_and(|n| (n as usize).checked_add(8) == Some(payload.len()))
+                }
+                _ => false,
+            };
         match record_type {
             EMBEDDED_PRESS_RECORD_BEGIN_PATH => {
                 if let Some(path) = current
@@ -153,7 +195,10 @@ pub(crate) fn embedded_press_snapshot_vector_paths(
             }
             EMBEDDED_PRESS_RECORD_BEZIER_TO => {
                 if let Some(builder) = current.as_mut() {
+                    let before = builder.commands.len();
                     push_embedded_press_bezier_record(builder, payload, 8, width, height);
+                    let added = builder.commands.len() - before;
+                    complete &= added != 0 && added * 24 + 8 == payload.len();
                 }
             }
             EMBEDDED_PRESS_RECORD_CLOSE_PATH => {
@@ -165,8 +210,16 @@ pub(crate) fn embedded_press_snapshot_vector_paths(
                 if let Some(builder) = current.as_mut()
                     && let Some(header) = embedded_press_texture_bezier_header(payload)
                 {
+                    let before = builder.commands.len();
                     builder.mark_texture(header);
                     push_embedded_press_texture_bezier_record(builder, payload, width, height);
+                    complete &= before == 0
+                        && builder.commands.len() == 6
+                        && payload.len() == 116
+                        && read_le32_at(payload, 8) == Some(1)
+                        && payload.get(12..20) == payload.get(108..116);
+                } else {
+                    complete = false;
                 }
             }
             _ => {
@@ -186,11 +239,11 @@ pub(crate) fn embedded_press_snapshot_vector_paths(
         offset += record_size;
     }
 
+    complete &= current.is_none() && offset == stream.len() && !paths.is_empty();
     if let Some(path) = current.and_then(ObjectEmbeddedPressVectorPathBuilder::finish) {
         paths.push(path);
     }
-
-    paths
+    (paths, complete.then_some(records))
 }
 
 pub(crate) fn push_embedded_press_bezier_record(
@@ -359,4 +412,52 @@ pub(crate) fn embedded_press_snapshot_vector_segments(
     }
 
     segments
+}
+
+#[test]
+fn recorded_art_requires_exact_record_counts_and_complete_curves() {
+    fn put(b: &mut [u8], pos: usize, n: u32) {
+        b[pos..pos + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    let mut b = vec![0; 128];
+    b[..12].copy_from_slice(b"JSSnapShot32");
+    b[44..48].copy_from_slice(b"GCI\0");
+    for (pos, n) in [(52, 17), (56, 5), (72, 120), (76, 80)] {
+        put(&mut b, pos, n);
+    }
+    for (kind, args) in [
+        (0x4cu32, &[][..]),
+        (0xd0, &[0, 0]),
+        (0xd7, &[3, 24, 12, 20, 20, 40, 0, 0]),
+        (0xd1, &[1]),
+        (0x4d, &[]),
+    ] {
+        b.extend_from_slice(&(8 + args.len() as u32 * 4).to_le_bytes());
+        b.extend_from_slice(&kind.to_le_bytes());
+        for &n in args {
+            b.extend_from_slice(&u32::to_le_bytes(n));
+        }
+    }
+    let size = b.len() as u32;
+    put(&mut b, 36, size - 32);
+    put(&mut b, 60, size - 128);
+    let checked = |bytes: &[u8]| {
+        embedded_press_snapshot_candidate_from_stream(bytes)
+            .unwrap()
+            .complete_vector_records
+    };
+    assert!(checked(&b));
+    assert!(!checked(&b[..b.len() - 1]));
+    for (offset, value) in [
+        (36, size - 33),
+        (56, 6),
+        (60, size - 129),
+        (140, 0xbeef),
+        (160, 2),
+        (168, 121),
+    ] {
+        let mut bad = b.clone();
+        put(&mut bad, offset, value);
+        assert!(!checked(&bad), "offset {offset}");
+    }
 }

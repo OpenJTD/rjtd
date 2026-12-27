@@ -7,6 +7,19 @@ pub(crate) struct EmbeddingInfo {
     pub(crate) snapshots: BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
 }
 
+impl EmbeddingInfo {
+    fn keep_snapshot(&mut self, candidate: ObjectEmbeddingFrameCandidate) {
+        let key = format!(
+            "/EmbedItems/Embedding {}/\x03EmbeddedPress",
+            candidate.embedding_index()
+        );
+        self.snapshots
+            .entry(key)
+            .and_modify(|frame| *frame = None)
+            .or_insert(Some(candidate));
+    }
+}
+
 pub(crate) fn object_embedding_frames_from_stream(
     path: &str,
     stream: &[u8],
@@ -52,15 +65,7 @@ pub(crate) fn object_embedding_frames_from_stream(
                 ObjectEmbeddingFrameCandidate::new(path, row_index, cursor, row, "", trailing)
                 && candidate.embedding_index() > 0
             {
-                let key = format!(
-                    "/EmbedItems/Embedding {}/\x03EmbeddedPress",
-                    candidate.embedding_index()
-                );
-                frames
-                    .snapshots
-                    .entry(key)
-                    .and_modify(|frame| *frame = None)
-                    .or_insert(Some(candidate));
+                frames.keep_snapshot(candidate);
             }
             cursor = row_end;
             continue;
@@ -78,6 +83,14 @@ pub(crate) fn object_embedding_frames_from_stream(
         };
         if embedding_frame_candidate_is_plausible(&frame) {
             frames.named.push(frame);
+        } else if frame.embedding_index() > 0
+            && frame.frame_ref() == 0
+            && frame.class_name() == "JSFart.Art.2"
+            && row.starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
+        {
+            // A resized art snapshot may have a different intrinsic size.
+            // Defer the zero reference until the snapshot and frame agree.
+            frames.keep_snapshot(frame);
         }
         cursor = row_end;
     }

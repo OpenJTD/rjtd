@@ -453,7 +453,7 @@ pub(super) fn page_layer_projection_json(
     let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
     if let Some(projection) = &layout_box_text_projection {
         for decoration in &projection.decorations {
-            layers.push(|out| decoration.push_layer(out));
+            layers.push(|out| decoration.push_layer(out, "/LayoutBox"));
         }
     }
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);

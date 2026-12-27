@@ -649,13 +649,13 @@ impl FrameRectangle {
         out.push_str(&format!(r#"<rect class="rjtd-recorded-frame" data-frame-id="{}" data-decoded="false" data-reference-backed="true" x="{x:.3}" y="{y:.3}" width="{w:.3}" height="{h:.3}" rx="{:.3}" fill="{fill}" stroke="{stroke}" stroke-width="{:.3}"/>"#,self.id,self.radius,self.stroke.unwrap_or(0.0)));
     }
 
-    pub(crate) fn push_layer(&self, out: &mut String) {
+    pub(crate) fn push_layer(&self, out: &mut String, stream: &str) {
         let [x, y, w, h] = self.bounds;
         let (fill, stroke) = if self.stroke.is_some() {
             ("null".to_owned(), json_string(&self.color))
         } else {
             (json_string(&self.color), "null".to_owned())
         };
-        out.push_str(&format!(r#"{{"type":"rect","projectionKind":"recordedFrameDecoration","sourceStream":"/LayoutBox","frameId":{},"decoded":false,"referenceBacked":true,"geometryDecoded":false,"bbox":{{"x":{x:.3},"y":{y:.3},"width":{w:.3},"height":{h:.3}}},"radius":{:.3},"fillColor":{fill},"strokeColor":{stroke},"strokeWidth":{:.3}}}"#,self.id,self.radius,self.stroke.unwrap_or(0.0)));
+        out.push_str(&format!(r#"{{"type":"rect","projectionKind":"recordedFrameDecoration","sourceStream":"{stream}","frameId":{},"decoded":false,"referenceBacked":true,"geometryDecoded":false,"bbox":{{"x":{x:.3},"y":{y:.3},"width":{w:.3},"height":{h:.3}}},"radius":{:.3},"fillColor":{fill},"strokeColor":{stroke},"strokeWidth":{:.3}}}"#,self.id,self.radius,self.stroke.unwrap_or(0.0)));
     }
 }

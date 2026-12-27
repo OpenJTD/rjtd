@@ -64,7 +64,18 @@ pub(super) fn object_stream_candidates_from_cfb(
         };
         if let Some(mut candidate) = classify_object_stream_candidate(path, &stream, budget)? {
             if let Some(Some(frame)) = snapshots.remove(path) {
-                candidate.dib = EmbeddedDib::parse(frame, &stream, budget)?;
+                if frame.class_name().is_empty() {
+                    candidate.dib = EmbeddedDib::parse(frame, &stream, budget)?;
+                } else if let Some(snapshot) = &mut candidate.embedded_press_snapshot_candidate
+                    && snapshot.complete_vector_records
+                    && (snapshot.width(), snapshot.height())
+                        == (
+                            u32::from(frame.primary_width()),
+                            u32::from(frame.primary_height()),
+                        )
+                {
+                    snapshot.zero_art_frame = Some(Box::new(frame));
+                }
             }
             candidates.push(candidate);
         }
