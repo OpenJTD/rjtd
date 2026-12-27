@@ -9,10 +9,10 @@ it does not parse source files directly.
 
 ## Developer preview
 
-Version 0.0.2 is an experimental developer preview. All public APIs and output
+Version 0.0.3 is an experimental developer preview. All public APIs and output
 details may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.2
+The source checkout may include unreleased development after the dated 0.0.3
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The
@@ -51,12 +51,15 @@ println!("{markdown}");
 
 ## Output limits
 
+Check long documents against the original. Page breaks can differ, and
+PDF export can omit ruby readings when the base wraps across lines.
+
 Text-oriented output uses the currently decoded document model. JSON retains
 `Candidate`, `Unknown`, and `Diagnostic` evidence, including fields marked
 `decoded: false`; those values describe observed source data rather than final
 document semantics. PDF and HTML use conservative fallbacks for layout that
 has not been decoded. The exporters do not promise pixel fidelity, complete
-feature coverage, or lossless round trips for 0.0.2.
+feature coverage, or lossless round trips for 0.0.3.
 
 ## License
 

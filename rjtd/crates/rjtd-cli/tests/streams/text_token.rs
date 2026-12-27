@@ -5,6 +5,71 @@ use std::process::Command;
 use super::support::*;
 
 #[test]
+fn indexed_scalar_has_two_physical_ranges_and_no_editable_gap() {
+    use rjtd_model::{TextSourceSpan, parse_document};
+    use std::io::{Cursor, Write};
+
+    // Each part holds half of 𠮷. The bytes after it are not text.
+    let mut stream = b"SsmgV.01".to_vec();
+    stream.extend([3u32, 256, 3].into_iter().flat_map(u32::to_be_bytes));
+    for part in [[65u16, 0xd842], [0xdfb7, 66]] {
+        stream.extend(part.into_iter().flat_map(u16::to_be_bytes));
+        stream.extend([0, 31, 0, 88]);
+        stream.extend([0; 248]);
+    }
+    stream.extend(b"QLSTV.01");
+    stream.extend([2u32, 2, 1, 2, 2, 0].into_iter().flat_map(u32::to_be_bytes));
+    stream.resize(20 + 3 * 256, 0);
+    stream.extend(
+        [0u32, 0, 32, 1, 1, 2, 1, 0, 8, 1, 1, 0, 2, 0, 8, 1, 1, 1, 0]
+            .into_iter()
+            .flat_map(u32::to_be_bytes),
+    );
+    let wrap = |stream: &[u8]| {
+        let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        cfb.create_stream("/DocumentText")
+            .unwrap()
+            .write_all(stream)
+            .unwrap();
+        cfb.into_inner().into_inner()
+    };
+    let bytes = wrap(&stream);
+    let doc = parse_document(&bytes).unwrap();
+    assert_eq!(doc.plain_text(), "A𠮷B\n");
+    for unit in [11, 13, 138] {
+        let span = TextSourceSpan::new(unit * 2, unit * 2 + 2, unit, unit + 1);
+        assert!(
+            doc.prepare_original_ascii_replacement(&span, "X", "Y", bytes.len())
+                .is_err()
+        );
+    }
+    let path = write_sample(bytes);
+    let run = |cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rjtd"))
+            .arg(cmd)
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let cat = run("cat");
+    let map = run("text-map");
+    // Claim block zero twice. The tail marker must not turn into a body.
+    let last = stream.len() - 8;
+    stream[last..last + 4].fill(0);
+    fs::write(&path, wrap(&stream)).unwrap();
+    let broken = run("cat");
+    fs::remove_file(path).unwrap();
+    assert!(cat.status.success() && map.status.success());
+    assert_eq!(cat.stdout, "A𠮷B".as_bytes());
+    let output = String::from_utf8(map.stdout).unwrap();
+    assert!(output.contains("22\t24\t11\t12\ttext\tfragment=1/2\t-\t-\t𠮷\n"));
+    assert!(output.contains("276\t278\t138\t139\ttext\tfragment=2/2\t-\t-\t\n"));
+    assert_eq!(output.matches('𠮷').count(), 1);
+    assert!(!broken.status.success() && broken.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("invalid QLST storage allocation"));
+}
+
+#[test]
 fn cat_command_extracts_document_text_runs() {
     let path = tiny_cfb_path();
     let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))

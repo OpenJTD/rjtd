@@ -291,7 +291,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
 // segments without changing the physical addresses of the visible runs.
 fn indexed_rows(doc: &Document, sheet: &Sheet, rows: &mut Vec<Row>, line: &[u8]) -> Option<()> {
     let data = raw_stream_bytes(doc, "/DocumentText")?;
-    let spans = rjtd_core::document_text::document_text_qlst_spans(data)?;
+    let spans = ordered_qlst_spans(data)?;
     let flow = doc.document_text_flow()?;
     let grid = sheet.view_grid?;
     if sheet.columns != 1

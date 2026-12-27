@@ -1,7 +1,7 @@
 //! Parse the ordered QLST text with the shared record scanner. Coordinates
 //! here are temporary logical offsets. Styles always use physical offsets.
 use super::*;
-use rjtd_core::document_text::{document_text_qlst_spans, map_document_text_content};
+use rjtd_core::document_text::map_document_text_content;
 
 pub(super) struct Run<'a> {
     pub(super) paragraph: usize,
@@ -22,7 +22,7 @@ pub(super) struct Body<'a> {
 impl<'a> Body<'a> {
     pub(super) fn read(doc: &'a Document) -> Option<Self> {
         let data = raw_stream_bytes(doc, "/DocumentText")?;
-        let spans = document_text_qlst_spans(data)?;
+        let spans = ordered_qlst_spans(data)?;
         let mut bytes = Vec::new();
         let mut bases = Vec::new();
         for span in &spans {

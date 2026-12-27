@@ -15,14 +15,18 @@ Shared RFC review takes place in [OpenJTD/spec](https://github.com/OpenJTD/spec)
 
 The overall project charter and ecosystem plan follow the top-level [docs/CHARTER.md](../docs/CHARTER.md).
 
-## 0.0.2 Developer Preview
+## 0.0.3 Developer Preview
 
-The dated 0.0.2 release is an experimental developer preview. Its published
-packages are `rjtd-core`, `rjtd-model`, `rjtd-export`, `rjtd-cli`, and
-`rjtd-wasm`; `rjtd-testkit` remains an internal workspace crate. This source
-checkout may contain later unreleased development. See
-[CHANGELOG.md](CHANGELOG.md) for the release scope and
-[RELEASING.md](RELEASING.md) for the required publication order.
+This experimental preview recovers more text from long indexed documents,
+including ruby bases and supplementary characters split across body parts.
+Check conversions against the source. Long documents can paginate differently
+and PDF output can omit ruby readings at line breaks.
+
+The five public packages are `rjtd-core`, `rjtd-model`, `rjtd-export`,
+`rjtd-cli` and `rjtd-wasm`. The workspace keeps `rjtd-testkit` internal.
+Version 0.0.2 was tagged and deployed to the viewer only. See the
+[changelog](CHANGELOG.md) for release history and
+[RELEASING.md](RELEASING.md) for the publication order.
 
 Observed `.jtd`, `.jtt`, and `.jttc` files are supported to different degrees.
 The implementation is not a complete Ichitaro format specification. Values

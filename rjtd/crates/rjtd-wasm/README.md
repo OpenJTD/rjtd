@@ -14,10 +14,13 @@ construction limits remain unchanged. Consumer-specific APIs belong at the
 
 ## Developer preview
 
-Version 0.0.2 is an experimental developer preview. Rust, generated JavaScript,
+Version 0.0.3 is an experimental developer preview. Rust, generated JavaScript,
 and WebAssembly-facing APIs may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.2
+Check the extracted text and page count against the source. A successfully
+rendered SVG does not establish that all body text or annotations are present.
+
+The source checkout may include unreleased development after the dated 0.0.3
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The

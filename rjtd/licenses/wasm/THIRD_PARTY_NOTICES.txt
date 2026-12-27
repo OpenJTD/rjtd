@@ -1,7 +1,7 @@
 OpenJTD WASM third-party notices
 
 Source cutoff: 2026-12-05T16:05:36Z
-Cargo.lock SHA-256: 1224599bbb787363b3aa17524724f699736642bb2d501351682c68327bd10741
+Cargo.lock SHA-256: 8be3292c36e608216b8aa4b83c52e30b55b661331faa3f6524760fece0fdd4b9
 Source scope: locked rjtd-wasm normal-runtime dependency closure for wasm32-unknown-unknown, excluding development, build, and procedural-macro edges.
 
 Package inventory

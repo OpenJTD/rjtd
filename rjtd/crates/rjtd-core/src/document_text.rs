@@ -113,17 +113,111 @@ pub struct DocumentTextMap {
     entries: Vec<DocumentTextMapEntry>,
     records: Vec<DocumentTextRecord>,
     content_span: Option<DocumentTextSourceSpan>,
+    status: scanner::ScanStatus,
+    // Empty for the usual case where every element has a single physical
+    // range and logical order already agrees with stream order.
+    order: Vec<LogicalItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LogicalItem {
+    Entry(usize),
+    Split(Box<(DocumentTextElement, Vec<DocumentTextSourceSpan>)>),
+}
+
+/// Exact storage of a logical token. Fragments are in reading order, with
+/// style tails, intervening allocations and padding excluded.
+#[derive(Debug, Clone, Copy)]
+pub enum DocumentTextMapSource<'a> {
+    Contiguous(&'a DocumentTextMapEntry),
+    Fragmented(&'a [DocumentTextSourceSpan]),
 }
 
 impl DocumentTextMap {
+    /// A damaged QLST allocation prevents even marker-based text recovery.
+    pub fn invalid_qlst_allocation(&self) -> bool {
+        self.status == scanner::ScanStatus::InvalidAllocation
+    }
+
     /// Non-inline metadata frames seen by the text scanner, in source order.
     /// Includes leading records that have no corresponding text control.
     pub fn records(&self) -> &[DocumentTextRecord] {
         &self.records
     }
 
+    /// Single-range entries in physical order for source inspection and edits.
+    /// Use [Self::logical_entries] to include split values in reading order.
     pub fn entries(&self) -> &[DocumentTextMapEntry] {
         &self.entries
+    }
+
+    /// Whether a projection using only ordered single ranges sees every token
+    /// in reading order. A split or interleaved body needs the logical view.
+    pub fn has_linear_source_order(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// All mapped elements in reading order, including empty inline values.
+    pub fn logical_entries(
+        &self,
+    ) -> impl Iterator<Item = (&DocumentTextElement, DocumentTextMapSource<'_>)> {
+        let count = if self.order.is_empty() {
+            self.entries.len()
+        } else {
+            self.order.len()
+        };
+        (0..count).map(|i| {
+            let entry = match self.order.get(i) {
+                None => &self.entries[i],
+                Some(LogicalItem::Entry(index)) => &self.entries[*index],
+                Some(LogicalItem::Split(value)) => {
+                    return (&value.0, DocumentTextMapSource::Fragmented(&value.1));
+                }
+            };
+            (&entry.element, DocumentTextMapSource::Contiguous(entry))
+        })
+    }
+
+    fn push(&mut self, element: DocumentTextElement, spans: &[DocumentTextSourceSpan]) {
+        if let [span] = spans {
+            if !self.order.is_empty() {
+                self.order.push(LogicalItem::Entry(self.entries.len()));
+            }
+            self.entries.push(DocumentTextMapEntry {
+                unit_start: span.unit_start(),
+                unit_end: span.unit_end(),
+                element,
+            });
+        } else {
+            debug_assert!(spans.len() > 1);
+            self.ensure_order();
+            self.order
+                .push(LogicalItem::Split(Box::new((element, spans.to_vec()))));
+        }
+    }
+
+    fn ensure_order(&mut self) {
+        if self.order.is_empty() {
+            self.order
+                .extend((0..self.entries.len()).map(LogicalItem::Entry));
+        }
+    }
+
+    fn sort_physical_entries(&mut self) {
+        if self.entries.is_sorted_by_key(|entry| entry.unit_start) {
+            return;
+        }
+        self.ensure_order();
+        // Every entry has a unique physical opener. Keep only those offsets
+        // while sorting, not a second copy of the entire token array.
+        let starts: Vec<_> = self.entries.iter().map(|entry| entry.unit_start).collect();
+        self.entries.sort_unstable_by_key(|entry| entry.unit_start);
+        for item in &mut self.order {
+            if let LogicalItem::Entry(index) = item {
+                let start = starts[*index];
+                *index = self.entries.partition_point(|e| e.unit_start < start);
+            }
+        }
     }
 
     /// The declared content boundary, when a named TextV.01 payload is present.
@@ -353,15 +447,22 @@ impl PartialEq for DocumentTextPayload {
 impl Eq for DocumentTextPayload {}
 
 impl DocumentTextPayload {
+    fn primary(bytes: Vec<u8>) -> Result<Self> {
+        let payload = Self::new(bytes, None);
+        if payload.map.invalid_qlst_allocation() {
+            return Err(Error::InvalidData("invalid QLST storage allocation".into()));
+        }
+        Ok(payload)
+    }
+
     fn new(bytes: Vec<u8>, recovered_text: Option<String>) -> Self {
         let map = map_document_text(&bytes);
         let (source_name, text) = match recovered_text {
             Some(text) => (EMBEDDED_DOCUMENT_TEXT_PATH, text),
             None => (
                 DOCUMENT_TEXT_PATH,
-                map.entries()
-                    .iter()
-                    .map(|entry| entry.element.visible_text())
+                map.logical_entries()
+                    .map(|(element, _)| element.visible_text())
                     .collect(),
             ),
         };
@@ -380,22 +481,34 @@ impl DocumentTextPayload {
         &self.map
     }
 
-    /// Parsed elements paired with the exact source entry that produced them.
+    /// Parsed elements paired with their single source entry, if any.
+    /// For split elements, [DocumentTextMap::logical_entries] retains all spans.
     /// Text recovered by cleaning and joining physical fragments is synthetic
     /// and cannot be assigned a position by matching its spelling.
     pub fn elements_with_source(
         &self,
     ) -> impl Iterator<Item = (&DocumentTextElement, Option<&DocumentTextMapEntry>)> {
-        let (entries, recovered) = if self.source_name == EMBEDDED_DOCUMENT_TEXT_PATH {
-            (&[][..], self.parsed_text().elements())
-        } else {
-            (self.map.entries(), &[][..])
-        };
-        entries
-            .iter()
-            .filter(|entry| entry.element.is_token())
-            .map(|entry| (&entry.element, Some(entry)))
-            .chain(recovered.iter().map(|element| (element, None)))
+        let recovered = self.source_name == EMBEDDED_DOCUMENT_TEXT_PATH;
+        self.map
+            .logical_entries()
+            .take_while(move |_| !recovered)
+            .filter(|(element, _)| element.is_token())
+            .map(|(element, source)| {
+                (
+                    element,
+                    match source {
+                        DocumentTextMapSource::Contiguous(entry) => Some(entry),
+                        DocumentTextMapSource::Fragmented(_) => None,
+                    },
+                )
+            })
+            .chain(
+                recovered
+                    .then(|| self.parsed_text().elements())
+                    .into_iter()
+                    .flatten()
+                    .map(|element| (element, None)),
+            )
     }
 
     pub fn source_name(&self) -> &str {
@@ -424,10 +537,9 @@ impl DocumentTextPayload {
             }
             ParsedDocumentText::new(
                 self.map
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.element.is_token())
-                    .map(|entry| entry.element.clone())
+                    .logical_entries()
+                    .filter(|(element, _)| element.is_token())
+                    .map(|(element, _)| element.clone())
                     .collect(),
             )
         })
@@ -464,7 +576,7 @@ pub fn read_document_text_payload_with_budget(
 ) -> Result<DocumentTextPayload> {
     budget.check_input_size(data.len())?;
     match read_cfb_stream(data, DOCUMENT_TEXT_PATH) {
-        Ok(stream) => Ok(DocumentTextPayload::new(stream, None)),
+        Ok(stream) => DocumentTextPayload::primary(stream),
         Err(Error::NotFound(_)) => read_compressed_or_embedded_document_text(data, budget),
         Err(error) => Err(error),
     }
@@ -485,7 +597,7 @@ fn read_compressed_or_embedded_document_text(
         };
     };
     let mut payload = match read_cfb_stream(&inner_document, DOCUMENT_TEXT_PATH) {
-        Ok(bytes) => DocumentTextPayload::new(bytes, None),
+        Ok(bytes) => DocumentTextPayload::primary(bytes)?,
         Err(error @ Error::NotFound(_)) => {
             single_sheet_payload(&inner_document, budget)?.ok_or(error)?
         }
@@ -750,7 +862,7 @@ fn parse_document_text_range(
     scanner::scan(
         data,
         range,
-        |_, _, element| {
+        |element, _| {
             // Empty inline spans matter to the source map, but not to plain text.
             if element.is_token() {
                 elements.push(element);
@@ -775,25 +887,21 @@ fn map_document_text_range(data: &[u8], range: Option<std::ops::Range<usize>>) -
     let content_span = range
         .as_ref()
         .map(|range| DocumentTextSourceSpan::new(range.start, range.end));
-    let mut entries = Vec::new();
+    let mut map = DocumentTextMap {
+        content_span,
+        ..Default::default()
+    };
     let mut records = Vec::new();
-    scanner::scan(
+    map.status = scanner::scan(
         data,
         range,
-        |unit_start, unit_end, element| {
-            entries.push(DocumentTextMapEntry {
-                unit_start,
-                unit_end,
-                element,
-            });
-        },
+        |element, spans| map.push(element, spans),
         |record| records.push(record),
     );
-    DocumentTextMap {
-        entries,
-        records,
-        content_span,
-    }
+    map.sort_physical_entries();
+    records.sort_unstable_by_key(|record| record.source_span().unit_start());
+    map.records = records;
+    map
 }
 
 fn units_to_be_bytes(units: &[u16]) -> Vec<u8> {

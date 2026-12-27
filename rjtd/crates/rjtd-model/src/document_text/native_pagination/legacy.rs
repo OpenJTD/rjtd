@@ -22,6 +22,15 @@ use super::source::{
 use crate::document_text_text_style::document_view_style_payload;
 use crate::*;
 
+// These layout profiles use binary searches on physical offsets. The text
+// decoder can follow an interleaved allocation even when layout cannot.
+fn ordered_qlst_spans(
+    bytes: &[u8],
+) -> Option<Vec<rjtd_core::document_text::DocumentTextSourceSpan>> {
+    let spans = rjtd_core::document_text::document_text_qlst_spans(bytes)?;
+    spans.is_sorted_by_key(|s| s.unit_start()).then_some(spans)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
     Flow,
