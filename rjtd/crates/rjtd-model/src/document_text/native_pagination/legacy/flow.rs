@@ -85,12 +85,74 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             return None;
         }
     }
-    if starts.len() > 1 && starts[1] != usize::from(read_be16_at(line, 12)?) {
+    let report = read_be16_at(line, 0)? == 0x0908
+        && matches!(
+            document_view_style_payload(doc, 0x1002)?,
+            [0, 0xd8, _, _, _, _, _, _, _, _, 0x41, ..]
+        );
+    let mixed_form = sheet.columns == 1 && matches!(read_be16_at(line, 0)?, 0x0909 | 0x0914);
+    if mixed_form {
+        let [2, hi, lo] = document_view_style_payload(doc, 0x100d)? else {
+            return None;
+        };
+        let capacity = usize::from(u16::from_be_bytes([*hi, *lo]));
+        let (reset, flags) = LineMarkDeltas::new(line).record(rows.len())?;
+        if starts.len() != 1
+            || rows.len() + 1 != capacity
+            || rows.last()?.delta() != 1
+            || rows.last()?.unit_start != end
+            || rows.last()?.flag_word != 2
+            || reset >= 0
+            || flags != 3
+            || first.line_end as usize + 1 != rows.len()
+            || usize::from(read_be16_at(line, 12)?) != rows.len()
+            || marks.get(1)?.line_start as usize != rows.len()
+            || sheet.view_grid.is_none()
+            || !flow
+                .events()
+                .iter()
+                .any(|e| e.table_row_header_fields(0).is_some())
+        {
+            return None;
+        }
+    }
+    let checkpoint = usize::from(read_be16_at(line, 12)?);
+    if report {
+        // The checkpoint may follow several saved pages. Require every
+        // physical range to agree and the final page to fit its capacity.
+        let [2, hi, lo] = document_view_style_payload(doc, 0x100d)? else {
+            return None;
+        };
+        let capacity = usize::from(u16::from_be_bytes([*hi, *lo]));
+        if starts.len() < 2
+            || !starts.contains(&checkpoint)
+            || partial
+            || indexed
+            || !matches!(
+                LineMarkDeltas::new(line).record(rows.len()),
+                Some((i16::MIN..=-1, 2))
+            )
+            || marks[..starts.len()].iter().any(|m| {
+                m.line_end
+                    .checked_sub(m.line_start)
+                    .is_none_or(|n| n as usize >= capacity)
+            })
+            || flow.events().iter().any(|e| {
+                !matches!(
+                    e.kind(),
+                    DocumentTextFlowKind::Text | DocumentTextFlowKind::Record
+                ) || e.record_class().is_some_and(|class| class != 0x10)
+            })
+        {
+            return None;
+        }
+    } else if starts.len() > 1 && starts[1] != checkpoint {
         return None;
     }
     // Do not take over the existing one-page object and table projectors
     // without an independent reason to use a physical line plan.
-    let require_frames = starts.len() == 1
+    let require_frames = !mixed_form
+        && starts.len() == 1
         && read_be16_at(line, 0)? != 0x0906
         && !rows.iter().any(|r| r.flag_word & 0x1000 != 0)
         && !matches!(
@@ -115,7 +177,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let grid = indexed
         .then(|| metrics::indexed_grid(doc, sheet, &rows, &marks, &starts))
         .flatten();
-    let (offsets, rules) = match grid {
+    let (offsets, mut rules) = match grid {
         Some((offsets, rules)) => (offsets, Some(rules)),
         None => (
             metrics::row_offsets(doc, sheet, &rows, &marks, &starts)?,
@@ -123,6 +185,8 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         ),
     };
     let width = sheet.column_width()?;
+    let source = raw_stream_bytes(doc, "/DocumentText")?;
+    let mut form_rows = Vec::new();
     for (j, &start) in starts.iter().enumerate() {
         let column = j % sheet.columns;
         let x = sheet.left + (width + sheet.gap) * column as u32;
@@ -135,7 +199,8 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                 continue;
             }
             if !(matches!(row.flag_word & !0x9000, 0 | 2 | 3 | 0x82)
-                || indexed && row.flag_word == 0x802)
+                || indexed && row.flag_word == 0x802
+                || report && row.flag_word == 1)
             {
                 return None;
             }
@@ -165,7 +230,26 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                     });
                 }
             }
-            project_row(pages.last_mut()?, &runs, flow, row, sheet, column, offset)?;
+            let kind = project_row(pages.last_mut()?, &runs, flow, row, sheet, column, offset)?;
+            if mixed_form && matches!(kind, RowKind::OtherCells) {
+                return None;
+            }
+            if mixed_form && let RowKind::Grid { start, extent } = kind {
+                if Some(extent) != sheet.view_grid
+                    || read_be16_at(source, row.unit_end.checked_sub(1)?.checked_mul(2)?)? != 14
+                {
+                    return None;
+                }
+                form_rows.push(borders::RuleRow {
+                    page: 1,
+                    height: sheet.font,
+                    start,
+                    end: row.unit_end,
+                    left: sheet.left,
+                    width,
+                    top: sheet.top.checked_add(offset.text)?,
+                });
+            }
         }
     }
     if let Some(grid) = &rules {
@@ -173,6 +257,13 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         indexed::refine(doc, sheet, grid, &mut pages);
     } else if sheet.columns == 1 {
         metrics::wrap_body(doc, sheet, &anchors, &mut pages);
+    }
+    if mixed_form {
+        rules = Some(borders::SheetRules {
+            rows: form_rows,
+            profile: borders::RecordedRuleProfile::Form,
+            gap: sheet.pitch - u32::from(sheet.font),
+        });
     }
     let boxes = recorded_box_text(doc, sheet.layout, &anchors).map(|boxes| {
         anchors.extend(boxes.children);
@@ -370,6 +461,16 @@ fn recover_reset(
     Some(())
 }
 
+// A row may begin with frame anchors. Keep the physical 008f address
+// found by the cell pass for border styles and geometry.
+enum RowKind {
+    Body,
+    // Some older paragraphs prefix cell geometry with other items.
+    // Their text can still use the existing full-width placement.
+    OtherCells,
+    Grid { start: usize, extent: u16 },
+}
+
 fn project_row(
     out: &mut Vec<Slice>,
     runs: &[NativeSourceTextRun<'_>],
@@ -378,7 +479,7 @@ fn project_row(
     sheet: &Sheet,
     column: usize,
     metrics: metrics::RowOffset,
-) -> Option<()> {
+) -> Option<RowKind> {
     let top = metrics.text;
     let mut cells = Vec::new();
     let mut grid = None;
@@ -392,7 +493,11 @@ fn project_row(
             DocumentTextFlowKind::Record => match event.record_class()? {
                 0x10 => {
                     if let Some(fields) = event.table_row_header_fields(0) {
-                        grid = Some(fields[0]);
+                        if !cells.is_empty()
+                            || grid.replace((event.unit_start(), fields[0])).is_some()
+                        {
+                            return None;
+                        }
                     } else if event.verified_row_words().is_none()
                         && event.raw_words() != [28, 16, 10, 0, 65535, 0, 10, 0, 16, 31]
                     {
@@ -416,6 +521,20 @@ fn project_row(
             _ => {}
         }
     }
+    // A standalone 0024 in a full-width paragraph places the line within
+    // the body. Do not infer alignment from another item's payload or from
+    // a cell, column, or partial paragraph.
+    let align = if grid.is_none() && sheet.columns == 1 && row.flag_word & 2 != 0 {
+        flow.record_at(row.unit_start)
+            .and_then(|r| r.verified_row_words())
+            .and_then(|r| match r {
+                [28, 16, 13, 0, 0x24, 1, a @ (1 | 2), 65535, 0, 13, 0, 16, 31] => Some(*a),
+                _ => None,
+            })
+    } else {
+        None
+    };
+    let mut columns = 0usize;
     let first = runs.partition_point(|r| r.2.unit_end() <= row.unit_start);
     let initial = out.len();
     let mut last_cell = None;
@@ -430,6 +549,13 @@ fn project_row(
         }
         let start = offset + char_offset_at_utf16_unit(text, from - span.unit_start())?;
         let end = offset + char_offset_at_utf16_unit(text, to - span.unit_start())?;
+        if align.is_some() {
+            columns = columns.checked_add(text_display_column_width(&text_by_char_range(
+                text,
+                start - offset,
+                end - offset,
+            )))?;
+        }
         let cell = cells.partition_point(|c| c.0 <= from);
         if last_cell == Some(cell) {
             let prev = out.last_mut()?;
@@ -439,7 +565,7 @@ fn project_row(
             prev.end = end;
             continue;
         }
-        let mut slot = if let Some(grid) = grid {
+        let mut slot = if let Some((_, grid)) = grid {
             let (_, left, right) = *cells.get(cell.checked_sub(1)?)?;
             sheet.slot(column, top, grid, left, right)?
         } else {
@@ -470,5 +596,21 @@ fn project_row(
             slot,
         });
     }
-    Some(())
+    if let Some(code) = align
+        && let Some(line) = out.get_mut(initial)
+    {
+        let slot = &mut line.slot;
+        let used = u32::try_from(columns)
+            .ok()?
+            .checked_mul(u32::from(slot.font))?
+            / 2;
+        let shift = slot.width.saturating_sub(used) * u32::from(code) / 2;
+        slot.x += shift;
+        slot.width -= shift;
+    }
+    Some(match grid {
+        Some((start, extent)) => RowKind::Grid { start, extent },
+        None if !cells.is_empty() => RowKind::OtherCells,
+        None => RowKind::Body,
+    })
 }

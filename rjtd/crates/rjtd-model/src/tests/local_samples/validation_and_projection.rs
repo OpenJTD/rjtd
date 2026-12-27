@@ -1085,3 +1085,70 @@ fn local_ruled_sheets_keep_all_text_on_their_original_page_when_available() {
         assert!(checked > 0);
     }
 }
+
+#[test]
+fn recorded_form_and_report_rows_keep_wrapped_lines_and_anchored_cells_when_available() {
+    for (name, counts, borders) in [
+        (
+            "justsystems-20090203011020-jp-msg-data-kaijiseikyu.jtd",
+            &[1026][..],
+            475,
+        ),
+        (
+            "justsystems-20141231075048-jp-msg-data-kaijiseikyu.jtd",
+            &[1064][..],
+            494,
+        ),
+        (
+            "ichitaro-success-report-20030316045810.jtd",
+            &[181, 914, 1256, 1200, 1118, 1069][..],
+            0,
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(core.page_count() as usize, counts.len());
+        let visible = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let mut text = String::new();
+        for (page, &count) in core.pages.iter().zip(counts) {
+            assert!(page.iter().all(|l| l.recorded_slot.is_some()));
+            let body = visible(&page.iter().map(PageTextLine::text).collect::<String>());
+            assert_eq!(body.chars().count(), count);
+            text.push_str(&body);
+        }
+        assert!(text == visible(&core.plain_text()));
+        if borders != 0 {
+            let rules = core.recorded_rule_borders(1).unwrap();
+            assert_eq!(rules.len(), borders);
+            assert!(rules.iter().all(|s| s.visible && s.reference_backed));
+            let slots = &core.pages[0];
+            let title = slots[0].recorded_slot.unwrap();
+            let date = slots[1].recorded_slot.unwrap();
+            assert!(slots[2].recorded_slot.unwrap().placement().x < title.placement().x);
+            assert!(title.placement().x < date.placement().x);
+            assert_eq!(
+                title.font_size(slots[0].text()).px,
+                hundredth_millimeters_to_css_px(423)
+            );
+            assert_eq!(
+                date.placement().y,
+                f64::from(hundredth_millimeters_to_css_px(1000 + 423 + 55))
+            );
+        } else {
+            assert!(core.recorded_rule_borders(1).is_none());
+            let title = &core.pages[0][1];
+            let slot = title.recorded_slot.unwrap();
+            assert_eq!(
+                slot.font_size(title.text()).px,
+                hundredth_millimeters_to_css_px(1270)
+            );
+            assert_eq!(
+                slot.placement().y,
+                f64::from(hundredth_millimeters_to_css_px(3000 + 8 * 592 + 124))
+            );
+        }
+    }
+}

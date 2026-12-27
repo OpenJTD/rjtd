@@ -80,7 +80,7 @@ impl SheetRules {
             *inset,
             pairs,
             cells,
-            indexed,
+            self.profile,
             |i, state, at, end| {
                 let source = row.start + 9 + i * 2;
                 if indexed {
@@ -155,9 +155,11 @@ fn walk(
     inset: u16,
     pairs: &[u16],
     mut cells: impl Iterator<Item = (u16, u16)>,
-    indexed: bool,
+    profile: RecordedRuleProfile,
     mut emit: impl FnMut(usize, u16, u32, u32) -> Option<()>,
 ) -> Option<()> {
+    let indexed = profile == RecordedRuleProfile::Indexed;
+    let form = profile == RecordedRuleProfile::Form;
     let (pairs, tail) = pairs.as_chunks::<2>();
     if !tail.is_empty() || pairs.is_empty() || grid == 0 {
         return None;
@@ -179,10 +181,17 @@ fn walk(
         };
         if half != 0 {
             let left = position.checked_sub(half)?;
-            if left < next_cell && !horizontal
-                || left > next_cell && cells.next()? != (next_cell, left)
-            {
+            if left < next_cell && !horizontal {
                 return None;
+            }
+            if left > next_cell {
+                let (a, b) = cells.next()?;
+                // Narrow form dividers use either the near edge or the
+                // center as the preceding cell's end. The next cell always
+                // begins on the far side, independent of that choice.
+                if a != next_cell || !(b == left || form && half == 1 && b == position) {
+                    return None;
+                }
             }
             let limit = if state & 4 != 0 { end } else { position };
             next_cell = limit.checked_add(half)?;
@@ -194,10 +203,17 @@ fn walk(
         emit(i, state, u32::from(position), u32::from(end))?;
         position = end;
     }
-    if position != grid
-        || (next_cell < grid && cells.next()? != (next_cell, grid))
-        || cells.next().is_some()
-    {
+    if position != grid {
+        return None;
+    }
+    if next_cell < grid {
+        match cells.next() {
+            Some(cell) if cell == (next_cell, grid) => {}
+            None if form && next_cell + 1 == grid => {}
+            _ => return None,
+        }
+    }
+    if cells.next().is_some() {
         return None;
     }
     Some(())
@@ -212,7 +228,7 @@ fn recorded_rules_cross_check_cell_widths_and_terminal_position() {
             0,
             pairs,
             cells.iter().copied(),
-            false,
+            RecordedRuleProfile::Compact,
             |_, s, a, b| {
                 spans.push((s, a, b));
                 Some(())
@@ -239,9 +255,14 @@ fn recorded_rules_cross_check_cell_widths_and_terminal_position() {
 #[test]
 fn recorded_indexed_rules_require_a_cell_at_every_opening() {
     let check = |pairs: &[u16], cells: &[(u16, u16)]| {
-        walk(16, 2, pairs, cells.iter().copied(), true, |_, _, _, _| {
-            Some(())
-        })
+        walk(
+            16,
+            2,
+            pairs,
+            cells.iter().copied(),
+            RecordedRuleProfile::Indexed,
+            |_, _, _, _| Some(()),
+        )
     };
     let top = [0x16, 0, 0x14, 7, 0x12, 0, 0, 2];
     let bottom = [0x15, 0, 0x14, 1, 0, 3, 0x14, 1, 0x11, 0, 0, 2];
@@ -253,4 +274,23 @@ fn recorded_indexed_rules_require_a_cell_at_every_opening() {
     assert!(check(&bottom, &plain).is_none());
     assert!(check(&bottom, &[(0, 2), (7, 10), (13, 16)]).is_none());
     assert!(check(&[0x16, 0, 0x114, 7, 0x12, 0, 0, 2], &plain).is_none());
+}
+
+#[test]
+fn recorded_form_edges_keep_the_far_side_and_only_omit_a_one_unit_tail() {
+    let check = |grid, cells: &[(u16, u16)]| {
+        walk(
+            grid,
+            0,
+            &[0x13, 0, 0, 49, 0x13, 0, 0, 156, 0x13, 0, 0, grid - 211 - 1],
+            cells.iter().copied(),
+            RecordedRuleProfile::Form,
+            |_, _, _, _| Some(()),
+        )
+    };
+    assert!(check(212, &[(2, 52), (53, 210)]).is_some());
+    assert!(check(212, &[(2, 51), (53, 209), (211, 212)]).is_some());
+    assert!(check(212, &[(2, 50), (53, 210)]).is_none());
+    assert!(check(212, &[(2, 51), (54, 210)]).is_none());
+    assert!(check(213, &[(2, 51), (53, 209)]).is_none());
 }

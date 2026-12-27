@@ -178,20 +178,26 @@ pub(super) fn row_offsets(
                 .checked_mul(sheet.pitch)?;
             let delta = saved.last_top.checked_sub(expected);
             if let Some(extra) = delta.filter(|&n| n > 0) {
-                if u32::from(saved.first_font) == u32::from(sheet.font) + extra
-                    && extra <= sheet.pitch
-                {
-                    advances[start] += extra;
-                } else if saved.first_font == sheet.font
+                if saved.first_font == sheet.font
                     && let Some(row) = full_width_break(doc, sheet, &rows[start..stop], extra)
                 {
                     // An anchor at the blocked row still uses the original
                     // line origin. Its text and all later lines clear the box.
                     offsets[start + row].text = extra;
-                } else if saved.first_font == sheet.font
-                    && let Some(lines) =
-                        spacing::banner_lines(doc, sheet, &rows[start..stop], saved.last_top)
-                {
+                } else if let Some(lines) = spacing::absolute_lines(
+                    doc,
+                    sheet,
+                    &rows[start..stop],
+                    saved.first_font,
+                    saved.last_top,
+                )
+                .or_else(|| {
+                    (saved.first_font == sheet.font)
+                        .then(|| {
+                            spacing::banner_lines(doc, sheet, &rows[start..stop], saved.last_top)
+                        })
+                        .flatten()
+                }) {
                     for (i, line) in lines.into_iter().enumerate() {
                         advances[start + i] = line.advance;
                         offsets[start + i].font = Some(line.font);
@@ -199,6 +205,10 @@ pub(super) fn row_offsets(
                             offsets[start + i].anchor = line.advance;
                         }
                     }
+                } else if u32::from(saved.first_font) == u32::from(sheet.font) + extra
+                    && extra <= sheet.pitch
+                {
+                    advances[start] += extra;
                 }
             }
         }

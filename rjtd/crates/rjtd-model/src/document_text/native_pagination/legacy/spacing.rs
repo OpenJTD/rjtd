@@ -1,6 +1,5 @@
-//! Paragraph pitch for the narrow profile with a centered page-wide banner.
-//! If the saved endpoint does not account for that one obstruction, leave
-//! the original fixed-pitch fallback untouched.
+//! Candidates for paragraph pitch. Each must reproduce the saved endpoint
+//! before it can displace the fixed-pitch fallback.
 use super::*;
 use rjtd_core::document_text::{DocumentTextStyleTypedValue, text_layout_style_offsets};
 use rjtd_core::style_stream::StyleStreamRecordLayout;
@@ -101,6 +100,68 @@ pub(super) struct StyledLine {
     pub(super) advance: u32,
     pub(super) font: u16,
     pub(super) anchor_after_text: bool,
+}
+
+// On the absolute-pitch profile a type-8 pair lasts through the wrapped
+// lines of a paragraph. Other rows use the largest character plus the
+// ordinary gap. Never spread an unexplained remainder across the page.
+pub(super) fn absolute_lines(
+    doc: &Document,
+    sheet: &Sheet,
+    rows: &[Row],
+    first_font: u16,
+    saved: u32,
+) -> Option<Vec<StyledLine>> {
+    let resolver = crate::document_text_text_style::document_text_style_resolver(doc)?;
+    let flow = doc.document_text_flow()?;
+    let gap = sheet.pitch.checked_sub(u32::from(sheet.font))?;
+    let mut total = 0u32;
+    let mut pitch = None;
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        if row.flag_word & 2 != 0 {
+            pitch = None;
+        }
+        let mut font = sheet.font;
+        let mut ruled = false;
+        for event in flow.events_overlapping(row.unit_start..row.unit_end) {
+            if event.record_class() == Some(0x10) {
+                let raw = event.verified_row_words()?;
+                match raw.get(4..raw.len().checked_sub(6)?)? {
+                    [0x20, 4, 8, a, 8, b, 0x26, 5, _, _, _, _, _]
+                        if a == b && row.flag_word & 2 != 0 && pitch.is_none() && *a > 0 =>
+                    {
+                        pitch = Some(u32::from(*a))
+                    }
+                    [0x24, 1, 0..=2] | [0x26, 5, _, _, _, _, _] => {}
+                    _ if event.table_row_header_fields(0).is_some() => ruled = true,
+                    _ => return None,
+                }
+            }
+            if event.kind() != DocumentTextFlowKind::Text {
+                continue;
+            }
+            for unit in row.unit_start.max(event.unit_start())..row.unit_end.min(event.unit_end()) {
+                font = font.max(indexed::Size::read(&resolver, sheet.font, unit, unit + 1)?.height);
+            }
+        }
+        if (i == 0 && font != first_font)
+            || (ruled && (font != sheet.font || pitch.is_some()))
+            || total.checked_add(u32::from(font))? > sheet.body_height
+        {
+            return None;
+        }
+        let advance = pitch.unwrap_or(u32::from(font) + gap);
+        if i + 1 < rows.len() {
+            total = total.checked_add(advance)?;
+        }
+        out.push(StyledLine {
+            advance,
+            font,
+            anchor_after_text: false,
+        });
+    }
+    (total == saved).then_some(out)
 }
 
 pub(super) fn banner_lines(

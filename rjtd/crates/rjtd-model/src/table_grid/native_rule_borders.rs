@@ -289,6 +289,7 @@ fn native_rule_border_segment(
 pub(crate) enum RecordedRuleProfile {
     Compact,
     Landscape,
+    Form,
     Indexed,
 }
 
@@ -326,9 +327,9 @@ fn border_segment(
     };
     // Preset paint sizes are bounded renderer approximations, not decoded source units.
     let (width, dashed) = match (profile, preset) {
-        (None, None | Some(0 | 0xffff)) => (0.8, false),
+        (None | Some(RecordedRuleProfile::Form), None | Some(0 | 0xffff)) => (0.8, false),
         (None, Some(3)) => (2.56, false),
-        (None, Some(4)) => (0.8, true),
+        (None | Some(RecordedRuleProfile::Form), Some(4)) => (0.8, true),
         // Approximate legacy strokes from the local print profiles.
         // Unknown presets leave the entire legacy grid unpainted.
         (Some(RecordedRuleProfile::Compact), Some(0 | 0xffff)) => (0.32, false),
