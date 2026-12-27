@@ -20,6 +20,8 @@ mod native_figures;
 #[cfg(feature = "bitmap-images")]
 mod native_image;
 #[cfg(feature = "rendering")]
+mod native_indexed;
+#[cfg(feature = "rendering")]
 mod native_plain_pitch;
 #[cfg(feature = "rendering")]
 mod native_running;

@@ -1,6 +1,19 @@
 use super::source::*;
 use crate::*;
 
+pub(crate) fn native_default_pitch(fields: &[u16], font: f32) -> Option<u16> {
+    let default_mm100 = (font * 2540.0 / 96.0).round() as u16;
+    if fields.get(19) != Some(&default_mm100) {
+        return None;
+    }
+    let pitch = default_mm100.checked_add(*fields.get(14)?)?;
+    let base = hundredth_millimeters_to_css_px(u32::from(pitch));
+    if !(APP_FONT_SIZE_PX..=APP_LINE_HEIGHT_PX * 1.25).contains(&base) {
+        return None;
+    }
+    (fields.get(21) == Some(&pitch) || fields.get(20) == Some(&8)).then_some(pitch)
+}
+
 pub(crate) fn native_rule_line_placement(
     document: &Document,
     layout: PageLayout,
@@ -37,20 +50,9 @@ pub(crate) fn native_rule_line_placement(
         .unwrap_or(layout);
     let start_record = entry.line_start()? as usize;
     let font = document_default_font_size_px(document)?;
-    let default_mm100 = (font * 2540.0 / 96.0).round() as u16;
     let fields = entry.u16_fields();
-    if fields.get(19) != Some(&default_mm100) {
-        return None;
-    }
+    let base_mm100 = native_default_pitch(fields, font)?;
     let gap_mm100 = *fields.get(14)?;
-    let base_mm100 = default_mm100.checked_add(gap_mm100)?;
-    let base = hundredth_millimeters_to_css_px(u32::from(base_mm100));
-    if !(APP_FONT_SIZE_PX..=APP_LINE_HEIGHT_PX * 1.25).contains(&base) {
-        return None;
-    }
-    if fields.get(21) != Some(&base_mm100) && fields.get(20) != Some(&8) {
-        return None;
-    }
     let flow = document.document_text_flow()?;
     let plain_records = flow
         .events()

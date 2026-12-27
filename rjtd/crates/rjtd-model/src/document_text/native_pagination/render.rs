@@ -1,5 +1,6 @@
 use super::source::*;
 use crate::*;
+mod indexed;
 
 /// Physical source lines retain paragraph/character addressing, not table rows.
 pub(crate) struct NativePageLinePlan {
@@ -9,6 +10,23 @@ pub(crate) struct NativePageLinePlan {
     start: usize,
     end: usize,
     fullwidth: bool,
+    indexed_top_mm100: Option<u32>,
+}
+
+impl PageTextLine {
+    pub(crate) fn native_line_top(
+        &self,
+        document: &Document,
+        layout: PageLayout,
+        page_number: usize,
+    ) -> Option<f32> {
+        if let Some(offset) = self.indexed_top_mm100 {
+            return Some(layout.margin_top_px() + hundredth_millimeters_to_css_px(offset));
+        }
+        native_rule_line_placement(document, layout, self.native_line_mark_index?)
+            .filter(|(page, _, _)| *page == page_number)
+            .map(|(_, top, _)| top)
+    }
 }
 
 pub(crate) fn native_page_line_plan(
@@ -32,6 +50,12 @@ pub(crate) fn native_page_line_plan(
         return None;
     }
     let flow = document.document_text_flow()?;
+    if flow.source_span().unit_start() != rjtd_core::layout_mark::line_mark::BASE_UNIT {
+        if writing_mode.is_vertical() || sections.is_some() {
+            return None;
+        }
+        return indexed::plan(document, layout, flow);
+    }
     let has_rules = flow
         .events()
         .iter()
@@ -144,16 +168,21 @@ pub(crate) fn native_page_line_plan(
         let font = document_text_font_size(&resolver, &visible_span, Some(default_font))?;
         if fullwidth {
             fullwidth = font.px == default_font
-                && text.chars().all(
-                    |c| matches!(c as u32, 0x3041..=0x3096 | 0x30a1..=0x30fa | 0x3400..=0x9fff),
-                )
+                && fullwidth_text(text)
                 && document_text_character_style(document, &resolver, &visible_span)
                     .script
                     .is_none();
         }
     }
     if !groups.is_empty() {
-        if !fullwidth {
+        if !fullwidth
+            || flow
+                .events()
+                .iter()
+                .filter(|e| e.kind() != DocumentTextFlowKind::Text)
+                .count()
+                != groups.len() * 9
+        {
             return None;
         }
         verify_fullwidth_rows(document, &groups, &intervals, &resolver)?;
@@ -178,9 +207,15 @@ pub(crate) fn native_page_line_plan(
             start: source.start,
             end: source.end,
             fullwidth,
+            indexed_top_mm100: None,
         });
     }
     Some(plan)
+}
+
+fn fullwidth_text(text: &str) -> bool {
+    text.chars()
+        .all(|c| matches!(c as u32, 0x3041..=0x3096 | 0x30a1..=0x30fa | 0x3400..=0x9fff))
 }
 
 /// Require each whole group to match one saved row and its current model base.
@@ -191,15 +226,6 @@ fn verify_fullwidth_rows(
     intervals: &[ShanaiLanLineMarkInterval],
     resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
 ) -> Option<()> {
-    let events = document.document_text_flow()?.events();
-    if events
-        .iter()
-        .filter(|e| e.kind() != DocumentTextFlowKind::Text)
-        .count()
-        != groups.len() * 9
-    {
-        return None;
-    }
     let mut ruby = document
         .blocks()
         .iter()
@@ -247,14 +273,32 @@ pub(crate) fn native_pages_from_plan(
 ) -> Vec<Vec<PageTextLine>> {
     let mut pages = vec![Vec::new(); native_page_output_shape(plan).pages];
     let paragraphs = document_paragraph_texts(document);
+    // A single paragraph can span thousands of rows. Consume contiguous
+    // ranges once, including when the next row belongs to another page.
+    let mut next = None;
+    let mut remaining = "".chars();
     for (index, entry) in plan.iter().enumerate() {
         let text = entry
             .paragraph
             .and_then(|index| paragraphs.get(index))
-            .map(|(_, text)| text_by_char_range(text, entry.start, entry.end))
+            .map(|&(paragraph, ref text)| {
+                let skip = if next == Some((paragraph, entry.start)) {
+                    0
+                } else {
+                    remaining = text.chars();
+                    entry.start
+                };
+                next = Some((paragraph, entry.end));
+                remaining
+                    .by_ref()
+                    .skip(skip)
+                    .take(entry.end - entry.start)
+                    .collect()
+            })
             .unwrap_or_default();
         let mut line = PageTextLine::new(text, entry.paragraph, entry.start, entry.end);
         line.native_line_mark_index = Some(entry.record);
+        line.indexed_top_mm100 = entry.indexed_top_mm100;
         if entry.fullwidth && entry.paragraph.is_some() {
             line.fullwidth_row_continues =
                 Some(plan.get(index + 1).is_some_and(|next| {

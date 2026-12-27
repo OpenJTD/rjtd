@@ -271,10 +271,8 @@ pub(crate) fn render_text_page_svg(
                         .map(|top| top + APP_FONT_SIZE_PX)
                 })
                 .or_else(|| {
-                    line.native_line_mark_index
-                        .and_then(|record| native_rule_line_placement(document, layout, record))
-                        .filter(|(page, _, _)| *page == page_number)
-                        .map(|(_, top, _)| top + APP_FONT_SIZE_PX)
+                    line.native_line_top(document, layout, page_number)
+                        .map(|top| top + APP_FONT_SIZE_PX)
                 })
                 .unwrap_or_else(|| {
                     text_origin

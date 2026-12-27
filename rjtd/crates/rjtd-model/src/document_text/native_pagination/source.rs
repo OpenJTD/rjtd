@@ -10,6 +10,44 @@ use crate::{DocumentTextFlow, text_by_utf16_units};
 
 pub(super) type NativeSourceTextRun<'a> = (usize, usize, TextSourceSpan, &'a str);
 
+// These layout profiles use binary searches on physical offsets. The text
+// decoder can follow an interleaved allocation even when layout cannot.
+#[cfg(feature = "rendering")]
+pub(super) fn ordered_qlst_spans(
+    bytes: &[u8],
+) -> Option<Vec<rjtd_core::document_text::DocumentTextSourceSpan>> {
+    let spans = rjtd_core::document_text::document_text_qlst_spans(bytes)?;
+    spans.is_sorted_by_key(|s| s.unit_start()).then_some(spans)
+}
+
+// Translate successive logical rows in one pass. At a part boundary the
+// previous end precedes its style tail and the next start skips the tail.
+#[cfg(feature = "rendering")]
+pub(super) fn physical_rows(
+    rows: &mut [ShanaiLanLineMarkInterval],
+    spans: &[rjtd_core::document_text::DocumentTextSourceSpan],
+) -> Option<()> {
+    let mut base = rjtd_core::layout_mark::line_mark::BASE_UNIT;
+    let mut parts = spans.iter().peekable();
+    let mut physical = |position: usize, is_end: bool| {
+        while let Some(span) = parts.peek() {
+            let count = span.unit_end() - span.unit_start();
+            let offset = position.checked_sub(base)?;
+            if offset < count || (is_end && offset == count) {
+                return Some(span.unit_start() + offset);
+            }
+            base = base.checked_add(count)?;
+            parts.next();
+        }
+        None
+    };
+    for row in rows {
+        row.unit_start = physical(row.unit_start, false)?;
+        row.unit_end = physical(row.unit_end, true)?;
+    }
+    Some(())
+}
+
 pub(super) fn native_page_source_runs(document: &Document) -> Option<Vec<NativeSourceTextRun<'_>>> {
     source_runs(document, false)
 }
@@ -92,6 +130,14 @@ pub(super) fn source_char_range(
     units: std::ops::Range<usize>,
     runs: &[NativeSourceTextRun<'_>],
 ) -> Option<(Option<usize>, std::ops::Range<usize>)> {
+    source_char_range_by(units, runs, char_offset_at_utf16_unit)
+}
+
+pub(super) fn source_char_range_by(
+    units: std::ops::Range<usize>,
+    runs: &[NativeSourceTextRun<'_>],
+    char_offset: impl Fn(&str, usize) -> Option<usize>,
+) -> Option<(Option<usize>, std::ops::Range<usize>)> {
     let mut range: Option<(usize, usize, usize)> = None;
     let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= units.start);
     for (paragraph, offset, span, text) in runs[first_run..]
@@ -103,8 +149,8 @@ pub(super) fn source_char_range(
         if from >= to {
             continue;
         }
-        let start = offset + char_offset_at_utf16_unit(text, from - span.unit_start())?;
-        let end = offset + char_offset_at_utf16_unit(text, to - span.unit_start())?;
+        let start = offset + char_offset(text, from - span.unit_start())?;
+        let end = offset + char_offset(text, to - span.unit_start())?;
         if let Some((previous, _, previous_end)) = range {
             if previous != *paragraph || previous_end != start {
                 return None;
