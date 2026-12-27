@@ -1,166 +1,29 @@
-//! Bounded fallback for older ruled sheets. Paragraph breaks inside cells
-//! do not advance the physical row. Geometry remains a candidate.
-use super::source::{
-    char_offset_at_utf16_unit, native_page_source_intervals, native_page_source_runs,
-};
-use crate::document_text_text_style::document_view_style_payload;
-use crate::*;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RuledSlot {
-    x: u32,
-    top: u32,
-    width: u32,
-    font: u16,
-}
-
-impl RuledSlot {
-    pub(crate) const BASIS: &'static str = "legacy-ruled-sheet-candidate";
-
-    pub(crate) fn placement(self) -> PageLayerTextPlacement {
-        let y = f64::from(hundredth_millimeters_to_css_px(self.top));
-        PageLayerTextPlacement {
-            x: f64::from(hundredth_millimeters_to_css_px(self.x)),
-            y,
-            baseline: y + f64::from(APP_FONT_SIZE_PX),
-        }
-    }
-
-    pub(crate) fn distance(self, x: f64, y: f64) -> f64 {
-        let origin = self.placement();
-        let right = origin.x + f64::from(hundredth_millimeters_to_css_px(self.width));
-        let bottom = origin.y + f64::from(hundredth_millimeters_to_css_px(u32::from(self.font)));
-        (x - x.clamp(origin.x, right)).hypot(y - y.clamp(origin.y, bottom))
-    }
-
-    pub(crate) fn font_size(self, text: &str) -> DocumentTextFontSize {
-        let em = hundredth_millimeters_to_css_px(u32::from(self.font));
-        let width = hundredth_millimeters_to_css_px(self.width);
-        let columns = text_display_column_width(text).max(1) as f32;
-        DocumentTextFontSize {
-            px: em.min(width * 2.0 / columns),
-            basis: "ruled-sheet-fit-candidate",
-        }
-    }
-}
-
-struct Slice {
-    paragraph: usize,
-    start: usize,
-    end: usize,
-    slot: RuledSlot,
-}
-
-pub(crate) struct RuledPage {
-    layout: PageLayout,
-    slices: Vec<Slice>,
-}
-
-impl RuledPage {
-    pub(crate) fn line_count(&self) -> usize {
-        self.slices.len()
-    }
-
-    pub(crate) fn apply(self, core: &mut DocumentCore) {
-        let paragraphs = document_paragraph_texts(&core.document);
-        let lines = self
-            .slices
-            .into_iter()
-            .map(|slice| {
-                let text =
-                    text_by_char_range(&paragraphs[slice.paragraph].1, slice.start, slice.end);
-                let mut line =
-                    PageTextLine::new(text, Some(slice.paragraph), slice.start, slice.end);
-                line.ruled_slot = Some(slice.slot);
-                line
-            })
-            .collect();
-        core.page_layout = self.layout;
-        core.pages = vec![lines];
-    }
-}
-
-struct Sheet {
-    layout: PageLayout,
-    columns: usize,
-    left: u32,
-    top: u32,
-    body_width: u32,
-    body_height: u32,
-    gap: u32,
-    font: u16,
-    pitch: u32,
-}
+//! Whole-sheet grids have one physical row for several logical paragraphs.
+use super::*;
 
 impl Sheet {
-    fn read(doc: &Document) -> Option<Self> {
-        let line = raw_stream_bytes(doc, "/LineMark")?;
-        let paper = raw_stream_bytes(doc, "/PaperMark")?;
-        let mark = raw_stream_bytes(doc, "/PageMark")?;
-        // PaperMark is a profile guard, not a column count. The actual
-        // column starts and page ranges must independently agree below.
-        let columns = match (read_be16_at(line, 0)?, read_be32_at(paper, 16)?) {
-            (0x0908, 0x10010) => 1,
-            (0x0909, 0x20010) => 4,
-            _ => return None,
-        };
-        let view = document_view_style_payload(doc, 0x1001)?;
-        let margins = document_view_style_payload(doc, 0x1002)?;
-        if !matches!(
-            (columns, view.len(), margins.len()),
-            (1, 266, 34) | (4, 267, 35)
-        ) || margins[..2] != [0, 0xf8]
-        {
-            return None;
-        }
-        let (width, height) =
-            page_size_mm100_from_encoded_shift8(read_be32_at(view, 2)?, read_be32_at(view, 6)?)?;
-        let size = doc.page_size_mm100_candidate()?;
-        if size != (width, height) || (width > height) != (columns > 1) {
-            return None;
-        }
-        // The view's 00f8 margins can differ from a named page style.
-        // Use them only inside this plan, after matching the grid and pitch.
-        let edges = page_margins_mm100_at(margins, 2)?;
-        let [left, right, top, bottom] = edges.map(u32::from);
-        let mut layout = page_layout_from_size_mm100((width, height));
-        layout.source_margins = Some(edges.map(|v| hundredth_millimeters_to_css_px(u32::from(v))));
-        let font = doc.default_font_size_mm100_candidate()?;
-        let pitch = u32::from(font) + u32::from(read_be16_at(mark, 40)?);
-        if read_be16_at(mark, 50)? != font || u32::from(read_be16_at(mark, 54)?) != pitch {
-            return None;
-        }
-        Some(Self {
-            layout,
-            columns,
-            left,
-            top,
-            body_width: width.checked_sub(left + right)?,
-            body_height: height.checked_sub(top + bottom)?,
-            gap: u32::from(read_be16_at(margins, 10)?),
-            font,
-            pitch,
-        })
-    }
-
-    fn slot(
+    pub(super) fn slot(
         &self,
         column: usize,
         row: usize,
         grid: u16,
         start: u16,
         end: u16,
-    ) -> Option<RuledSlot> {
+    ) -> Option<RecordedSlot> {
         let available = self
             .body_width
             .checked_sub(self.gap * (self.columns as u32 - 1))?
             / self.columns as u32;
-        // Quarter-em grid. Require the saved extent to fit within one em of the body.
+        // Without an explicit view grid, require a match to the nominal
+        // quarter-em width within one em of the available column.
         let span = u32::from(grid) * u32::from(self.font) / 4;
         if grid == 0
             || start >= end
             || end > grid
-            || span.abs_diff(available) > u32::from(self.font)
+            || self.view_grid.map_or_else(
+                || span.abs_diff(available) > u32::from(self.font),
+                |expected| grid != expected,
+            )
         {
             return None;
         }
@@ -171,20 +34,17 @@ impl Sheet {
         let x = self.left + column as u32 * (available + self.gap);
         let at = |v: u16| available * u32::from(v) / u32::from(grid);
         let width = at(end) - at(start);
-        (width > 0).then_some(RuledSlot {
+        (width > 0).then_some(RecordedSlot {
             x: x + at(start),
             top: self.top + top,
             width,
             font: self.font,
+            ruled: true,
         })
     }
 }
 
-pub(crate) fn ruled_page(doc: &Document, mode: WritingMode) -> Option<RuledPage> {
-    if mode.is_vertical() {
-        return None;
-    }
-    let sheet = Sheet::read(doc)?;
+pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let flow = doc.document_text_flow()?;
     let intervals = native_page_source_intervals(doc)?;
     let starts = column_starts(
@@ -252,9 +112,9 @@ pub(crate) fn ruled_page(doc: &Document, mode: WritingMode) -> Option<RuledPage>
             });
         }
     }
-    (e == events.len() && !slices.is_empty() && ruled.iter().all(|r| *r)).then_some(RuledPage {
+    (e == events.len() && !slices.is_empty() && ruled.iter().all(|r| *r)).then_some(RecordedPages {
         layout: sheet.layout,
-        slices,
+        pages: vec![slices],
     })
 }
 

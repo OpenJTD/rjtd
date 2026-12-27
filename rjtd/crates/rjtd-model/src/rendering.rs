@@ -280,7 +280,7 @@ pub struct PageTextLine {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) native_line_mark_index: Option<usize>,
-    pub(crate) ruled_slot: Option<RuledSlot>,
+    pub(crate) recorded_slot: Option<RecordedSlot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,7 +367,7 @@ impl PageTextLine {
             char_start,
             char_end,
             native_line_mark_index: None,
-            ruled_slot: None,
+            recorded_slot: None,
         }
     }
 

@@ -1178,7 +1178,7 @@ pub(crate) fn cursor_rect_from_line(
 ) -> CursorRect {
     let char_offset = char_offset.clamp(line.char_start(), line.char_end());
     let units = column_units_before(line, char_offset);
-    if let Some(slot) = line.ruled_slot {
+    if let Some(slot) = line.recorded_slot {
         let origin = slot.placement();
         let height = f64::from(slot.font_size(line.text()).px);
         return CursorRect {
@@ -1215,7 +1215,7 @@ pub(crate) fn column_units_before(line: &PageTextLine, char_offset: usize) -> f6
 }
 
 pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64) -> usize {
-    let (origin, advance) = match line.ruled_slot {
+    let (origin, advance) = match line.recorded_slot {
         Some(slot) => (
             slot.placement().x,
             f64::from(slot.font_size(line.text()).px) * 0.5,

@@ -52,8 +52,8 @@ pub(crate) fn push_page_layer_text_run_json(
 ) {
     let font_size = source_font_size.map_or(APP_FONT_SIZE_PX, |size| size.px);
     let font_scale = f64::from(font_size / APP_FONT_SIZE_PX);
-    let ruled = source_line_basis == Some(RuledSlot::BASIS);
-    let (width, height) = if ruled {
+    let recorded = RecordedSlot::matches_basis(source_line_basis);
+    let (width, height) = if recorded {
         (
             text_display_column_width(&fragment.text) as f64 * f64::from(font_size) * 0.5,
             f64::from(font_size),
@@ -121,7 +121,7 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if ruled {
+    let positions = if recorded {
         let mut units = 0;
         std::iter::once(0.0)
             .chain(fragment.text.chars().map(|ch| {

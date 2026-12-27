@@ -1,10 +1,10 @@
 #[cfg(feature = "rendering")]
-mod render;
+mod legacy;
 #[cfg(feature = "rendering")]
-mod ruled;
+mod render;
 mod source;
 #[cfg(feature = "rendering")]
-pub(crate) use ruled::{RuledSlot, ruled_page};
+pub(crate) use legacy::{RecordedSlot, legacy_pages};
 
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;

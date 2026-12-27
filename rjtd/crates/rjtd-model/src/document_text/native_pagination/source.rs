@@ -11,6 +11,13 @@ use crate::{DocumentTextFlow, text_by_utf16_units};
 pub(super) type NativeSourceTextRun<'a> = (usize, usize, TextSourceSpan, &'a str);
 
 pub(super) fn native_page_source_runs(document: &Document) -> Option<Vec<NativeSourceTextRun<'_>>> {
+    source_runs(document, false)
+}
+
+pub(super) fn source_runs(
+    document: &Document,
+    allow_ruby: bool,
+) -> Option<Vec<NativeSourceTextRun<'_>>> {
     let mut runs = Vec::new();
     for (paragraph_index, block) in document.blocks().iter().enumerate() {
         let Block::Paragraph(paragraph) = block else {
@@ -18,12 +25,14 @@ pub(super) fn native_page_source_runs(document: &Document) -> Option<Vec<NativeS
         };
         let mut offset = 0;
         for inline in paragraph.inlines() {
-            let Inline::Text(run) = inline else {
-                return None;
+            let (text, span) = match inline {
+                Inline::Text(run) => (run.text(), run.source_span()?),
+                Inline::Ruby(ruby) if allow_ruby => (ruby.base_text(), ruby.base_source_span()?),
+                _ => return None,
             };
-            let span = native_visible_text_span(document, run.text(), run.source_span()?)?;
-            runs.push((paragraph_index, offset, span, run.text()));
-            offset += run.text().chars().count();
+            let span = native_visible_text_span(document, text, span)?;
+            runs.push((paragraph_index, offset, span, text));
+            offset += text.chars().count();
         }
     }
     if runs

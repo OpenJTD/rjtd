@@ -23,7 +23,10 @@ impl<'a> PageTableProjection<'a> {
         shanai_lan: Option<&ShanaiLanTextProjection>,
     ) -> Self {
         // Physical cells are already placed in the page flow.
-        if lines.first().is_some_and(|line| line.ruled_slot.is_some()) {
+        if lines
+            .first()
+            .is_some_and(|line| line.recorded_slot.is_some())
+        {
             return Self::default();
         }
         let document = &core.document;

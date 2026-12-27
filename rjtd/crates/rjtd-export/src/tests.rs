@@ -70,51 +70,11 @@ struct LocalReferencePdfKnownDivergence {
     expected_reference_page_count: usize,
     expected_output_page_count: usize,
     page_count_reason: &'static str,
-    media_box_divergence: Option<LocalReferencePdfKnownMediaBoxDivergence>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl LocalReferencePdfKnownDivergence {
-    const fn pagination(
-        expected_reference_page_count: usize,
-        expected_output_page_count: usize,
-    ) -> Self {
-        Self {
-            expected_reference_page_count,
-            expected_output_page_count,
-            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
-            media_box_divergence: None,
-        }
-    }
-
-    const fn pagination_with_media_box(
-        expected_reference_page_count: usize,
-        expected_output_page_count: usize,
-        media_box_divergence: LocalReferencePdfKnownMediaBoxDivergence,
-    ) -> Self {
-        Self {
-            expected_reference_page_count,
-            expected_output_page_count,
-            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
-            media_box_divergence: Some(media_box_divergence),
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Copy)]
-struct LocalReferencePdfKnownMediaBoxDivergence {
-    expected_reference_media_box: PdfMediaBox,
-    expected_output_media_box: PdfMediaBox,
-    reason: &'static str,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 const LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE: &str =
     "fallback-pagination-diverges-from-reference";
-#[cfg(not(target_arch = "wasm32"))]
-const LOCAL_REFERENCE_PAPER_ORIENTATION_SOURCE_DECODE_UNPROVEN: &str =
-    "paper-orientation-source-decode-unproven";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 #[derive(Debug, Clone, Copy)]
@@ -1509,36 +1469,7 @@ fn local_pdf_output_artifacts_have_preview_compatible_form_xobjects_when_availab
                     output_media_boxes.len()
                 ));
             }
-            if let Some(media_box_divergence) =
-                known_divergence.and_then(|divergence| divergence.media_box_divergence)
             {
-                if !reference_media_box.close_to(media_box_divergence.expected_reference_media_box)
-                {
-                    failures.push(format!(
-                            "{}: known reference MediaBox divergence lock changed ({reason}); expected {:.3}x{:.3}, got {:.3}x{:.3}; refresh the rjtd-export known-divergence lock",
-                            reference_pdf_path.display(),
-                            media_box_divergence.expected_reference_media_box.width,
-                            media_box_divergence.expected_reference_media_box.height,
-                            reference_media_box.width,
-                            reference_media_box.height,
-                            reason = media_box_divergence.reason
-                        ));
-                }
-                for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
-                    if !output_media_box.close_to(media_box_divergence.expected_output_media_box) {
-                        failures.push(format!(
-                                "{}: known output page {} MediaBox divergence lock changed ({reason}); expected {:.3}x{:.3}, got {:.3}x{:.3}; refresh the rjtd-export known-divergence lock",
-                                pdf_path.display(),
-                                page_index + 1,
-                                media_box_divergence.expected_output_media_box.width,
-                                media_box_divergence.expected_output_media_box.height,
-                                output_media_box.width,
-                                output_media_box.height,
-                                reason = media_box_divergence.reason
-                            ));
-                    }
-                }
-            } else {
                 for (page_index, output_media_box) in output_media_boxes.iter().enumerate() {
                     let expected_media_box = reference_media_boxes
                         .get(page_index)
@@ -1699,61 +1630,13 @@ fn local_reference_pdf_page_count_is_trusted(stem: &str) -> bool {
 }
 
 fn local_reference_known_divergence(stem: &str) -> Option<LocalReferencePdfKnownDivergence> {
-    const SEMINAR2004_REFERENCE_LANDSCAPE: PdfMediaBox = PdfMediaBox {
-        width: 841.890,
-        height: 595.276,
-    };
-    const SEMINAR2004_OUTPUT_PORTRAIT: PdfMediaBox = PdfMediaBox {
-        width: 595.275,
-        height: 841.875,
-    };
-    const SEMINAR2004_MEDIA_BOX_DIVERGENCE: LocalReferencePdfKnownMediaBoxDivergence =
-        LocalReferencePdfKnownMediaBoxDivergence {
-            expected_reference_media_box: SEMINAR2004_REFERENCE_LANDSCAPE,
-            expected_output_media_box: SEMINAR2004_OUTPUT_PORTRAIT,
-            reason: LOCAL_REFERENCE_PAPER_ORIENTATION_SOURCE_DECODE_UNPROVEN,
-        };
-    const KNOWN_DIVERGENCES: &[(&str, LocalReferencePdfKnownDivergence)] = &[
-        (
-            "ichitaro-20030316043238-success-001-success_data-iwata_file",
-            LocalReferencePdfKnownDivergence::pagination(13, 24),
-        ),
-        (
-            "ichitaro-20030316045013-success-002-success_data-resume",
-            LocalReferencePdfKnownDivergence::pagination(3, 6),
-        ),
-        (
-            "ichitaro-20030415170937-success-001-success_data-fujimoto_file",
-            LocalReferencePdfKnownDivergence::pagination(3, 1),
-        ),
-        (
-            "ichitaro-20030422193925-success-003-success_data-christmas_2001",
-            LocalReferencePdfKnownDivergence::pagination(1, 2),
-        ),
-        (
-            "ichitaro-20030422210439-success-002-success_data-natsu",
-            LocalReferencePdfKnownDivergence::pagination(2, 1),
-        ),
-        (
-            "ichitaro-20030706234132-success-004-success_data-asobinin_24",
-            LocalReferencePdfKnownDivergence::pagination(1, 2),
-        ),
-        (
-            "ichitaro-20050214114830-seminar2004-part2_3-img-toolbox",
-            LocalReferencePdfKnownDivergence::pagination_with_media_box(
-                1,
-                2,
-                SEMINAR2004_MEDIA_BOX_DIVERGENCE,
-            ),
-        ),
-    ];
-
-    // These trusted local reference PDFs expose source semantics the current
-    // fallback renderer has not decoded yet. Keep exact counts locked so a
-    // regenerated artifact or replaced reference must refresh this evidence.
-    KNOWN_DIVERGENCES
-        .iter()
-        .find_map(|(known_stem, divergence)| (*known_stem == stem).then_some(*divergence))
+    (stem == "ichitaro-20030316043238-success-001-success_data-iwata_file").then_some(
+        LocalReferencePdfKnownDivergence {
+            expected_reference_page_count: 13,
+            expected_output_page_count: 24,
+            page_count_reason: LOCAL_REFERENCE_FALLBACK_PAGINATION_DIVERGES_FROM_REFERENCE,
+        },
+    )
 }
 
 fn pdf_page_object_count(pdf: &[u8]) -> usize {

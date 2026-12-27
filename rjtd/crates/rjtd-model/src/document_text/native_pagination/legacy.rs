@@ -1,0 +1,221 @@
+//! Project physical source lines only when their text and page ranges agree.
+//! These older layout profiles do not establish decoded geometry.
+mod flow;
+mod ruled;
+use super::source::{
+    NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
+    native_page_source_runs, source_runs,
+};
+use crate::document_text_text_style::document_view_style_payload;
+use crate::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordedSlot {
+    x: u32,
+    top: u32,
+    width: u32,
+    font: u16,
+    ruled: bool,
+}
+
+impl RecordedSlot {
+    const GRID: &'static str = "legacy-ruled-sheet-candidate";
+    const FLOW: &'static str = "legacy-source-line-candidate";
+
+    pub(crate) fn basis(self) -> &'static str {
+        if self.ruled { Self::GRID } else { Self::FLOW }
+    }
+
+    pub(crate) fn matches_basis(basis: Option<&str>) -> bool {
+        matches!(basis, Some(Self::GRID | Self::FLOW))
+    }
+
+    pub(crate) fn placement(self) -> PageLayerTextPlacement {
+        let y = f64::from(hundredth_millimeters_to_css_px(self.top));
+        PageLayerTextPlacement {
+            x: f64::from(hundredth_millimeters_to_css_px(self.x)),
+            y,
+            baseline: y + f64::from(APP_FONT_SIZE_PX),
+        }
+    }
+
+    pub(crate) fn distance(self, x: f64, y: f64) -> f64 {
+        let origin = self.placement();
+        let right = origin.x + f64::from(hundredth_millimeters_to_css_px(self.width));
+        let bottom = origin.y + f64::from(hundredth_millimeters_to_css_px(u32::from(self.font)));
+        (x - x.clamp(origin.x, right)).hypot(y - y.clamp(origin.y, bottom))
+    }
+
+    pub(crate) fn font_size(self, text: &str) -> DocumentTextFontSize {
+        let em = hundredth_millimeters_to_css_px(u32::from(self.font));
+        let width = hundredth_millimeters_to_css_px(self.width);
+        let columns = text_display_column_width(text).max(1) as f32;
+        DocumentTextFontSize {
+            px: em.min(width * 2.0 / columns),
+            basis: if self.ruled {
+                "ruled-sheet-fit-candidate"
+            } else {
+                "source-line-fit-candidate"
+            },
+        }
+    }
+}
+
+struct Slice {
+    paragraph: usize,
+    start: usize,
+    end: usize,
+    slot: RecordedSlot,
+}
+
+pub(crate) struct RecordedPages {
+    layout: PageLayout,
+    pages: Vec<Vec<Slice>>,
+}
+
+impl RecordedPages {
+    pub(crate) fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub(crate) fn line_count(&self) -> usize {
+        self.pages.iter().map(Vec::len).sum()
+    }
+
+    pub(crate) fn apply(self, core: &mut DocumentCore) {
+        let paragraphs = document_paragraph_texts(&core.document);
+        core.pages = self
+            .pages
+            .into_iter()
+            .map(|slices| {
+                slices
+                    .into_iter()
+                    .map(|slice| {
+                        let text = text_by_char_range(
+                            &paragraphs[slice.paragraph].1,
+                            slice.start,
+                            slice.end,
+                        );
+                        let mut line =
+                            PageTextLine::new(text, Some(slice.paragraph), slice.start, slice.end);
+                        line.recorded_slot = Some(slice.slot);
+                        line
+                    })
+                    .collect()
+            })
+            .collect();
+        core.page_layout = self.layout;
+    }
+}
+
+struct Sheet {
+    layout: PageLayout,
+    columns: usize,
+    left: u32,
+    top: u32,
+    body_width: u32,
+    body_height: u32,
+    gap: u32,
+    font: u16,
+    pitch: u32,
+    view_grid: Option<u16>,
+}
+
+impl Sheet {
+    fn read(doc: &Document) -> Option<Self> {
+        let line = raw_stream_bytes(doc, "/LineMark")?;
+        let paper = raw_stream_bytes(doc, "/PaperMark")?;
+        let mark = raw_stream_bytes(doc, "/PageMark")?;
+        let view = document_view_style_payload(doc, 0x1001)?;
+        let margins = document_view_style_payload(doc, 0x1002)?;
+        let mask = read_be16_at(margins, 0)?;
+        // Check both the view and paper profile. PaperMark alone cannot
+        // distinguish the two-panel sheet from the four-column sheet.
+        let columns = match (
+            read_be16_at(line, 0)?,
+            read_be32_at(paper, 16)?,
+            view.len(),
+            mask,
+            margins.len(),
+        ) {
+            (0x0906 | 0x0908, 0x10010, 258 | 266, 0xf8, 34)
+            | (0x0908, 0x10010, 258, 0xb8 | 0xd8, 32) => 1,
+            (0x0909, 0x20010, 267, 0x78, 33) => 2,
+            (0x0909, 0x20010, 267, 0xf8, 35) => 4,
+            _ => return None,
+        };
+        let (width, height) = doc.page_size_mm100_candidate()?;
+        if (width > height) != (columns > 1) {
+            return None;
+        }
+        if view.len() != 258
+            && page_size_mm100_from_encoded_shift8(read_be32_at(view, 2)?, read_be32_at(view, 6)?)?
+                != (width, height)
+        {
+            return None;
+        }
+        let edges = match mask {
+            0xf8 | 0x78 | 0xd8 => page_margins_mm100_at(margins, 2)?,
+            // Top and bottom with equal left/right insets.
+            0xb8 => [
+                read_be16_at(margins, 6)?,
+                read_be16_at(margins, 6)?,
+                read_be16_at(margins, 2)?,
+                read_be16_at(margins, 4)?,
+            ],
+            _ => return None,
+        };
+        let [left, right, top, bottom] = edges.map(u32::from);
+        let mut layout = page_layout_from_size_mm100((width, height));
+        layout.source_margins = Some(edges.map(|v| hundredth_millimeters_to_css_px(u32::from(v))));
+        let font = doc.default_font_size_mm100_candidate()?;
+        let pitch = u32::from(font) + u32::from(read_be16_at(mark, 40)?);
+        if read_be16_at(mark, 50)? != font || u32::from(read_be16_at(mark, 54)?) != pitch {
+            return None;
+        }
+        // In the fixed-width 0082 profile the half-width count
+        // independently predicts the 008f grid in quarter-width units.
+        let view_grid = match document_view_style_payload(doc, 0x100b) {
+            Some([0x82, _, _, hi, lo, 0, 4, 0, 0, 0, 8]) => {
+                u16::from_be_bytes([*hi, *lo]).checked_mul(2)
+            }
+            _ => None,
+        };
+        Some(Self {
+            view_grid,
+            layout,
+            columns,
+            left,
+            top,
+            body_width: width.checked_sub(left + right)?,
+            body_height: height.checked_sub(top + bottom)?,
+            gap: u32::from(read_be16_at(margins, if columns == 2 { 14 } else { 10 })?),
+            font,
+            pitch,
+        })
+    }
+}
+
+pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<RecordedPages> {
+    if mode.is_vertical() {
+        return None;
+    }
+    let sheet = Sheet::read(doc)?;
+    let flow = doc.document_text_flow()?;
+    let bytes = raw_stream_bytes(doc, "/DocumentText")?;
+    if bytes.get(20..28)? != b"TextV.01"
+        || (read_be32_at(bytes, 28)? as usize).checked_add(16)? != flow.source_span().unit_end()
+    {
+        return None;
+    }
+    let has_grid = flow
+        .events()
+        .iter()
+        .any(|e| e.table_row_header_fields(0).is_some());
+    if sheet.columns == 4
+        || (has_grid && !flow.events().iter().any(|e| e.record_class() == Some(0)))
+    {
+        return ruled::project(doc, &sheet);
+    }
+    flow::project(doc, &sheet)
+}

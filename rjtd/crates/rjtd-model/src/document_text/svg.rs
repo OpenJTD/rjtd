@@ -264,7 +264,7 @@ pub(crate) fn render_text_page_svg(
                         + (index as f32 * APP_LINE_HEIGHT_PX)
                 });
             let fragments = page_text_line_style_fragments(document, line, style_resolver.as_ref());
-            let fit = line.ruled_slot.map(|slot| slot.font_size(line.text()));
+            let fit = line.recorded_slot.map(|slot| slot.font_size(line.text()));
             let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
                 text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
             });

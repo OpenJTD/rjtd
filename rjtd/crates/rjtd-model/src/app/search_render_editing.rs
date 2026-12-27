@@ -554,14 +554,17 @@ impl DocumentCore {
 
     pub fn hit_test(&self, page_num: u32, x: f64, y: f64) -> Result<String> {
         let lines = self.page_lines(page_num)?;
-        let index = if lines.first().is_some_and(|line| line.ruled_slot.is_some()) {
+        let index = if lines
+            .first()
+            .is_some_and(|line| line.recorded_slot.is_some())
+        {
             lines
                 .iter()
                 .enumerate()
                 .filter_map(|(idx, line)| {
                     Some((
                         idx,
-                        line.ruled_slot?
+                        line.recorded_slot?
                             .distance(normalize_coordinate(x), normalize_coordinate(y)),
                     ))
                 })
@@ -955,7 +958,7 @@ impl DocumentCore {
     }
 
     pub(crate) fn refresh_pages(&mut self) {
-        if let Some(plan) = ruled_page(&self.document, self.writing_mode) {
+        if let Some(plan) = legacy_pages(&self.document, self.writing_mode) {
             plan.apply(self);
             return;
         }
@@ -978,8 +981,8 @@ impl DocumentCore {
     }
 
     pub(crate) fn refresh_pages_with_budget(&mut self, budget: &mut ResourceBudget) -> Result<()> {
-        if let Some(plan) = ruled_page(&self.document, self.writing_mode) {
-            budget.reserve_page_output(1, plan.line_count())?;
+        if let Some(plan) = legacy_pages(&self.document, self.writing_mode) {
+            budget.reserve_page_output(plan.page_count(), plan.line_count())?;
             plan.apply(self);
             return Ok(());
         }

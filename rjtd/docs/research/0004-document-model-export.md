@@ -182,6 +182,30 @@ agree at the second range. A range starting on paper index one cannot be
 folded onto the first sheet. A standalone `0x0010` may end a prose line
 outside the ruled rows.
 
+### Physical lines in older horizontal documents
+
+For the observed `0x0906`, `0x0908` and `0x0909` profiles, the model
+checks the view, paper, line and page records against the entire visible
+body before laying it out. Line flag bit zero and the start of each page
+range must agree. A trailing unit beyond the text is a sentinel. A range
+containing actual blank paragraphs can still create an empty final page.
+The two-panel profile also requires a page break between ranges on the
+same paper. Cached object anchors and ruby readings do not add body rows.
+
+A negative delta can return the accumulated position to -1. The general
+reader stops there. Two narrower recovery cases exist in the page model.
+
+- A range at the reset followed by a zero delta owns a suffix consisting
+  entirely of paragraph separators.
+- A continuation requires a third page at the same stride, the expected
+  split in the first two nonempty lines after the separator, a complete
+  sequence up to the body end plus its sentinel, and a second exact reset.
+  Uncorroborated trailing records cannot create pages.
+
+These checks address page membership. Fixed-pitch positions and fitted
+text sizes remain estimates. Floating text boxes and object placement
+need separate evidence.
+
 SVG and `getPageLayerTree` share the table placement decision. A grid that
 would repeat text on a later page stays diagnostic on page one. A rendered
 `tableProjection` cell can retain one or more `sourceIds` into `textSources`.

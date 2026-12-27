@@ -277,7 +277,7 @@ pub(crate) fn page_frame_text_placement(
     line_index: usize,
     line: &PageTextLine,
 ) -> Option<PageLayerTextPlacement> {
-    if let Some(slot) = line.ruled_slot {
+    if let Some(slot) = line.recorded_slot {
         return Some(slot.placement());
     }
     let projection = page_frame_projection(document, layout, page_number)?;

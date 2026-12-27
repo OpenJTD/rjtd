@@ -1038,7 +1038,7 @@ pub(super) fn page_layer_projection_json(
 
             let fragments =
                 page_text_line_style_fragments(&core.document, line, style_resolver.as_ref());
-            let fit = line.ruled_slot.map(|slot| slot.font_size(line.text()));
+            let fit = line.recorded_slot.map(|slot| slot.font_size(line.text()));
             let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
                 text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
             });
@@ -1151,8 +1151,8 @@ pub(super) fn page_layer_projection_json(
                     line.native_line_mark_index,
                     &character_style,
                     field,
-                    if line.ruled_slot.is_some() {
-                        Some(RuledSlot::BASIS)
+                    if let Some(slot) = line.recorded_slot {
+                        Some(slot.basis())
                     } else if core.writing_mode.is_vertical() {
                         None
                     } else {
