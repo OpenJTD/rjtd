@@ -8,11 +8,11 @@ live in `rjtd-model`; end-user exports live in `rjtd-export` and `rjtd-cli`.
 
 ## Developer preview
 
-Version 0.0.2 is an experimental developer preview. The implementation is
+Version 0.0.3 is an experimental developer preview. The implementation is
 based on observed files and is not a complete specification of the JTD family.
 All public APIs may change in any later 0.0.x release.
 
-The source checkout may include unreleased development after the dated 0.0.2
+The source checkout may include unreleased development after the dated 0.0.3
 release. See [feature status](../../../docs/FEATURE-STATUS.md) and
 [validation](../../../docs/VALIDATION.md) for current scope, and the
 [changelog](../../CHANGELOG.md) for the release record. The
@@ -27,6 +27,12 @@ rendering separation; this documentation does not implement that migration.
 - Conservative record types that preserve raw or unknown data while the format
   is being reverse engineered.
 - Low-level diagnostics used by the `rjtd` command-line tool.
+
+For indexed text, `DocumentTextMap::logical_entries()` yields all tokens
+in reading order. A token split across parts has a list of physical source
+spans. `entries()` exposes only single-range entries in physical order.
+An invalid allocation in a recognized index causes the document reader to
+return an error. The raw map exposes `invalid_qlst_allocation()`.
 
 ## Role in OpenJTD
 
