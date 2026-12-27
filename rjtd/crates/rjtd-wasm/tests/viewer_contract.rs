@@ -12,6 +12,47 @@ fn viewer_html() -> Option<String> {
 }
 
 #[test]
+fn viewer_discards_stale_reads_and_resets_the_file_picker() {
+    let Some(html) = viewer_html() else { return };
+    let (open, rest) = html
+        .split_once("async function openFile(file)")
+        .unwrap()
+        .1
+        .split_once("function resetViewer(")
+        .unwrap();
+    let reset = rest.split_once("function closeViewer(").unwrap().0;
+    let read = open
+        .find("await Promise.all([file.arrayBuffer(), loadWasm()])")
+        .unwrap();
+    let guard = open
+        .find("if (request !== openGeneration) return;")
+        .unwrap();
+    assert!(open[..read].contains("const request = ++openGeneration;"));
+    assert!(open[..read].contains("try {"));
+    assert!(read < guard && guard < open.find("doc.free()").unwrap());
+    assert!(open.contains("if (request === openGeneration) resetViewer("));
+    assert!(reset.contains("++openGeneration;"));
+    assert!(reset.contains("fileInput.value = '';"));
+}
+
+#[test]
+fn viewer_shares_wasm_initialization_and_retries_on_the_next_selection() {
+    let Some(html) = viewer_html() else { return };
+    let loader = html
+        .split_once("function loadWasm()")
+        .unwrap()
+        .1
+        .split_once("function setStatus(")
+        .unwrap()
+        .0;
+    assert!(loader.contains("wasmReady ??="));
+    assert!(loader.contains("wasmReady = null;"));
+    assert!(loader.contains("throw error;"));
+    assert!(html.contains("loadWasm().catch("));
+    assert!(html.contains("if (openGeneration === 0) setStatus("));
+}
+
+#[test]
 fn viewer_sets_file_name_before_reading_page_count() {
     let Some(viewer_html) = viewer_html() else {
         return;

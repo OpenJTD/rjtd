@@ -379,12 +379,18 @@
 import init, { JtdDocument } from './rjtd.mjs';
 
 let doc = null;
+let openGeneration = 0;
 let currentPage = 0;
 let totalPages = 0;
 let currentTab = 'svg';
 
-async function loadWasm() {
-  await init();
+let wasmReady;
+function loadWasm() {
+  wasmReady ??= Promise.resolve().then(() => init()).catch(error => {
+    wasmReady = null;
+    throw error;
+  });
+  return wasmReady;
 }
 
 function setStatus(msg) {
@@ -438,9 +444,12 @@ function switchTab(tab) {
 }
 
 async function openFile(file) {
+  const request = ++openGeneration;
   setStatus('読み込み中…');
-  const bytes = new Uint8Array(await file.arrayBuffer());
   try {
+    const [buffer] = await Promise.all([file.arrayBuffer(), loadWasm()]);
+    if (request !== openGeneration) return;
+    const bytes = new Uint8Array(buffer);
     if (doc) { doc.free(); doc = null; }
     doc = new JtdDocument(bytes);
     if (typeof doc.setPrintDate === 'function') {
@@ -457,12 +466,18 @@ async function openFile(file) {
     setStatus('');
     switchTab('svg');
   } catch (e) {
-    resetViewer(`エラー: ${e}`);
+    if (request === openGeneration) resetViewer(`エラー: ${e}`);
   }
 }
 
 function resetViewer(status = '') {
+  ++openGeneration;
   if (doc) { doc.free(); doc = null; }
+  fileInput.value = '';
+  currentPage = 0;
+  totalPages = 0;
+  document.getElementById('filename').textContent = '';
+  document.getElementById('page-info').textContent = '';
   document.getElementById('viewer').style.display = 'none';
   document.getElementById('drop-zone').style.display = 'flex';
   document.getElementById('svg-container').innerHTML = '';
@@ -500,7 +515,10 @@ document.getElementById('tab-svg').addEventListener('click', () => switchTab('sv
 document.getElementById('tab-text').addEventListener('click', () => switchTab('text'));
 document.getElementById('btn-close').addEventListener('click', closeViewer);
 
-loadWasm();
+loadWasm().catch(error => {
+  // Once a file was selected, only its active request can report errors.
+  if (openGeneration === 0) setStatus(`エラー: ${error}`);
+});
 </script>
 </body>
 </html>
