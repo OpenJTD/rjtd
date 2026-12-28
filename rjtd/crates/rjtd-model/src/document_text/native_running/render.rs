@@ -101,7 +101,9 @@ pub(crate) fn native_running_text(
         (if even { 2 } else { 1 }, "header", header_baseline),
         (if even { 6 } else { 5 }, "footer", footer_baseline),
     ] {
-        let slot = slots.iter().find(|slot| slot.slot_id() == id)?.clone();
+        let Some(slot) = slots.iter().find(|slot| slot.slot_id() == id).cloned() else {
+            continue;
+        };
         output.push(NativeRunningText {
             text: slot.text().to_string(),
             slot,

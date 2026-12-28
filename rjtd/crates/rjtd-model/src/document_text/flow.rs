@@ -267,6 +267,22 @@ impl DocumentTextFlowEvent {
     pub fn text(&self) -> &str {
         &self.text
     }
+    /// A grouping or annotation frame fragment surrounding inline ruby text.
+    /// Classification of the paired runs remains with the document model.
+    pub fn is_reading_frame(&self) -> bool {
+        match self.kind() {
+            DocumentTextFlowKind::Opaque => matches!(
+                self.raw_words(),
+                [1, 7, 0, 0, 3] | [1, 7, 0, 1, 0x82 | 0x882] | [5, 0, 1, 31]
+            ),
+            DocumentTextFlowKind::Control => self.code() == Some(28),
+            DocumentTextFlowKind::Record => {
+                self.raw_words() == [28, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 31]
+            }
+            DocumentTextFlowKind::SkippedInline => matches!(self.selector(), Some(0x82 | 0x882)),
+            _ => false,
+        }
+    }
     pub fn raw_words(&self) -> &[u16] {
         &self.raw_words
     }

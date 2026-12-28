@@ -116,6 +116,7 @@ pub(super) fn plan(
                 end: chars.end,
                 fullwidth,
                 indexed_top_mm100: Some(top),
+                compact_format: None,
             });
         }
     }

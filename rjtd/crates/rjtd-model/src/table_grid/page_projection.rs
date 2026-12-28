@@ -1,4 +1,5 @@
 use super::*;
+mod measured;
 use crate::*;
 
 /// SVG and the layer tree must agree on who paints a source span. Keep the
@@ -33,6 +34,17 @@ impl<'a> PageTableProjection<'a> {
             };
         }
         let document = &core.document;
+        if !writing_mode.is_vertical()
+            && form.is_none()
+            && shanai_lan.is_none()
+            && lines
+                .first()
+                .is_some_and(|line| line.indexed_top_mm100.is_some())
+            && document.compact_page_setup().is_some()
+            && let Some(projection) = measured::project(document, layout, lines)
+        {
+            return projection;
+        }
         let mut tables =
             native_control_table_text_projections(document, layout, page_number, writing_mode);
         let control_flow = native_control_flow_text_projection(

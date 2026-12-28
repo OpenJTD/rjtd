@@ -138,24 +138,36 @@ pub(crate) fn native_image_projection(
             return None;
         }
         font_family = Some(family);
+        let mut offset = 0;
         for (i, ch) in fragment.text.chars().enumerate() {
-            let unit = span.unit_start() + i;
+            let unit = span.unit_start() + offset;
+            let end = offset + ch.len_utf16();
             let width = measured
                 .get(&unit)
                 .copied()
                 .filter(|w| w.is_finite() && *w > 0.0 && *w <= font_size * 2.0)
-                .unwrap_or(font_size * if ch == ' ' { 1.0 / 3.0 } else { 0.55 });
+                .unwrap_or(
+                    font_size
+                        * if ch == ' ' {
+                            1.0 / 3.0
+                        } else if ch.is_ascii() {
+                            0.55
+                        } else {
+                            1.0
+                        },
+                );
             glyphs.push((
                 PageLayerTextFragment {
                     text: ch.to_string(),
                     paragraph_index: Some(0),
                     char_start: fragment.char_start + i,
                     char_end: fragment.char_start + i + 1,
-                    source_span: Some(span.subspan_by_units(i, i + 1)),
+                    source_span: Some(span.subspan_by_units(offset, end)),
                     ruby_annotation: None,
                 },
                 width,
             ));
+            offset = end;
         }
     }
     // Use the same 7/8 baseline estimate as other horizontal rows. The

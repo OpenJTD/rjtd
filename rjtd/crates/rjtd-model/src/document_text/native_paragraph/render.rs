@@ -7,6 +7,26 @@ pub(crate) fn native_paragraph_line_x(
     line: &PageTextLine,
 ) -> Option<f32> {
     line.native_line_mark_index?;
+    if let Some((format, em)) = line.compact_format {
+        let indent = if line.char_start() == 0 {
+            f32::from(format.first_mm100)
+        } else {
+            f32::from(format.continuing_mm100)
+        };
+        let inset = indent * 96. / 2540.;
+        let width = text_display_column_width(line.text()) as f32
+            * 0.5
+            * hundredth_millimeters_to_css_px(u32::from(em));
+        let extra = (layout.body_width_px() - inset - width).max(0.);
+        let x = layout.margin_left_px()
+            + inset
+            + match format.alignment {
+                JtdAlignment::Left => 0.,
+                JtdAlignment::Center => extra * 0.5,
+                JtdAlignment::Right => extra,
+            };
+        return (x >= 0. && x < layout.width_px() - layout.margin_right_px()).then_some(x);
+    }
     let attrs = native_paragraph_attrs_for_index(document, line.paragraph_index()?);
     let indent = if line.char_start() == 0 {
         attrs.first_mm100

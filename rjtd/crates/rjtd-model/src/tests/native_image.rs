@@ -322,3 +322,117 @@ fn wrapped_image_moves_only_glyphs_that_no_longer_fit_left_of_clearance() {
         assert!(runs[first_right].starts_with(&format!(" x=\"{right:.1}\"")));
     }
 }
+
+#[test]
+fn resizes_the_png_payload_but_preserves_its_frame_and_rejects_stale_data() {
+    let png = |width, height| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let img = image::RgbImage::from_fn(width, height, |_, _| image::Rgb([100, 255, 42]));
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    };
+    for mode in [
+        NativeImageMode::Inline,
+        NativeImageMode::Wrap,
+        NativeImageMode::Front,
+    ] {
+        let doc = image_document(mode, false, false);
+        let binding = &doc.image_frame_candidates()[0];
+        let expected = doc.object_stream_candidates()[binding.image_index()].image_payload_spans()
+            [binding.payload_index()]
+        .payload();
+        let replacement = png(2, 1);
+        let limit = 1024 * 1024;
+        let saved = doc
+            .prepare_original_png_replacement(expected, &replacement, limit)
+            .unwrap();
+        let after = parse_document(&saved).unwrap();
+        assert_eq!(after.image_frame_candidates(), doc.image_frame_candidates());
+        assert!(
+            after
+                .prepare_original_png_replacement(expected, &replacement, limit)
+                .is_err()
+        );
+        assert!(
+            doc.prepare_original_png_replacement(expected, &png(1, 2), limit)
+                .is_err()
+        );
+        assert!(
+            doc.prepare_original_png_replacement(expected, &replacement[..32], limit)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires controlled RJTD_SAVE_FIXTURES"]
+fn preserves_the_native_image_during_png_and_adjacent_unicode_edits() {
+    let root = std::path::PathBuf::from(std::env::var_os("RJTD_SAVE_FIXTURES").unwrap());
+    let expected = std::fs::read(root.join("red-blue-160x80.png")).unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let img = image::RgbImage::from_fn(160, 80, |x, y| {
+        image::Rgb([x as u8, y as u8, (x + y) as u8])
+    });
+    img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let replacement = bytes.into_inner();
+    assert_ne!(replacement.len(), expected.len());
+    let limit = 1024 * 1024;
+    for name in [
+        "image-inline",
+        "image-floating-wrap",
+        "image-floating-front",
+    ] {
+        let raw = std::fs::read(root.join(format!("{name}.jtd"))).unwrap();
+        let doc = parse_document(&raw).unwrap();
+        let saved = doc
+            .prepare_original_png_replacement(&expected, &replacement, limit)
+            .unwrap();
+        let after = parse_document(&saved).unwrap();
+        assert_eq!(doc.image_frame_candidates(), after.image_frame_candidates());
+        let start = after
+            .document_text_flow()
+            .unwrap()
+            .events()
+            .iter()
+            .find(|e| e.kind() == DocumentTextFlowKind::Text)
+            .unwrap()
+            .unit_start();
+        let overflowing = after.prepare_original_text_edits(
+            &[DocumentTextEdit {
+                unit_start: start,
+                expected: "",
+                replacement: &"長".repeat(257),
+            }],
+            limit,
+        );
+        assert!(matches!(
+            overflowing,
+            Err(rjtd_core::Error::Unsupported(
+                "text edit loses the original image frame association"
+            ))
+        ));
+        let text = after
+            .prepare_original_text_edits(
+                &[DocumentTextEdit {
+                    unit_start: start,
+                    expected: "",
+                    replacement: "文😀",
+                }],
+                limit,
+            )
+            .unwrap();
+        let core = DocumentCore::from_bytes(&text).unwrap();
+        assert_eq!(core.document().image_frame_candidates().len(), 1);
+        let svg = core.render_page_svg(0).unwrap();
+        assert!(
+            svg.contains("data:image/png") && svg.contains("文") && svg.contains("😀"),
+            "{name}"
+        );
+        let targets = core.page_text_advance_targets(0).unwrap();
+        assert!(
+            targets.contains(&(start + 1))
+                && !targets.contains(&(start + 2))
+                && targets.contains(&(start + 3))
+        );
+    }
+}

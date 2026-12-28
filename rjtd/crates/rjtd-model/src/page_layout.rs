@@ -1198,7 +1198,14 @@ pub(super) fn page_layer_projection_json(
                         * f64::from(slot.advance_px(size.px * character_style.font_scale()))
                         * 0.5;
                 } else {
-                    x += text_width_px(layout, &fragment.text) * font_scale;
+                    x += if line.compact_format.is_some() {
+                        text_display_column_width(&fragment.text) as f64
+                            * 0.5
+                            * f64::from(APP_FONT_SIZE_PX)
+                            * font_scale
+                    } else {
+                        text_width_px(layout, &fragment.text) * font_scale
+                    };
                 }
             }
             if !core.writing_mode.is_vertical() {

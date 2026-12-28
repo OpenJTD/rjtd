@@ -58,20 +58,24 @@ impl FootnoteBlock {
         page: usize,
         lines: &[PageTextLine],
     ) -> Option<Self> {
-        if page != 1 || core.page_count() != 1 || core.writing_mode.is_vertical() {
+        let measured = lines
+            .first()
+            .is_some_and(|line| line.compact_format.is_some());
+        if (!measured && (page != 1 || core.page_count() != 1)) || core.writing_mode.is_vertical() {
             return None;
         }
         let doc = core.document();
         let note = linked_footnote_text(doc)?;
-        if !doc.table_candidates().is_empty()
-            || !doc.object_frame_records().is_empty()
-            || !doc.object_stream_candidates().is_empty()
-            || !doc.page_marks().is_empty()
-            || doc.raw_streams().iter().any(|s| s.name() == "/LineMark")
-            || fallback_text_origin(layout, doc).is_some()
-            || core.page_box_text(layout, page).is_some()
-            || core.page_decoration(0).is_some()
-            || native_running_text(doc, layout, core.writing_mode, page).is_some()
+        if !measured
+            && (!doc.table_candidates().is_empty()
+                || !doc.object_frame_records().is_empty()
+                || !doc.object_stream_candidates().is_empty()
+                || !doc.page_marks().is_empty()
+                || doc.raw_streams().iter().any(|s| s.name() == "/LineMark")
+                || fallback_text_origin(layout, doc).is_some()
+                || core.page_box_text(layout, page).is_some()
+                || core.page_decoration(0).is_some()
+                || native_running_text(doc, layout, core.writing_mode, page).is_some())
         {
             return None;
         }
@@ -86,7 +90,7 @@ impl FootnoteBlock {
             return None;
         }
         let default_font = document_default_font_size_px(doc);
-        let font_size = default_font.unwrap_or(APP_FONT_SIZE_PX);
+        let font_size = default_font.unwrap_or(APP_FONT_SIZE_PX) * if measured { 0.72 } else { 1. };
         let line_height = APP_LINE_HEIGHT_PX.max(font_size * 1.6);
         if note
             .marker()
@@ -99,7 +103,11 @@ impl FootnoteBlock {
         let width = f64::from(layout.body_width_px()) / (1.1 * f64::from(font_size));
         let mut available =
             width - note.marker().chars().map(note_cells).sum::<f64>() - note_cells(' ');
-        let body_limit = layout.margin_top_px() + (lines.len() + 1) as f32 * line_height;
+        let body_limit = if measured {
+            lines.last()?.native_line_top(doc, layout, page)? + line_height
+        } else {
+            layout.margin_top_px() + (lines.len() + 1) as f32 * line_height
+        };
         let mut separator = layout.height_px() - layout.margin_bottom_px();
         let mut rows = Vec::new();
         let mut start = 0;
@@ -119,7 +127,11 @@ impl FootnoteBlock {
             for (index, line) in lines.iter().enumerate() {
                 let fragments = page_text_line_style_fragments(doc, line, Some(&resolver));
                 let size = text_line_font_size(Some(&resolver), &fragments, default_font);
-                let top = layout.margin_top_px() + index as f32 * line_height;
+                let top = if measured {
+                    line.native_line_top(doc, layout, page)?
+                } else {
+                    layout.margin_top_px() + index as f32 * line_height
+                };
                 if top + size * 1.6 + line_height > separator {
                     return None;
                 }

@@ -353,7 +353,7 @@ pub(crate) fn render_text_page_svg(
                     )
                 } else {
                     let width = measured.unwrap_or_else(|| {
-                        if fit.is_some() {
+                        if fit.is_some() || line.compact_format.is_some() {
                             return text_display_column_width(&fragment.text) as f32
                                 * font_size
                                 * 0.5;
@@ -372,7 +372,9 @@ pub(crate) fn render_text_page_svg(
                         native_rule_body_top_y(
                             document,
                             layout,
-                            line.recorded_slot.is_none() && table_projection.has_rule_layout(),
+                            line.recorded_slot.is_none()
+                                && line.compact_format.is_none()
+                                && table_projection.has_rule_layout(),
                             span,
                         )
                     })

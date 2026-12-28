@@ -1,6 +1,7 @@
 #[cfg(feature = "rendering")]
 mod render;
 mod source;
+pub(crate) use source::default_font_id;
 
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;
@@ -177,6 +178,6 @@ mod tests {
 }
 
 pub use source::{
-    SourceCharacterStyle as DocumentSourceCharacterStyleCandidate,
+    DocumentStyleRun, SourceCharacterStyle as DocumentSourceCharacterStyleCandidate,
     SourceFontSize as DocumentSourceFontSize,
 };

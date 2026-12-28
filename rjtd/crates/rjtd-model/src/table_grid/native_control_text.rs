@@ -63,6 +63,7 @@ pub(crate) struct NativeControlFlowTextSlot {
     pub(crate) raw_span_flags: [u16; 2],
     pub(crate) text_length_px: Option<f32>,
     pub(crate) word_justification_width_px: Option<f32>,
+    pub(crate) character_style: Option<(DocumentTextCharacterStyle, Option<String>)>,
 }
 
 pub(crate) fn native_control_table_text_projections(
@@ -233,6 +234,7 @@ pub(crate) fn native_control_flow_text_projection(
                 raw_span_flags: [header.raw_words[6], header.raw_words[7]],
                 text_length_px: None,
                 word_justification_width_px: None,
+                character_style: None,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -459,6 +461,7 @@ pub(crate) fn native_rule_flow_text_projection(
                     raw_span_flags: [words[6], words[7]],
                     text_length_px,
                     word_justification_width_px,
+                    character_style: None,
                 });
             }
             _ => {
@@ -647,7 +650,40 @@ fn push_native_control_flow_text_svg(
             slot.font_size.basis,
             slot.raw_span_flags[0], slot.raw_span_flags[1],
         ));
-        if let Some(width) = slot.text_length_px {
+        if let Some((style, fill)) = &slot.character_style {
+            let scale = slot.text_length_px.map(|width| {
+                let natural = measured_widths
+                    .get(&slot.source_span.unit_start())
+                    .copied()
+                    .unwrap_or_else(|| {
+                        text_display_column_width(&slot.text) as f32 * 0.5 * slot.font_size.px
+                    });
+                (width / natural.max(1.)).clamp(0.01, 1.)
+            });
+            if let Some(s) = scale {
+                svg.push_str(&format!(
+                    r#"<g transform="matrix({s:.6} 0 0 1 {:.6} 0)">"#,
+                    slot.x * (1. - s)
+                ));
+            }
+            push_svg_text_run(
+                svg,
+                "rjtd-text rjtd-native-control-flow-line",
+                slot.x,
+                slot.baseline_y + style.baseline_shift(slot.font_size.px),
+                font_family,
+                slot.font_size.px * style.font_scale(),
+                fill.as_deref()
+                    .unwrap_or_else(|| fallback_text_fill_color()),
+                &slot.text,
+                None,
+                Some(style),
+                None,
+            );
+            if scale.is_some() {
+                svg.push_str("</g>");
+            }
+        } else if let Some(width) = slot.text_length_px {
             svg.push_str(&format!("<text class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{:.3}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\" textLength=\"{width:.3}\" lengthAdjust=\"spacing\">{}</text>", slot.x, slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), escape_xml(&svg_visual_text(&slot.text))));
         } else if let Some(width) = slot.word_justification_width_px {
             let unit = slot.source_span.unit_start();
@@ -1451,6 +1487,7 @@ mod tests {
                 raw_span_flags: [3, 2],
                 text_length_px: Some(120.0),
                 word_justification_width_px: None,
+                character_style: None,
             }],
         };
         let mut svg = String::new();

@@ -257,3 +257,131 @@ fn indexed_rows_reject_incomplete_coverage_conflicting_pages_and_stale_text() {
     edited.blocks = Document::from_plain_text("changed").blocks;
     assert!(plan(&edited).is_none());
 }
+
+#[test]
+fn saved_indexed_text_resizes_two_independent_parts_in_original_coordinates() {
+    let units = "ABCDEF".encode_utf16().collect::<Vec<_>>();
+    let data = indexed(&units, 3);
+    let original = cfb_with_streams(&[("/DocumentText", &data)]);
+    let doc = parse_document(&original).unwrap();
+    let long = "長".repeat(200);
+    let saved = doc
+        .prepare_original_text_edits(
+            &[
+                DocumentTextEdit {
+                    unit_start: 10,
+                    expected: "A",
+                    replacement: &long,
+                },
+                DocumentTextEdit {
+                    unit_start: 138,
+                    expected: "DE",
+                    replacement: "短",
+                },
+            ],
+            65536,
+        )
+        .unwrap();
+    let reopened = parse_document(&saved).unwrap();
+    assert_eq!(reopened.plain_text(), format!("{long}BC短F\n"));
+    let restored = reopened
+        .prepare_original_text_edits(
+            &[
+                DocumentTextEdit {
+                    unit_start: 10,
+                    expected: &long,
+                    replacement: "A",
+                },
+                DocumentTextEdit {
+                    unit_start: 266,
+                    expected: "短",
+                    replacement: "DE",
+                },
+            ],
+            65536,
+        )
+        .unwrap();
+    assert_eq!(
+        rjtd_core::document_text::read_document_text_stream(&restored).unwrap(),
+        data
+    );
+    assert!(
+        doc.prepare_original_text_edits(
+            &[DocumentTextEdit {
+                unit_start: 12,
+                expected: "CD",
+                replacement: "!"
+            }],
+            65536
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn saving_long_indexed_text_excludes_the_positive_reset_from_the_rows() {
+    let units = vec![65; 60_000];
+    let mut rows = vec![(40, 0); 1500];
+    rows[0].1 = 3;
+    rows[1499].0 += 1;
+    let doc = fixture(&units, 20_000, &rows, 40, |_, _| {});
+    let limit = 2 * 1024 * 1024;
+    let changed = doc
+        .prepare_original_text_edits(
+            &[DocumentTextEdit {
+                unit_start: 10,
+                expected: "A",
+                replacement: "😀文",
+            }],
+            limit,
+        )
+        .unwrap();
+    let marks = rjtd_core::container::read_cfb_stream(&changed, "/LineMark").unwrap();
+    assert_eq!(&marks[18..20], &42_u16.to_be_bytes());
+    assert_eq!(
+        &marks[marks.len() - 4..marks.len() - 2],
+        &0xfffe_u16.wrapping_sub(60_002).to_be_bytes()
+    );
+    let next = parse_document(&changed).unwrap();
+    assert_eq!(next.plain_text(), format!("😀文{}\n", "A".repeat(59_999)));
+    let restored = next
+        .prepare_original_text_edits(
+            &[DocumentTextEdit {
+                unit_start: 10,
+                expected: "😀文",
+                replacement: "A",
+            }],
+            limit,
+        )
+        .unwrap();
+    for path in ["/DocumentText", "/LineMark", "/PageMark"] {
+        assert!(
+            rjtd_core::container::read_cfb_stream(&restored, path).unwrap()
+                == rjtd_core::container::read_cfb_stream(doc.source_containers()[0].bytes(), path)
+                    .unwrap()
+        );
+    }
+}
+
+#[test]
+fn saves_a_whole_body_in_logical_order_when_parts_are_stored_backwards() {
+    use rjtd_core::document_text::{read_document_text_payload, read_document_text_stream};
+    let mut data = indexed(&"東京\n京都".encode_utf16().collect::<Vec<_>>(), 3);
+    data[20..20 + 512].rotate_left(256);
+    let table = 20 + 3 * 256;
+    data[table + 44..table + 48].copy_from_slice(&1u32.to_be_bytes());
+    data[table + 68..table + 72].copy_from_slice(&0u32.to_be_bytes());
+    let original = cfb_with_streams(&[("/DocumentText", &data)]);
+    let source = read_document_text_payload(&original).unwrap();
+    assert!(!source.text_map().has_linear_source_order());
+    assert_eq!(source.text(), "東京\n京都");
+    let doc = parse_document(&original).unwrap();
+    assert_eq!(
+        doc.save_jtd_with_text(source.text(), 65536).unwrap(),
+        original
+    );
+    let next = "東京駅\n大阪と京都";
+    let saved = doc.save_jtd_with_text(next, 65536).unwrap();
+    assert_eq!(read_document_text_payload(&saved).unwrap().text(), next);
+    assert_eq!(read_document_text_stream(&original).unwrap(), data);
+}

@@ -120,25 +120,48 @@ pub(super) fn document_text_source_font_size(
     }
 }
 
+pub(crate) fn default_font_id(document: &Document) -> Option<u16> {
+    let payload = document_view_style_payload(document, 0x1006)?;
+    if !matches!(payload.len(), 20 | 21) || payload.get(..3) != Some(&[0x1f, 0, 0]) {
+        return None;
+    }
+    Some(u16::from_be_bytes([payload[5], payload[6]]))
+}
+
 pub(super) fn document_text_source_character_style<'a>(
     document: &'a Document,
     resolver: &DocumentTextStyleResolver,
     span: &TextSourceSpan,
+) -> SourceCharacterStyle<'a> {
+    resolved_characters(
+        document,
+        resolver,
+        span,
+        || default_font_id(document),
+        |id| {
+            let mut fonts = document
+                .fonts()
+                .iter()
+                .filter(|font| font.source_stream() == "/Font" && font.id() == id);
+            let font = fonts.next()?;
+            (fonts.next().is_none() && !font.name().trim().is_empty()).then_some(font.name())
+        },
+    )
+}
+
+fn resolved_characters<'a>(
+    document: &'a Document,
+    resolver: &DocumentTextStyleResolver,
+    span: &TextSourceSpan,
+    default_font: impl FnOnce() -> Option<u16>,
+    family: impl FnOnce(u16) -> Option<&'a str>,
 ) -> SourceCharacterStyle<'a> {
     let value = |property| {
         resolver.uniform_optional_value_in_range(span.unit_start(), span.unit_end(), property)
     };
     let flags = match value(20) {
         Some(Some(DocumentTextStyleTypedValue::U32(flags)))
-            if matches!(
-                flags,
-                0 | 0x8000_0000
-                    | 0x8400_0000
-                    | 0x9000_0000
-                    | 0x8000_0010
-                    | 0x8000_0c00
-                    | 0x8000_0400
-            ) =>
+            if rjtd_core::document_text::JtdFace::known_flags(flags) =>
         {
             Some(flags)
         }
@@ -146,43 +169,29 @@ pub(super) fn document_text_source_character_style<'a>(
     };
     let half_size = value(4) == Some(Some(DocumentTextStyleTypedValue::U8(50)))
         && value(5) == Some(Some(DocumentTextStyleTypedValue::U8(50)));
-    let script = match (flags, half_size) {
-        (Some(0x8000_0c00), true) => Some("super"),
-        (Some(0x8000_0400), true) => Some("sub"),
+    let script = match (flags.map(|v| v & 0xc00), half_size) {
+        (Some(0x0c00), true) => Some("super"),
+        (Some(0x0400), true) => Some("sub"),
         _ => None,
     };
-    let script_basis = if script.is_none() && flags == Some(0x8000_0000) {
+    let script_basis = if script.is_none()
+        && flags == Some(0x8000_0000)
+        && value(1) == Some(Some(DocumentTextStyleTypedValue::U16(1)))
+    {
         crate::linked_footnote_marker_script_basis(document, resolver, span)
     } else {
         None
     };
     let script = script.or(script_basis.map(|_| "super"));
-    let default_font = || {
-        let payload = document_view_style_payload(document, 0x1006)?;
-        if !matches!(payload.len(), 20 | 21) || payload.get(..3) != Some(&[0x1f, 0, 0]) {
-            return None;
-        }
-        Some(u16::from_be_bytes([payload[5], payload[6]]))
-    };
     let font_id = match value(3) {
         Some(Some(DocumentTextStyleTypedValue::U16(0xffff))) | Some(None) => default_font(),
         Some(Some(DocumentTextStyleTypedValue::U16(id))) if id < 0xfffd => Some(id),
         _ => None,
     };
-    let font = font_id.and_then(|id| {
-        let mut fonts = document
-            .fonts()
-            .iter()
-            .filter(|font| font.source_stream() == "/Font" && font.id() == id);
-        let font = fonts.next()?;
-        if fonts.next().is_some() || font.name().trim().is_empty() {
-            return None;
-        }
-        Some((id, font.name()))
-    });
+    let font = font_id.and_then(|id| Some((id, family(id)?)));
     SourceCharacterStyle {
         flags,
-        underline: flags == Some(0x8000_0010)
+        underline: flags.is_some_and(|f| f & 0x10 != 0)
             && value(13) == Some(Some(DocumentTextStyleTypedValue::U16(1))),
         script,
         script_basis,
@@ -236,6 +245,81 @@ fn document_text_style_resolver_for_span(
 }
 
 impl Document {
+    /// Resolved family names for named TextV.01 content in physical UTF-16
+    /// coordinates. Gaps are unresolved. Parse the style section only once
+    /// so a long paragraph can keep its interior font changes.
+    pub fn text_font_runs(&self) -> Vec<(std::ops::Range<usize>, &str)> {
+        use rjtd_core::document_text::{DocumentTextStyleEvent, parse_document_text_style_section};
+        let mut streams = self
+            .raw_streams()
+            .iter()
+            .filter(|s| s.name() == "/DocumentText");
+        let Some(stream) = streams.next() else {
+            return Vec::new();
+        };
+        let raw = stream.bytes();
+        if streams.next().is_some()
+            || !raw.starts_with(b"SsmgV.01")
+            || raw.get(20..28) != Some(b"TextV.01")
+        {
+            return Vec::new();
+        }
+        let section = parse_document_text_style_section(raw);
+        if section.truncated() {
+            return Vec::new();
+        }
+        let mut families = std::collections::BTreeMap::new();
+        for font in self
+            .fonts()
+            .iter()
+            .filter(|f| f.source_stream() == "/Font" && f.id() < 0xfffd)
+        {
+            families
+                .entry(font.id())
+                .and_modify(|v| *v = None)
+                .or_insert_with(|| (!font.name().trim().is_empty()).then_some(font.name()));
+        }
+        let default = default_font_id(self);
+        let mut current = default;
+        let mut runs = Vec::new();
+        let mut start = 16;
+        for event in section.events() {
+            let DocumentTextStyleEvent::PropertyChange(change) = event else {
+                continue;
+            };
+            for property in change.properties().iter().filter(|p| p.property_id() == 3) {
+                let id = match property.typed_value() {
+                    Some(DocumentTextStyleTypedValue::U16(0xffff)) => default,
+                    Some(DocumentTextStyleTypedValue::U16(id)) if id < 0xfffd => Some(id),
+                    _ => None,
+                };
+                if id == current {
+                    continue;
+                }
+                let end = change.source_span().unit_start();
+                if start < end
+                    && let Some(Some(family)) = current.and_then(|id| families.get(&id))
+                {
+                    runs.push((start..end, *family));
+                }
+                current = id;
+                start = end;
+            }
+        }
+        if let Some(last) = section.events().last() {
+            let end = match last {
+                DocumentTextStyleEvent::Run(r) => r.source_span().unit_end(),
+                DocumentTextStyleEvent::PropertyChange(c) => c.source_span().unit_end(),
+            };
+            if start < end
+                && let Some(Some(family)) = current.and_then(|id| families.get(&id))
+            {
+                runs.push((start..end, *family));
+            }
+        }
+        runs
+    }
+
     pub fn default_font_size_mm100_candidate(&self) -> Option<u16> {
         document_default_font_size_mm100(self)
     }
@@ -261,6 +345,12 @@ impl SourceCharacterStyle<'_> {
     pub fn flags(&self) -> Option<u32> {
         self.flags
     }
+    pub fn bold_candidate(&self) -> bool {
+        self.flags.is_some_and(|v| v & 0x0400_0000 != 0)
+    }
+    pub fn italic_candidate(&self) -> bool {
+        self.flags.is_some_and(|v| v & 0x1000_0000 != 0)
+    }
     pub fn underline_candidate(&self) -> bool {
         self.underline
     }
@@ -272,5 +362,64 @@ impl SourceCharacterStyle<'_> {
     }
     pub fn font(&self) -> Option<(u16, &str)> {
         self.font
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentStyleRun<'a> {
+    pub units: std::ops::Range<usize>,
+    pub style: SourceCharacterStyle<'a>,
+    pub size: Option<SourceFontSize>,
+    pub foreground_bgr: Option<u32>,
+}
+
+impl Document {
+    /// Source-backed changes in physical UTF-16 units. Never extrapolate
+    /// defaults across a gap in the style section.
+    pub fn text_style_runs(&self) -> Vec<DocumentStyleRun<'_>> {
+        let Some(resolver) = document_text_style_resolver(self).filter(|r| !r.truncated()) else {
+            return vec![];
+        };
+        let default = default_font_id(self);
+        let mut families = std::collections::BTreeMap::new();
+        for font in self
+            .fonts()
+            .iter()
+            .filter(|f| f.source_stream() == "/Font" && f.id() < 0xfffd)
+        {
+            families
+                .entry(font.id())
+                .and_modify(|v| *v = None)
+                .or_insert_with(|| (!font.name().trim().is_empty()).then_some(font.name()));
+        }
+        let mut runs: Vec<DocumentStyleRun<'_>> = Vec::new();
+        for units in resolver.source_ranges() {
+            let span = TextSourceSpan::new(units.start * 2, units.end * 2, units.start, units.end);
+            let style = resolved_characters(
+                self,
+                &resolver,
+                &span,
+                || default,
+                |id| families.get(&id).copied().flatten(),
+            );
+            let size = document_text_source_font_size(&resolver, &span);
+            let foreground_bgr = document_text_packed_bgr(&resolver, &span);
+            if let Some(last) = runs.last_mut()
+                && last.units.end == units.start
+                && last.style == style
+                && last.size == size
+                && last.foreground_bgr == foreground_bgr
+            {
+                last.units.end = units.end;
+            } else {
+                runs.push(DocumentStyleRun {
+                    units,
+                    style,
+                    size,
+                    foreground_bgr,
+                });
+            }
+        }
+        runs
     }
 }

@@ -99,6 +99,14 @@ budgets, and `VERSION` remain available in every configuration.
   `rjtd-wasm`. Construct it with `DocumentCore::from_document` or
   `DocumentCore::from_bytes` when page information, rendering, navigation, or
   editing fallbacks are needed.
+- `Document::save_jtd(max_bytes)` and `DocumentCore::save_jtd(max_bytes)`
+  serialize supported paragraph changes to a new in-memory file. Use
+  `Document::create_plain_jtd` for a minimal body, `save_jtd_with_text` for
+  complete source text or `prepare_original_text_edits` for literal UTF-16
+  ranges. Use `prepare_original_font_edits` to assign new or existing family
+  names and `text_font_runs` to inspect the resolved ranges after reopening.
+  The [JTD save guide](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/JTD-SAVE.md)
+  explains style and image operations, limits and native verification status.
 - `Document::prepare_original_ascii_replacement(span, expected, replacement, max_bytes)`
   prepares an experimental patch of the original source. It accepts only equal-length
   ASCII alphanumerics in one plain-text event of direct, uncompressed DocumentText.

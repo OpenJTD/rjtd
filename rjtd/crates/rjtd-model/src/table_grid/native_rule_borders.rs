@@ -275,7 +275,7 @@ pub(crate) fn native_rule_paint(
     Some(paint)
 }
 
-fn native_rule_border_segment(
+pub(super) fn native_rule_border_segment(
     resolver: &DocumentTextStyleResolver,
     source_unit: usize,
     property: u8,

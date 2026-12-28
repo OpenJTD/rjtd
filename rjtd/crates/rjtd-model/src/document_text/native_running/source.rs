@@ -1,5 +1,6 @@
 use crate::Document;
 use rjtd_core::header_stream::{HEADER_PATH, HeaderTextCandidate, parse_header_text_candidates};
+use rjtd_core::header_stream::{RUNNING_FORMAT, SLOT_FORMAT, SLOT_STYLE};
 use rjtd_core::style_stream::{
     DOCUMENT_VIEW_STYLES_PATH, PAGE_LAYOUT_STYLE_PATH, StyleStreamRecordLayout,
     parse_document_edit_style_sections, summarize_style_stream,
@@ -77,11 +78,12 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
         .iter()
         .map(HeaderTextCandidate::slot_id)
         .collect::<Vec<_>>();
-    let facing = match ids.as_slice() {
-        [0, 1, 5] => false,
-        [0, 1, 2, 5, 6] => true,
-        _ => return None,
-    };
+    if ids.first() != Some(&0)
+        || !ids.windows(2).all(|w| w[0] < w[1])
+        || !ids.iter().all(|id| matches!(id, 0 | 1 | 2 | 5 | 6))
+    {
+        return None;
+    }
     if slots[0].text() != "- ? -" {
         return None;
     }
@@ -113,9 +115,28 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
         let from = item.offset().checked_add(4)?;
         bytes.get(from..from.checked_add(item.payload_len())?)
     };
+    let facing = match record(0x3206)?.get(1)? {
+        0 => false,
+        3 => true,
+        _ => return None,
+    };
+    let partial = ids
+        != if facing {
+            &[0, 1, 2, 5, 6][..]
+        } else {
+            &[0, 1, 5][..]
+        };
+    if partial
+        && (ids.iter().any(|id| matches!(id, 2 | 6)) && !facing)
+        && document.compact_page_setup().is_none()
+    {
+        return None;
+    }
     let cover_off = match record(0x1011)? {
         [0, 0, 0x10, 0, 0] => false,
-        [2, 0, 0, 0, 1, 0, 0x10, 0, 0] if !facing => true,
+        [2, 0, 0, 0, 1, 0, 0x10, 0, 0] if !facing || document.compact_page_setup().is_some() => {
+            true
+        }
         _ => return None,
     };
     let mode = if facing { 3 } else { 0 };
@@ -145,11 +166,7 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
     if trailer.header() != &[0xff, 0xff, 0, 0]
         || !trailer.trailing_bytes().is_empty()
         || format.section_code() != 0x1001
-        || format.payload()
-            != [
-                0x20, 4, 0, 0x10, 0, 0, 0x44, 0xff, 0xfe, 0x80, 0, 0x30, 0x80, 0, 0x80, 0, 2, 0x80,
-                0, 0, 0xff, 0xff, 0, 0,
-            ]
+        || format.payload() != RUNNING_FORMAT
         || settings.section_code() != 0x1002
         || settings.payload().len() != 2026
         || settings.payload().get(..8) != Some(&[0, 3, 0, 8, 0, 0, 0, 1])
@@ -162,9 +179,7 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
         _ => return None,
     };
     for group in [0x31, 0x32, 0x33, 0x36, 0x37] {
-        if record(group * 256 + 4)? != [0, 0, 0x40, 0x80, 0, 0x30, 0x80, 0, 0x80, 0, 2, 0x80, 0, 0]
-            || record(group * 256 + 5)? != [0, 0, 0, 0, 0, 0, 0x40, 0, 0]
-        {
+        if record(group * 256 + 4)? != SLOT_FORMAT || record(group * 256 + 5)? != SLOT_STYLE {
             return None;
         }
         let p = record(group * 256 + 7)?;

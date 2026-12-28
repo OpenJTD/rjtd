@@ -41,9 +41,9 @@ impl DocumentCore {
         Ok(core)
     }
 
-    pub(crate) fn from_document_unpaginated(document: Document) -> Self {
-        let decoded_page_layout = page_layout_from_document(&document);
-        let hint = source_document_layout_hint(&document, decoded_page_layout);
+    fn source_page_settings(document: &Document) -> (PageLayout, WritingMode) {
+        let decoded_page_layout = page_layout_from_document(document);
+        let hint = source_document_layout_hint(document, decoded_page_layout);
         let mut page_layout = decoded_page_layout;
         let mut writing_mode = WritingMode::Horizontal;
         if let Some(hint) = hint {
@@ -58,7 +58,14 @@ impl DocumentCore {
             }
             writing_mode = hint.writing_mode;
         }
-        page_layout = page_layout_with_source_margins(&document, page_layout);
+        (
+            page_layout_with_source_margins(document, page_layout),
+            writing_mode,
+        )
+    }
+
+    pub(crate) fn from_document_unpaginated(document: Document) -> Self {
+        let (page_layout, writing_mode) = Self::source_page_settings(&document);
         Self {
             document,
             pages: Vec::new(),
@@ -79,6 +86,19 @@ impl DocumentCore {
             caret_char_offset: 0,
             clipboard_text: None,
         }
+    }
+
+    /// Experimentally serialize supported paragraph edits to a new in-memory
+    /// JTD. View settings do not affect output. Use a separate file until
+    /// native compatibility has been verified.
+    pub fn save_jtd(&self, max_output_bytes: usize) -> Result<Vec<u8>> {
+        let (layout, mode) = Self::source_page_settings(&self.document);
+        if mode != self.writing_mode || layout != self.page_layout {
+            return Err(rjtd_core::Error::Unsupported(
+                "saving changed JTD layout or writing mode",
+            ));
+        }
+        self.document.save_jtd(max_output_bytes)
     }
 
     pub fn document(&self) -> &Document {

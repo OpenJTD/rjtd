@@ -27,6 +27,7 @@ pub struct DocumentTextFieldCandidate {
     value_span: TextSourceSpan,
     value: String,
     argument: String,
+    cache_end: usize,
 }
 
 impl DocumentTextFieldCandidate {
@@ -38,6 +39,10 @@ impl DocumentTextFieldCandidate {
     }
     pub fn value_span(&self) -> &TextSourceSpan {
         &self.value_span
+    }
+    /// First source unit following the argument and any hyperlink tail.
+    pub fn cache_end_unit(&self) -> usize {
+        self.cache_end
     }
     pub fn cached_value(&self) -> &str {
         &self.value
@@ -145,6 +150,16 @@ impl Document {
                     value_span: native_visible_text_span(self, value.text(), value.source_span())?,
                     value: value.text().to_string(),
                     argument: argument.text().to_string(),
+                    cache_end: events
+                        .get(
+                            index
+                                + if kind == DocumentTextFieldKind::Hyperlink {
+                                    12
+                                } else {
+                                    8
+                                },
+                        )?
+                        .unit_end(),
                 })
             })
             .collect()
@@ -159,17 +174,13 @@ fn valid_page_cache(value: &str) -> bool {
 }
 
 fn valid_http_target(value: &str) -> bool {
-    value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .is_some_and(|rest| {
-            !rest
+    value.split_once("://").is_some_and(|(scheme, rest)| {
+        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            && rest
                 .split(['/', '?', '#'])
                 .next()
-                .unwrap_or_default()
-                .is_empty()
-        })
-        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+                .is_some_and(|host| !host.is_empty())
+    }) && !value.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 pub(crate) fn valid_print_date(value: &str) -> bool {

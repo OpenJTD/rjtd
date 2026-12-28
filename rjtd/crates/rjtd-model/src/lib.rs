@@ -45,6 +45,7 @@ mod embedded_press_source;
 mod embedded_press_title_art;
 mod fdm;
 mod json_export_helpers;
+mod jtd_save;
 mod marks;
 mod object_embedded_press_model;
 mod object_media;
@@ -82,7 +83,16 @@ use rendering::*;
 #[cfg(feature = "rendering")]
 pub use rendering::{PageLayout, PageTextLine};
 
+#[cfg(feature = "bitmap-images")]
+pub use jtd_save::JtdPicture;
+pub use jtd_save::{JtdFontEdit, JtdLineStart, JtdPageSetup, JtdRunningText, JtdStyleEdit};
 pub use parse::{parse_document, parse_document_with_budget, parse_document_with_limits};
+pub use rjtd_core::document_text::{
+    DocumentTextEdit, JtdAfterSpace, JtdAlignment, JtdCellSpec, JtdCharacterProperties,
+    JtdCharacterStyle, JtdColor, JtdControlEdit, JtdFace, JtdField, JtdFieldEdit, JtdLineSpacing,
+    JtdParagraphFormat, JtdReading, JtdRulePreset, JtdScript, JtdTableCellSource, JtdTablePaint,
+    JtdTableRowSource, JtdTableSource, JtdTableSpec,
+};
 pub use source_container::{SourceContainer, SourceContainerOrigin};
 pub use source_text_patch::PreparedSourceTextReplacement;
 
@@ -254,7 +264,46 @@ impl Document {
     pub fn from_document_text_payload(payload: &DocumentTextPayload) -> Self {
         let flow =
             DocumentTextFlow::from_map(payload.source_name(), payload.bytes(), payload.text_map());
-        Self::from_text_elements(payload.elements_with_source(), Some(flow))
+        let mut doc = Self::from_text_elements(payload.elements_with_source(), Some(flow));
+        // A complete, literal named body has no hidden separators. Preserve
+        // leading/trailing LF paragraphs so an edited final blank line can be
+        // reopened and edited again. Never infer paragraphs from control data.
+        let text = payload.text();
+        if !(text.is_empty() || text.starts_with('\n') || text.ends_with('\n'))
+            || payload.source_name() != rjtd_core::document_text::DOCUMENT_TEXT_PATH
+            || !payload.has_complete_named_body()
+        {
+            return doc;
+        }
+        if text.is_empty()
+            && payload
+                .text_map()
+                .content_span()
+                .is_some_and(|s| s.unit_start() == s.unit_end())
+            && doc.blocks.is_empty()
+        {
+            doc.blocks.push(Block::Paragraph(Paragraph::default()));
+        } else if let Some(span) = payload.text_map().content_span()
+            && let [entry] = payload.text_map().entries()
+            && entry.kind() == rjtd_core::document_text::DocumentTextMapKind::TextRun
+            && entry.unit_start() == span.unit_start()
+            && entry.unit_end() == span.unit_end()
+            && !text.contains('\r')
+        {
+            let leading = text.bytes().take_while(|&b| b == b'\n').count();
+            let trailing = if leading == text.len() {
+                1
+            } else {
+                text.bytes().rev().take_while(|&b| b == b'\n').count()
+            };
+            doc.blocks.splice(
+                0..0,
+                (0..leading).map(|_| Block::Paragraph(Paragraph::default())),
+            );
+            doc.blocks
+                .extend((0..trailing).map(|_| Block::Paragraph(Paragraph::default())));
+        }
+        doc
     }
 
     fn from_text_elements<'a>(
@@ -701,7 +750,9 @@ impl DocumentParser for IchitaroParser {
 #[cfg(test)]
 mod tests;
 
-pub use document_text_text_style::{DocumentSourceCharacterStyleCandidate, DocumentSourceFontSize};
+pub use document_text_text_style::{
+    DocumentSourceCharacterStyleCandidate, DocumentSourceFontSize, DocumentStyleRun,
+};
 
 #[cfg(feature = "rendering")]
 use rjtd_core::document_text::DocumentTextStyleResolver;

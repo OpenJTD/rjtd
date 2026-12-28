@@ -1,6 +1,7 @@
 use super::source::*;
 use crate::*;
 mod indexed;
+mod measured;
 
 /// Physical source lines retain paragraph/character addressing, not table rows.
 pub(crate) struct NativePageLinePlan {
@@ -11,6 +12,7 @@ pub(crate) struct NativePageLinePlan {
     end: usize,
     fullwidth: bool,
     indexed_top_mm100: Option<u32>,
+    compact_format: Option<(JtdParagraphFormat, u16)>,
 }
 
 impl PageTextLine {
@@ -55,6 +57,9 @@ pub(crate) fn native_page_line_plan(
             return None;
         }
         return indexed::plan(document, layout, flow);
+    }
+    if sections.is_none() && document.compact_page_setup().is_some() {
+        return measured::plan(document, flow);
     }
     let has_rules = flow
         .events()
@@ -208,6 +213,7 @@ pub(crate) fn native_page_line_plan(
             end: source.end,
             fullwidth,
             indexed_top_mm100: None,
+            compact_format: None,
         });
     }
     Some(plan)
@@ -299,6 +305,7 @@ pub(crate) fn native_pages_from_plan(
         let mut line = PageTextLine::new(text, entry.paragraph, entry.start, entry.end);
         line.native_line_mark_index = Some(entry.record);
         line.indexed_top_mm100 = entry.indexed_top_mm100;
+        line.compact_format = entry.compact_format;
         if entry.fullwidth && entry.paragraph.is_some() {
             line.fullwidth_row_continues =
                 Some(plan.get(index + 1).is_some_and(|next| {

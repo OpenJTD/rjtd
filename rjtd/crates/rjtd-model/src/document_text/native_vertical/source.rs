@@ -131,6 +131,11 @@ impl DocumentTatechuyokoCandidate {
     pub fn value_span(&self) -> &TextSourceSpan {
         &self.value_span
     }
+
+    /// First physical unit after both verified inline groups.
+    pub fn cache_end_unit(&self) -> usize {
+        self.end
+    }
 }
 
 impl Document {
