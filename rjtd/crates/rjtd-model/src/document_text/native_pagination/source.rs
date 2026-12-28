@@ -133,10 +133,10 @@ pub(super) fn source_char_range(
     source_char_range_by(units, runs, char_offset_at_utf16_unit)
 }
 
-pub(super) fn source_char_range_by(
+pub(super) fn source_char_range_by<'a>(
     units: std::ops::Range<usize>,
-    runs: &[NativeSourceTextRun<'_>],
-    char_offset: impl Fn(&str, usize) -> Option<usize>,
+    runs: &[NativeSourceTextRun<'a>],
+    mut char_offset: impl FnMut(&'a str, usize) -> Option<usize>,
 ) -> Option<(Option<usize>, std::ops::Range<usize>)> {
     let mut range: Option<(usize, usize, usize)> = None;
     let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= units.start);

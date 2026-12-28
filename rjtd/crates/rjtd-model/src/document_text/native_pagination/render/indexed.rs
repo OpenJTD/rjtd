@@ -1,8 +1,18 @@
-//! Saved 0915 rows address the concatenated QLST payloads. Their offsets
-//! exclude the per-part style data, padding, directory and terminal index.
+//! Saved 0915 rows address a named body or concatenated QLST payloads.
+//! Their offsets exclude style data, padding, directory and terminal index.
 use super::*;
 use rjtd_core::document_text::DocumentTextSourceSpan;
 use rjtd_core::layout_mark::line_mark::{BASE_UNIT, LineMarkDeltas};
+
+fn reset(units: usize) -> i16 {
+    (units as i16).wrapping_neg().wrapping_sub(2)
+}
+
+pub(super) fn has_positive_reset(flow: &DocumentTextFlow) -> bool {
+    let span = flow.source_span();
+    reset(span.unit_end() - span.unit_start()) > 0
+        && matches!(flow.events(), [e] if e.kind() == DocumentTextFlowKind::Text)
+}
 
 pub(super) fn plan(
     document: &Document,
@@ -21,20 +31,25 @@ pub(super) fn plan(
     {
         return None;
     }
-    let spans = ordered_qlst_spans(document_text_raw_stream(document)?)?;
+    let bytes = document_text_raw_stream(document)?;
+    let spans = if flow.source_span().unit_start() == BASE_UNIT {
+        let span = map_document_text(bytes).content_span()?;
+        if span.unit_start() != BASE_UNIT || span.unit_end() != flow.source_span().unit_end() {
+            return None;
+        }
+        vec![span]
+    } else {
+        ordered_qlst_spans(bytes)?
+    };
     let groups = payload_groups(flow, &spans)?;
     let runs = source_runs(document, !groups.is_empty())?;
     let mut rows = saved_rows(line, &spans, checked_visible_units(flow, &runs)?)?;
     let resolver = document_text_style_resolver(document)?;
     let font = document_default_font_size_px(document)?;
     let columns = (layout.body_width_px() / font).floor() as usize;
-    let mut fullwidth = !groups.is_empty()
-        || (document.blocks().len() == 1
-            && rows.len() > 1
-            && rows[..rows.len() - 1].iter().all(|r| r.delta() == columns));
+    let mut fullwidth = true;
     for (_, _, span, text) in &runs {
-        if !text.chars().all(|c| c.len_utf16() == 1)
-            || document_text_font_size(&resolver, span, Some(font))?.px != font
+        if document_text_font_size(&resolver, span, Some(font))?.px != font
             || document_text_character_style(document, &resolver, span)
                 .script
                 .is_some()
@@ -53,6 +68,7 @@ pub(super) fn plan(
     }
     // An inserted or removed empty paragraph leaves the visible runs
     // unchanged. Check the saved paragraph starts against the model too.
+    let mut offsets = sequential_offsets();
     let mut paragraph_count = 0;
     let mut plan = Vec::with_capacity(rows.len());
     for (page, entry) in mark.entries().iter().enumerate() {
@@ -86,10 +102,8 @@ pub(super) fn plan(
             {
                 return None;
             }
-            // Every admitted character uses exactly one UTF-16 unit. Avoid
-            // walking a long run from its start again for every saved row.
             let (paragraph, chars) =
-                source_char_range_by(row.unit_start..row.unit_end, &runs, |_, n| Some(n))?;
+                source_char_range_by(row.unit_start..row.unit_end, &runs, &mut offsets)?;
             let starts_paragraph = row.flag_word & 2 != 0;
             // A saved single LF can now have a matching empty model block.
             let paragraph = paragraph.or_else(|| {
@@ -120,7 +134,45 @@ pub(super) fn plan(
             });
         }
     }
+    // Full lines establish the grid. Retain the same pitch on the last,
+    // shorter line of each paragraph. Other wraps keep backend advances.
+    if groups.is_empty() && fullwidth {
+        let mut filled = false;
+        let grid = plan.iter().enumerate().all(|(i, row)| {
+            let width = row.end - row.start;
+            filled |= width == columns;
+            width == columns
+                || (width < columns
+                    && plan
+                        .get(i + 1)
+                        .is_none_or(|next| next.paragraph != row.paragraph))
+        });
+        if !filled || !grid {
+            for row in &mut plan {
+                row.fullwidth = false;
+            }
+        }
+    }
     (plan.len() == rows.len() && paragraph_count == document.blocks().len()).then_some(plan)
+}
+
+// Rows and physical runs are ordered. Advance through each run once even
+// when a single run spans many pages. An offset inside a pair is invalid.
+fn sequential_offsets<'a>() -> impl FnMut(&'a str, usize) -> Option<usize> {
+    let mut remaining = "".chars();
+    let (mut units, mut chars) = (0, 0);
+    move |text, target| {
+        if target == 0 {
+            remaining = text.chars();
+            units = 0;
+            chars = 0;
+        }
+        while units < target {
+            units += remaining.next()?.len_utf16();
+            chars += 1;
+        }
+        (units == target).then_some(chars)
+    }
 }
 
 fn checked_visible_units(
@@ -145,7 +197,7 @@ fn checked_visible_units(
     {
         return None;
     }
-    Some(visible.count())
+    Some(visible.map(char::len_utf16).sum())
 }
 
 fn verify_row_boundaries(
@@ -162,9 +214,9 @@ fn verify_row_boundaries(
         .filter(|e| e.kind() == DocumentTextFlowKind::Text)
         .flat_map(|e| {
             e.text()
-                .chars()
+                .encode_utf16()
                 .enumerate()
-                .filter_map(move |(i, c)| (c == '\n').then_some(e.unit_start() + i + 1))
+                .filter_map(move |(i, u)| (u == 10).then_some(e.unit_start() + i + 1))
         });
     let saved = rows
         .windows(2)
@@ -194,7 +246,7 @@ fn saved_rows(
     if read_be32_at(line, 6)? as usize != count + 1
         || read_be32_at(line, 10)? as usize != count + 1
         || read_be32_at(line, 14)? as usize != count
-        || deltas.record(count)? != ((visible_units as i16).wrapping_neg().wrapping_sub(2), 2)
+        || deltas.record(count)? != (reset(visible_units), 2)
     {
         return None;
     }
@@ -233,7 +285,7 @@ fn payload_groups<'a>(
                 && event
                     .text()
                     .chars()
-                    .all(|c| c == '\n' || native_rule_character_supported(c))
+                    .all(|c| c == '\n' || saved_body_character(c))
             {
                 body = &body[1..];
             } else {

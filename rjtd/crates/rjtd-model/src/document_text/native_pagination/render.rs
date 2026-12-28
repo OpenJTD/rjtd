@@ -61,10 +61,24 @@ pub(crate) fn native_page_line_plan(
     if sections.is_none() && document.compact_page_setup().is_some() {
         return measured::plan(document, flow);
     }
+    // A named TextV.01 body can reach the same 16-bit reset boundary as
+    // QLST. Use the checked 0915 plan only for a positive terminal reset.
+    if !writing_mode.is_vertical()
+        && sections.is_none()
+        && indexed::has_positive_reset(flow)
+        && let Some(plan) = indexed::plan(document, layout, flow)
+    {
+        return Some(plan);
+    }
     let has_rules = flow
         .events()
         .iter()
         .any(|event| native_rule_parent_offset(event).is_some());
+    let supported = if has_rules || writing_mode.is_vertical() {
+        native_rule_character_supported
+    } else {
+        saved_body_character
+    };
     let toc_scope = native_toc_source_scope(document);
     let fields = document.text_field_candidates();
     let tatechuyoko = document.tatechuyoko_candidates();
@@ -119,10 +133,7 @@ pub(crate) fn native_page_line_plan(
             continue;
         }
         if match event.kind() {
-            DocumentTextFlowKind::Text => event
-                .text()
-                .chars()
-                .any(|c| c != '\n' && !native_rule_character_supported(c)),
+            DocumentTextFlowKind::Text => event.text().chars().any(|c| c != '\n' && !supported(c)),
             DocumentTextFlowKind::Record => {
                 !(native_rule_parent_offset(event).is_some()
                     || native_rule_fixed_pitch(event).is_some()
@@ -219,9 +230,18 @@ pub(crate) fn native_page_line_plan(
     Some(plan)
 }
 
+// This is a saved horizontal text profile. Do not widen admission for
+// ruled cells, vertical text or arbitrary controls.
+fn saved_body_character(c: char) -> bool {
+    native_rule_character_supported(c) || matches!(c, '■' | '※' | '―' | '\u{20000}'..='\u{2a6df}')
+}
+
 fn fullwidth_text(text: &str) -> bool {
-    text.chars()
-        .all(|c| matches!(c as u32, 0x3041..=0x3096 | 0x30a1..=0x30fa | 0x3400..=0x9fff))
+    text.chars().all(|c| {
+        matches!(c as u32, 0x3000..=0x3002 | 0x3005..=0x3011 | 0x3014..=0x301b |
+            0x3041..=0x3096 | 0x309d..=0x309e | 0x30a1..=0x30fe | 0x3400..=0x9fff |
+            0xff01..=0xff60 | 0x20000..=0x2a6df | 0x25a0 | 0x203b | 0x2015)
+    })
 }
 
 /// Require each whole group to match one saved row and its current model base.
@@ -253,7 +273,7 @@ fn verify_fullwidth_rows(
         if interval.unit_start > group[0].unit_start()
             || interval.unit_end < group[8].unit_end()
             || base.text().is_empty()
-            || !native_rule_text_supported(base.text())
+            || !base.text().chars().all(saved_body_character)
             || r.base_text() != base.text()
             || r.annotation_text() != reading.text()
             || Some(r.annotation_selector()) != reading.selector()

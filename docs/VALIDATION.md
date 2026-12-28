@@ -112,6 +112,27 @@ NFKC normalization and whitespace removal. Ten differed in order alone.
 The two vertical pages excluded 62 rotated characters in total. Including
 rotations retained every character there, with different ordering.
 
+## Saved horizontal lines for mixed text (2026-12-29)
+
+The [issue 34 follow-up](https://github.com/OpenJTD/rjtd/issues/34#issuecomment-8122904261)
+reports early wraps and extra pages. The model tests in
+[`native_indexed.rs`](../rjtd/crates/rjtd-model/src/tests/native_indexed.rs)
+generate input streams in memory. They compare the model with the supplied
+rows, without using the reported documents or their native PDFs.
+
+- A 40,000-unit visible body with three grouped readings and symbols near
+  the end retains all 1,250 lines on 32 pages. Plain fullwidth paragraphs
+  use the estimated grid pitch only when continued rows fill the grid.
+- A named body of 32,767 units has 1,024 rows on 26 pages. The final
+  `7fff 0002` is excluded only after checking the counts, reset value,
+  source coverage, paragraph boundaries and page records.
+- A supplementary character occupies two UTF-16 units and one visible
+  position. Tests cover an LF after such a character and reject a line
+  boundary between its surrogate halves.
+
+These controls do not establish exact advances in Ichitaro. Glyph placement,
+unrecognized reading formats and fragmented groups still need native comparisons.
+
 ## Indexed pagination and wrapped ruby (2026-12-27)
 
 The originals reported in [#34](https://github.com/OpenJTD/rjtd/issues/34)
