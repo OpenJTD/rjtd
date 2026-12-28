@@ -1,5 +1,7 @@
 use crate::{DecompressionBudget, Error, ParseLimits, Result};
 
+pub(crate) mod encode;
+
 const LH5_METHOD: &[u8; 5] = b"-lh5-";
 const LH5_DICBIT: usize = 13;
 const LH5_DICSIZ: usize = 1 << LH5_DICBIT;

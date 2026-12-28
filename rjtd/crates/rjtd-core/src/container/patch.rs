@@ -71,55 +71,10 @@ pub fn patch_cfb_stream_by_id_with_limit(
         .checked_add(expected.len())
         .filter(|end| *end as u64 <= target.size)
         .ok_or_else(|| Error::InvalidData("CFB patch range exceeds stream".into()))?;
-    let root_chain = compound.stream_chain_at(StreamLocation::new(
-        "/",
-        compound.overview.root_size(),
-        compound.overview.root_start_sector(),
-        StreamStorage::Regular,
-        compound.mini_stream_cutoff,
-        compound.mini_stream.len(),
-        compound.mini_fat.len(),
-    ));
-    require_complete_chain(&root_chain)?;
-    let mut protected = compound
-        .overview
-        .fat_sector_ids()
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>();
-    protected.extend(compound.overview.directory_chain().sectors());
-    protected.extend(compound.overview.mini_fat_chain().sectors());
-    // FAT/DIFAT sectors identify themselves using reserved FAT markers.
-    protected.extend(
-        compound.fat.iter().enumerate().filter_map(|(id, next)| {
-            matches!(*next, 0xffff_fffc | 0xffff_fffd).then_some(id as u32)
-        }),
-    );
-    for sector in root_chain.sectors() {
-        if protected.contains(&sector.sector_id()) {
-            return Err(Error::InvalidData(
-                "CFB mini stream overlaps metadata".into(),
-            ));
-        }
-    }
-    protected.extend(root_chain.sectors().iter().map(|s| s.sector_id()));
-    let target_ranges = physical_stream_ranges(&compound, target, &root_chain, &protected)?;
-    let target_blocks = target_ranges
-        .iter()
-        .flat_map(|r| r.start / 64..r.end.div_ceil(64))
-        .collect::<HashSet<_>>();
-    for (id, entry) in compound.entries.iter().enumerate() {
-        if id == directory_id || entry.object_type != CfbObjectType::Stream {
-            continue;
-        }
-        for range in physical_stream_ranges(&compound, entry, &root_chain, &protected)? {
-            if (range.start / 64..range.end.div_ceil(64))
-                .any(|block| target_blocks.contains(&block))
-            {
-                return Err(Error::InvalidData("CFB streams share an allocation".into()));
-            }
-        }
-    }
+    let mut streams = validate_stream_ranges(&compound)?;
+    let target_ranges = streams
+        .remove(&directory_id)
+        .ok_or_else(|| Error::NotFound(format!("stream directory ID {directory_id}")))?;
     let mut logical = 0;
     let mut patched_ranges = Vec::new();
     let mut checked = 0;
@@ -157,14 +112,75 @@ pub fn patch_cfb_stream_by_id_with_limit(
     })
 }
 
+// Check every allocation once. A resize can reuse sectors from any stream,
+// so overlap between two otherwise untouched entries must also be rejected.
+pub(super) fn validate_stream_ranges(
+    compound: &LenientCfb,
+) -> Result<std::collections::HashMap<usize, Vec<Range<usize>>>> {
+    let root_chain = compound.stream_chain_at(StreamLocation::new(
+        "/",
+        compound.overview.root_size(),
+        compound.overview.root_start_sector(),
+        StreamStorage::Regular,
+        compound.mini_stream_cutoff,
+        compound.mini_stream.len(),
+        compound.mini_fat.len(),
+    ));
+    require_complete_chain(&root_chain)?;
+    let mut protected = compound
+        .overview
+        .fat_sector_ids()
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>();
+    protected.extend(compound.overview.directory_chain().sectors());
+    protected.extend(compound.overview.mini_fat_chain().sectors());
+    // FAT/DIFAT sectors identify themselves using reserved FAT markers.
+    protected.extend(
+        compound.fat.iter().enumerate().filter_map(|(id, next)| {
+            matches!(*next, 0xffff_fffc | 0xffff_fffd).then_some(id as u32)
+        }),
+    );
+    for sector in root_chain.sectors() {
+        if protected.contains(&sector.sector_id()) {
+            return Err(Error::InvalidData(
+                "CFB mini stream overlaps metadata".into(),
+            ));
+        }
+    }
+    protected.extend(root_chain.sectors().iter().map(|s| s.sector_id()));
+    let mut streams = std::collections::HashMap::new();
+    let mut used = vec![false; compound.data.len().div_ceil(64)];
+    for (id, entry) in compound.entries.iter().enumerate() {
+        if entry.object_type != CfbObjectType::Stream {
+            continue;
+        }
+        let ranges = physical_stream_ranges(compound, entry, &root_chain, &protected)?;
+        for range in &ranges {
+            for block in &mut used[range.start / 64..range.end.div_ceil(64)] {
+                if std::mem::replace(block, true) {
+                    return Err(Error::InvalidData("CFB streams share an allocation".into()));
+                }
+            }
+        }
+        streams.insert(id, ranges);
+    }
+    Ok(streams)
+}
+
 fn require_complete_chain(chain: &StreamSectorChain) -> Result<()> {
     if chain.status() != StreamChainStatus::Complete
         || chain.sectors().len() as u64
             != chain.location().size().div_ceil(chain.sector_size() as u64)
     {
-        return Err(Error::InvalidData(
-            "CFB patch requires complete, exactly sized sector chains".into(),
-        ));
+        return Err(Error::InvalidData(format!(
+            "CFB allocation mismatch for {} ({} bytes, {} sectors of {} bytes, {:?})",
+            chain.location().path(),
+            chain.location().size(),
+            chain.sectors().len(),
+            chain.sector_size(),
+            chain.status()
+        )));
     }
     Ok(())
 }

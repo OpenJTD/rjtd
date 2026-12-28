@@ -14,9 +14,21 @@ mod records;
 mod row_headers;
 mod scanner;
 mod segments;
+mod write;
 pub use segments::{
     document_text_qlst_spans, layout_box_text_spans, page_layout_style_offsets,
     text_layout_style_offsets,
+};
+pub use write::{
+    DocumentTextEdit, JtdAfterSpace, JtdAlignment, JtdCellSpec, JtdCharacterEdit,
+    JtdCharacterProperties, JtdCharacterStyle, JtdColor, JtdControlEdit, JtdFace, JtdField,
+    JtdFieldEdit, JtdLineSpacing, JtdParagraphFormat, JtdPictureMarker, JtdReading, JtdRulePreset,
+    JtdScript, JtdTableCellSource, JtdTablePaint, JtdTableRowSource, JtdTableSource, JtdTableSpec,
+    RewrittenDocumentText, bind_footnote_marker, create_document_text, create_footnote_streams,
+    create_table_document_text, read_table_paint, read_table_sources, restyle_document_text,
+    restyle_document_text_ranges, restyle_table_paint, rewrite_document_controls,
+    rewrite_document_text, rewrite_field_caches, rewrite_picture_markers,
+    rewrite_table_document_text,
 };
 mod style_runs;
 
@@ -447,6 +459,16 @@ impl PartialEq for DocumentTextPayload {
 impl Eq for DocumentTextPayload {}
 
 impl DocumentTextPayload {
+    /// A single, fully allocated named body, including its Ssmg directory.
+    /// A recovered text prefix cannot establish a final paragraph boundary.
+    pub fn has_complete_named_body(&self) -> bool {
+        has_named_text_segment(self.bytes())
+            && matches!(
+                segments::write::parts(self.bytes()),
+                Ok((segments::write::Storage::Named, _))
+            )
+    }
+
     fn primary(bytes: Vec<u8>) -> Result<Self> {
         let payload = Self::new(bytes, None);
         if payload.map.invalid_qlst_allocation() {

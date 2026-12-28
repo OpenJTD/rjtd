@@ -227,3 +227,110 @@ fn rejects_missing_duplicate_and_out_of_bounds_storage_before_marker_recovery() 
         assert!(DocumentTextPayload::primary(bad).is_err());
     }
 }
+
+#[test]
+fn rewriting_disjoint_literal_blocks_uses_physical_targets_and_keeps_local_styles() {
+    use crate::document_text::{DocumentTextEdit, rewrite_document_text};
+    let mut original = segmented(&[65; 130], &[66; 130]);
+    for at in [START + 260, START + 2 * BLOCK + 260] {
+        original[at..at + 6].copy_from_slice(&[0, 0, 0, 0, 130, 88]);
+    }
+    let limit = 65536;
+    for order in [
+        [0, 2, 1, 3],
+        [2, 0, 3, 1],
+        [3, 2, 1, 0],
+        [1, 0, 3, 2],
+        [2, 3, 0, 1],
+    ] {
+        let mut data = original.clone();
+        permute(&mut data, order);
+        let at = |i: usize| (START + order[i] * BLOCK) / 2;
+        let long = "大阪😀".repeat(40);
+        let mut edits = [
+            DocumentTextEdit {
+                unit_start: at(1),
+                expected: "AA",
+                replacement: &long,
+            },
+            DocumentTextEdit {
+                unit_start: at(2) + 1,
+                expected: "BBB",
+                replacement: "終",
+            },
+        ];
+        edits.sort_by_key(|e| e.unit_start);
+        let saved = rewrite_document_text(&data, &edits, limit)
+            .unwrap()
+            .into_bytes();
+        verify_views(
+            &saved,
+            &format!("{}{long}B終{}", "A".repeat(128), "B".repeat(126)),
+        );
+        let parts = qlst_parts(&saved).unwrap();
+        assert_eq!(parts.len(), 2);
+        for (s, end) in &parts {
+            let count = (s.unit_end() - s.unit_start()) as u32;
+            let mut expected = vec![0];
+            expected.extend(count.to_be_bytes());
+            expected.push(88);
+            assert_eq!(&saved[s.byte_end()..*end], expected);
+        }
+        let restored = rewrite_document_text(
+            &saved,
+            &[
+                DocumentTextEdit {
+                    unit_start: parts[0].0.unit_start() + 128,
+                    expected: &long,
+                    replacement: "AA",
+                },
+                DocumentTextEdit {
+                    unit_start: parts[1].0.unit_start() + 1,
+                    expected: "終",
+                    replacement: "BBB",
+                },
+            ],
+            limit,
+        )
+        .unwrap();
+        assert_eq!(restored.bytes(), original);
+        assert_eq!(
+            rewrite_document_text(&data, &[], limit).unwrap().bytes(),
+            data
+        );
+    }
+}
+
+#[test]
+fn refuses_ambiguous_fragmented_edits_and_non_text_frames() {
+    use crate::document_text::{DocumentTextEdit, rewrite_document_text};
+    let with_styles = |left: &[u16]| {
+        let mut data = segmented(left, &[66; 130]);
+        for at in [START + 260, START + 2 * BLOCK + 260] {
+            data[at..at + 6].copy_from_slice(&[0, 0, 0, 0, 130, 88]);
+        }
+        permute(&mut data, [0, 2, 1, 3]);
+        data
+    };
+    let data = with_styles(&[65; 130]);
+    for (unit_start, expected) in [(137, "AA"), (138, ""), (269, ""), (12, "B")] {
+        let edit = DocumentTextEdit {
+            unit_start,
+            expected,
+            replacement: "新",
+        };
+        assert!(
+            rewrite_document_text(&data, &[edit], 65536).is_err(),
+            "{unit_start}"
+        );
+    }
+    let mut opaque = vec![65; 130];
+    opaque[4..11].copy_from_slice(&[28, 32, 7, 7, 0, 32, 31]);
+    let data = with_styles(&opaque);
+    let edit = DocumentTextEdit {
+        unit_start: 10,
+        expected: "A",
+        replacement: "B",
+    };
+    assert!(rewrite_document_text(&data, &[edit], 65536).is_err());
+}

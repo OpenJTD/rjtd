@@ -3,6 +3,14 @@
 
 pub const HEADER_PATH: &str = "/Header";
 
+/// Sequential and extended view records for the bounded plain-slot profile.
+pub const SLOT_FORMAT: &[u8] = &[0, 0, 0x40, 0x80, 0, 0x30, 0x80, 0, 0x80, 0, 2, 0x80, 0, 0];
+pub const SLOT_STYLE: &[u8] = &[0, 0, 0, 0, 0, 0, 0x40, 0, 0];
+pub const RUNNING_FORMAT: &[u8] = &[
+    0x20, 4, 0, 0x10, 0, 0, 0x44, 0xff, 0xfe, 0x80, 0, 0x30, 0x80, 0, 0x80, 0, 2, 0x80, 0, 0, 0xff,
+    0xff, 0, 0,
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderTextCandidate {
     slot_id: u32,
@@ -155,6 +163,54 @@ fn read_slots(data: &[u8], panels: bool) -> Option<Vec<HeaderTextCandidate>> {
     Some(entries)
 }
 
+/// Encode the checked plain-text slot profile. Preserve role order and
+/// both the UTF-16 length and its matching style-run coverage.
+pub fn create_header_text_slots(values: &[(u32, &str)]) -> Option<Vec<u8>> {
+    let bytes = encode_slots(values)?;
+    let actual = parse_header_text_candidates(&bytes)?;
+    actual
+        .iter()
+        .map(|e| (e.slot_id(), e.text()))
+        .eq(values.iter().copied())
+        .then_some(bytes)
+}
+
+fn encode_slots(values: &[(u32, &str)]) -> Option<Vec<u8>> {
+    if !(1..=9).contains(&values.len())
+        || values
+            .iter()
+            .any(|(id, s)| *id > 8 || s.is_empty() || s.encode_utf16().take(118).count() > 117)
+    {
+        return None;
+    }
+    let mut bytes = vec![0; 16 + values.len() * 536 + 8];
+    bytes[..8].copy_from_slice(b"SsmgV.01");
+    bytes[8..12].copy_from_slice(&(values.len() as u32).to_be_bytes());
+    bytes[12..16].copy_from_slice(&256_u32.to_be_bytes());
+    bytes[16..20].copy_from_slice(&(values.len() as u32 * 2).to_be_bytes());
+    let table = 16 + values.len() * 512;
+    for (index, &(id, text)) in values.iter().enumerate() {
+        let slot = 16 + index * 512;
+        let words = text.encode_utf16().collect::<Vec<_>>();
+        bytes[slot + 4..slot + 12].copy_from_slice(b"TextV.01");
+        bytes[slot + 12..slot + 16].copy_from_slice(&(words.len() as u32).to_be_bytes());
+        for (i, word) in words.iter().enumerate() {
+            bytes[slot + 16 + i * 2..slot + 18 + i * 2].copy_from_slice(&word.to_be_bytes());
+        }
+        let end = slot + 16 + words.len() * 2;
+        bytes[end + 1..end + 5].copy_from_slice(&(words.len() as u32).to_be_bytes());
+        bytes[slot + 260..slot + 268].copy_from_slice(b"TCntV.01");
+        for (i, value) in [id, 0, 17 + words.len() as u32 * 2, 1, 1, index as u32 * 2]
+            .into_iter()
+            .enumerate()
+        {
+            let at = table + 4 + index * 24 + i * 4;
+            bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+        }
+    }
+    Some(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,32 +220,7 @@ mod tests {
     }
 
     fn slots(values: &[(u32, &str)]) -> Vec<u8> {
-        let mut bytes = vec![0; 16 + values.len() * 536 + 8];
-        bytes[..8].copy_from_slice(b"SsmgV.01");
-        bytes[8..12].copy_from_slice(&(values.len() as u32).to_be_bytes());
-        bytes[12..16].copy_from_slice(&256_u32.to_be_bytes());
-        bytes[16..20].copy_from_slice(&(values.len() as u32 * 2).to_be_bytes());
-        let table = 16 + values.len() * 512;
-        for (index, &(id, text)) in values.iter().enumerate() {
-            let slot = 16 + index * 512;
-            let words = text.encode_utf16().collect::<Vec<_>>();
-            bytes[slot + 4..slot + 12].copy_from_slice(b"TextV.01");
-            bytes[slot + 12..slot + 16].copy_from_slice(&(words.len() as u32).to_be_bytes());
-            for (i, word) in words.iter().enumerate() {
-                bytes[slot + 16 + i * 2..slot + 18 + i * 2].copy_from_slice(&word.to_be_bytes());
-            }
-            let end = slot + 16 + words.len() * 2;
-            bytes[end + 1..end + 5].copy_from_slice(&(words.len() as u32).to_be_bytes());
-            bytes[slot + 260..slot + 268].copy_from_slice(b"TCntV.01");
-            for (i, value) in [id, 0, 17 + words.len() as u32 * 2, 1, 1, index as u32 * 2]
-                .into_iter()
-                .enumerate()
-            {
-                let at = table + 4 + index * 24 + i * 4;
-                bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
-            }
-        }
-        bytes
+        encode_slots(values).unwrap()
     }
 
     #[test]
@@ -198,7 +229,9 @@ mod tests {
             String::from_utf16(&[28, 16, 13, 0, 0, 1, 5, 65535, 0, 13, 0, 16, 31]).unwrap();
         let left = format!("{prefix}A日😀");
         let right = format!("{prefix}　");
-        let header = slots(&[(0, "- ? -"), (1, &left), (2, &right)]);
+        let values = [(0, "- ? -"), (1, &left), (2, &right)];
+        assert!(create_header_text_slots(&values).is_none());
+        let header = slots(&values);
         assert!(parse_header_text_candidates(&header).is_none());
         let titles = panel_header_text_candidates(&header).unwrap();
         assert_eq!(titles[0].text(), "A日😀");
@@ -213,6 +246,10 @@ mod tests {
     #[test]
     fn reads_plain_slots_using_tail_ids_and_utf16_ranges() {
         let bytes = fixture();
+        assert_eq!(
+            create_header_text_slots(&[(0, "- ? -"), (1, "A日😀")]).unwrap(),
+            bytes
+        );
         let entries = parse_header_text_candidates(&bytes).unwrap();
         assert_eq!(entries[1].slot_id(), 1);
         assert_eq!(entries[1].text(), "A日😀");

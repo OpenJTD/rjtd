@@ -96,6 +96,11 @@ physical file ranges may change. The output-size bound excludes inspection
 overhead. It does not establish JTD edit semantics or native application support;
 use the model's restricted experimental source-text preparation API for that profile.
 
+`rewrite_cfb_streams_with_limit` accepts complete expected streams and
+can change their lengths. It checks stream identity and the logical bytes of
+other streams. Use the [model save APIs](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/JTD-SAVE.md)
+to coordinate text, line marks, compression and verification.
+
 Types and fields named `Unknown`, `Candidate`, `Diagnostic`, or otherwise
 marked as undecoded are evidence-preserving surfaces, not stable semantic
 claims. A `Candidate` is a hypothesis inferred from observed bytes, `Unknown`

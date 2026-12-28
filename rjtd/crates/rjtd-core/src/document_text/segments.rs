@@ -2,6 +2,8 @@
 //! Each extent excludes the local style tail and storage padding.
 use super::{DOCUMENT_TEXT_MAGIC, DocumentTextSourceSpan};
 
+pub(super) mod write;
+
 const BLOCK: usize = 256;
 const START: usize = 20;
 

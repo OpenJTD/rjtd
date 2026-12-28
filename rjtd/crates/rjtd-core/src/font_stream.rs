@@ -5,6 +5,9 @@ use crate::container::read_cfb_stream;
 use crate::document_text::COMPRESSED_DOCUMENT_PATH;
 use crate::{DecompressionBudget, Error, ParseLimits, Result};
 
+mod write;
+pub use write::register_font_names;
+
 pub const FONT_STREAM_PATH: &str = "/Font";
 
 const FONT_STREAM_MAGIC: &[u8; 8] = b"FontV.01";
@@ -258,6 +261,7 @@ fn looks_like_font_name(value: &str) -> bool {
 
 fn is_font_name_character(character: char) -> bool {
     character.is_ascii_graphic()
+        || character.is_alphanumeric()
         || character == ' '
         || matches!(
             character as u32,

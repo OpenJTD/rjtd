@@ -155,6 +155,15 @@ impl DocumentTextStyleResolver {
         }
     }
 
+    /// Covered UTF-16 ranges, in source order. Consecutive ranges may
+    /// carry identical states when an event is followed by a length run.
+    pub fn source_ranges(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        self.spans
+            .iter()
+            .filter(|s| s.source_unit_start < s.source_unit_end)
+            .map(|s| s.source_unit_start..s.source_unit_end)
+    }
+
     pub fn style_at_unit(&self, source_unit: usize) -> Option<DocumentTextResolvedStyle> {
         let end = self
             .spans

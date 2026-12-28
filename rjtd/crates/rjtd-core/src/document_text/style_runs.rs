@@ -1,6 +1,7 @@
 mod parser;
 mod resolver;
 mod types;
+pub(super) mod write;
 
 pub use parser::parse_document_text_style_section;
 pub use resolver::{DocumentTextResolvedStyle, DocumentTextStyleResolver};
