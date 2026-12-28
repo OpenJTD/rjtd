@@ -275,8 +275,11 @@ fn current_row(raw: &[u8]) -> Result<usize> {
     let w = raw
         .get(..2 * n)
         .ok_or_else(invalid)?
-        .chunks_exact(2)
-        .map(|p| u16::from_be_bytes([p[0], p[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes)
         .collect::<Vec<_>>();
     JtdParagraphFormat::from_record(&w)
         .ok_or(Error::Unsupported("unrecognized paragraph attributes"))?;

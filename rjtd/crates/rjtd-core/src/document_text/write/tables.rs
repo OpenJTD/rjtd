@@ -620,8 +620,11 @@ pub fn rewrite_table_document_text(
     let mut last = part.start;
     let valid_text = |range: Range<usize>, cell: bool| {
         let units = data[range.start * 2..range.end * 2]
-            .chunks_exact(2)
-            .map(|w| u16::from_be_bytes([w[0], w[1]]));
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes);
         char::decode_utf16(units).all(|c| {
             c.is_ok_and(|c| {
                 (!cell && matches!(c, '\n' | '\t'))
@@ -684,16 +687,21 @@ pub fn rewrite_table_document_text(
         let right = payload.get(2 * at.1..2 * b).ok_or_else(invalid_grid)?;
         if left != right {
             let mut first = left
-                .chunks_exact(2)
-                .zip(right.chunks_exact(2))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(right.as_chunks::<2>().0.iter())
                 .take_while(|(a, b)| a == b)
                 .count();
             while first > 0 && (!is_boundary(left, first) || !is_boundary(right, first)) {
                 first -= 1;
             }
             let mut tail = left[2 * first..]
-                .rchunks_exact(2)
-                .zip(right[2 * first..].rchunks_exact(2))
+                .as_rchunks::<2>()
+                .1
+                .iter()
+                .rev()
+                .zip(right[2 * first..].as_rchunks::<2>().1.iter().rev())
                 .take_while(|(a, b)| a == b)
                 .count();
             while tail > 0 && (!is_boundary(old, a - tail) || !is_boundary(&payload, b - tail)) {
@@ -737,8 +745,11 @@ pub(super) fn replace_row_header(
     let end = current.geometry + 19 + 4 * current.cells.len();
     fields.extend(
         data[(current.geometry + 4) * 2..(end - 6) * 2]
-            .chunks_exact(2)
-            .map(|b| u16::from_be_bytes([b[0], b[1]])),
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes),
     );
     Ok(controls::Piece {
         range: at..end,
