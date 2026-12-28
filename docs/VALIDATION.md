@@ -62,6 +62,21 @@ They are separate from CI and from the [hosted viewer](../openjtd.github.io/READ
 | Compare the text tab with the CLI | All 65 controlled documents matched. The viewer produced SVG for all 83 pages. In 33 table cases, the following text came after the cells. |
 | Compare page bounds with 0.0.3 | On 22 pages from 13 synthetic inputs, the number of text elements outside the page fell from 28 to zero. This checks page bounds only. |
 
+## Ruby groups at fallback line boundaries (2026-12-29)
+
+The [issue 35 comparison](https://github.com/OpenJTD/rjtd/issues/35#issuecomment-8122905773)
+reported that a two-character base starting in the last cell of a 40-cell
+line moved to the next line. The synthetic tests in
+[`native_plain_pitch.rs`](../rjtd/crates/rjtd-model/src/tests/native_plain_pitch.rs)
+cover that case, exact fits, a page transition, an explicit page break,
+adjacent readings and the line limit used before rendering. They also check
+the SVG and layer data for a reading drawn once at the original type size.
+
+These checks exercise fallback wrapping. A validated saved line plan takes
+precedence. When the base exceeds the available line width, the model still
+divides the reading proportionally. The reported documents were unavailable
+for comparison, and native behavior for oversized bases remains unverified.
+
 ## PDF page text and layout extraction (2026-12-27)
 
 The native exporter places each page's drawing commands in its content stream
