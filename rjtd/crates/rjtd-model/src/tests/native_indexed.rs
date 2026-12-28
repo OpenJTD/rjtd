@@ -511,3 +511,5 @@ fn indexed_symbols_and_ruby_keep_the_text_on_each_of_32_pages() {
         );
     }
 }
+
+mod shared;

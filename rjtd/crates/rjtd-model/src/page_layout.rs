@@ -1063,8 +1063,16 @@ pub(super) fn page_layer_projection_json(
             let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
                 text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
             });
-            let fullwidth_row = FullwidthRow::fit(line, layout, line_font_size, &fragments);
-            for mut fragment in fragments {
+            let metrics = SavedRowMetrics::fit(
+                &core.document,
+                line,
+                layout,
+                line_font_size,
+                &fragments,
+                style_resolver.as_ref(),
+                None,
+            );
+            for (i, mut fragment) in fragments.into_iter().enumerate() {
                 apply_print_date(&mut fragment, &fields, core.print_date.as_deref());
                 let field = fragment
                     .source_span
@@ -1129,7 +1137,7 @@ pub(super) fn page_layer_projection_json(
                 let font_scale = f64::from(
                     font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) / APP_FONT_SIZE_PX,
                 );
-                character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
+                character_style.saved_run = metrics.runs.get(i).copied();
                 let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
                 let native_body_top = line
                     .native_line_top(&core.document, layout, page_num as usize + 1)
@@ -1161,7 +1169,7 @@ pub(super) fn page_layer_projection_json(
                             .map(|top| f64::from(top + line_font_size))
                             .unwrap_or(styled_baseline)
                             + f64::from(character_style.baseline_shift(unscaled_font_size))
-                            - f64::from(fullwidth_row.map_or(0.0, |row| row.baseline_raise)),
+                            - f64::from(metrics.baseline_raise),
                     },
                     layout,
                     core.writing_mode,
@@ -1191,7 +1199,7 @@ pub(super) fn page_layer_projection_json(
                     );
                 } else if core.writing_mode.is_vertical() {
                     y += vertical_text_advance_px(&fragment.text) * font_scale;
-                } else if let Some(run) = character_style.fullwidth_row {
+                } else if let Some(run) = character_style.saved_run {
                     x += f64::from(run.advance);
                 } else if let Some((slot, size)) = line.recorded_slot.zip(fit) {
                     x += text_display_column_width(&fragment.text) as f64

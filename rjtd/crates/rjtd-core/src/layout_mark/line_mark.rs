@@ -6,6 +6,13 @@ pub const COUNT_OFFSET: usize = 8;
 pub const RECORD_BYTES: usize = 4;
 pub const BASE_UNIT: usize = 16;
 
+/// Observed 0915 terminal delta, modulo 2^16. The caller must establish
+/// which units the profile counts and verify the record and payload bounds.
+/// The sign alone cannot distinguish this value from a body row.
+pub fn terminal_reset(units: usize) -> i16 {
+    (units as i16).wrapping_neg().wrapping_sub(2)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineMarkInterval {
     pub record_index: usize,
@@ -106,6 +113,22 @@ impl<'a> LineMarkDeltas<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_wraps_across_both_signed_and_unsigned_boundaries() {
+        for (units, expected) in [
+            (0, -2),
+            (32766, i16::MIN),
+            (32767, i16::MAX),
+            (32768, 32766),
+            (65533, 1),
+            (65534, 0),
+            (65535, -1),
+            (65536, -2),
+        ] {
+            assert_eq!(terminal_reset(units), expected);
+        }
+    }
 
     #[test]
     fn short_header_requires_its_own_counts_and_limits() {

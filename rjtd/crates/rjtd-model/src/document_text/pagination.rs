@@ -3,7 +3,7 @@ use crate::*;
 
 // Conservative fallback advances in em. Latin glyphs in proportional
 // substitutes can occupy a full cell even though ASCII counts as one column.
-fn fallback_advance_em(c: char) -> f64 {
+pub(super) fn fallback_advance_em(c: char) -> f64 {
     match c {
         '\t' => APP_TAB_COLUMNS as f64,
         'W' | 'M' | 'w' | 'm' | '@' | '%' | '&' => 1.1,

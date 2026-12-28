@@ -244,13 +244,19 @@ fn ruby_reading(base: u16, after: &[u16]) -> Option<(u16, &[u16])> {
     else {
         return None;
     };
-    match (base, *selector) {
+    is_ruby_selector_pair(base, *selector).then_some((*selector, rest))
+}
+
+/// Observed matching inline selectors, including below-base readings.
+/// Framing, text validity and actual glyph placement are separate checks.
+pub fn is_ruby_selector_pair(base: u16, reading: u16) -> bool {
+    matches!(
+        (base, reading),
         (1, 0x0080 | 0x0880)
-        | (3, 0x0082 | 0x0882)
-        | (9, 0x0088 | 0x0888)
-        | (0x11, 0x0090 | 0x0890) => Some((*selector, rest)),
-        _ => None,
-    }
+            | (3, 0x0082 | 0x0882)
+            | (9, 0x0088 | 0x0888)
+            | (0x11, 0x0090 | 0x0890)
+    )
 }
 
 fn read_inline(units: &[u16], start: usize, in_text: bool) -> (DocumentTextElement, usize) {
