@@ -1,6 +1,8 @@
 # Experimental original-source text patches
 
-This page describes one experimental source patch. General editing and
+This page covers the fixed-size ASCII operation. The separate
+[variable-length writer](../JTD-SAVE.md) has different preservation guarantees.
+General editing and
 saving for use in Ichitaro remain unverified.
 
 ## Supported local operation

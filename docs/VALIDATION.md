@@ -4,6 +4,45 @@ This record describes the scope and limits of local checks and CI runs.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
 
+## Experimental JTD saving (2026-12-28)
+
+These are local results for the [development writer](../rjtd/docs/JTD-SAVE.md).
+The inputs were native files already held for testing. No private document,
+picture or generated copy is part of the test suite. **Ichitaro has not
+opened or re-saved the outputs.** Reopening in rjtd establishes only the
+behavior of these readers.
+
+| Check | Observation |
+| --- | --- |
+| 63 JTD files, one JTT and one JTTC | Inserted Japanese, Korean and a supplementary character at the first literal, saved, reopened and removed the insertion. All 65 restored every logical stream in the document container. For JTTC this comparison used the decompressed inner CFB. |
+| Previous macOS arm64 CLI from the 0.0.3 package | Read the edited text in all 65 copies. A separate pass appended text to the final literal in all 65 files, replaced one character in 62 and deleted one in 62. Three drawing samples had only line breaks. The CLI text and physical UTF-16 payloads matched the expected changes. |
+| Six additional older JTD files | Five accepted a three-unit insertion. In the sixth, one and six units worked but three would discard nonzero padding and were refused. Every accepted case restored the original DocumentText and LineMark bytes where present. |
+| Literal-only automatic page starts | Replaced 90 saved lines with three and with 125. Both restored the original LineMark bytes on reversal. The 170-line case exceeded the recorded page capacity and was rejected. No new page geometry was generated. |
+| Compression | The system libarchive reader unpacked the edited LH5 member. The previous CLI read the expected text from both the extracted inner CFB and the JTTC file. |
+| Existing structure | Checked selected ruby pairs, literal cell content, character properties and PNG changes in inline, wrap and front placement. Tests reject edits that lose the image association. Existing horizontal and vertical directions were retained. Changing direction also affected edit, view, line, page and paper streams in the native comparison pair. The direct page-setup test below covers only the selected view fields. |
+| Measured layout | On a controlled native document the explicit line plan changed 201 rows to two and then 350. The reopened page counts were six, one and eleven. The measurements came from the caller. |
+| Page setup and running text | Four native page setups retained trailing style groups during geometry and writing changes. Three running-text files and a plain control retained unrelated settings and the body during a header/footer change. |
+| Grids and notes | Seven controlled grids matched the checked row and cell shape. In the two multiline cases the reader reconstructed the continuation and distinguished fixed line pitch from inherited pitch. Applying each unchanged row format returned identical file bytes. A separate native body accepted grid insertion and removal while retaining unrelated logical streams. A single linked note accepted a longer value and restored its auxiliary stream on reversal. |
+| Field records | On one controlled document the generated hyperlink and page-number records matched their source ranges byte for byte. Removing and then restoring the page-number binding restored DocumentText. Removing a link with an unmapped hidden property was refused. No printing-date record was generated. |
+| Generated documents | Checked combined character properties, readings, a two-digit vertical group, explicit breaks, independent orientation, PNG and JPEG frames, vertical cell continuations, border paint and row positions. The writer rejects horizontal spans. See the [development record](../rjtd/docs/research/jtd-write-boundaries.md) for unverified mappings. |
+| Font references | Checked the FontV.01 record profile across 63 local JTD inputs. In the 65-file batch, all 62 files with a printable body literal reopened after applying a new family to the first printable character. Three had no such target. Three focused JTD cases also retained all original entries and restored the adjacent style. New synthetic files exercised missing font tables, supplementary characters, multiple ranges and duplicate-name reuse. In a separate local editor check, all 506 family references (502 installed and four bundled) survived a single 49,152-byte file. Font rendering in Ichitaro remains unverified. |
+| Synthetic data | Crossed the CFB mini-stream cutoff in both directions, reordered fragmented literal allocations, checked a 60,000-unit indexed body and rejected stale, overlapping, ambiguous, malformed and over-limit edits. |
+| Generated SDK | The local Node contract created, edited, saved and reopened a Unicode document. It also checked unchanged bytes for a native input. No hosted viewer deployment was involved. |
+
+On 2026-12-29 the focused model run passed all 39 save tests, including
+the controlled inputs. The 65-file reversal check above exercises the first
+literal in each document. It does not exercise every edit on every input.
+To repeat the run, set `RJTD_SAVE_FIXTURES` to the controlled input directory
+and run this command from the Rust workspace.
+
+```sh
+cargo test --offline --locked -p rjtd-model --lib jtd_save:: -- --include-ignored --test-threads=2
+```
+
+The [native application checks](../rjtd/docs/research/source-text-patching.md#native-gates-and-additional-documents)
+remain open for each operation. In particular, stream identity does not
+establish correct page breaks, preview caches or object placement.
+
 ## Development checks (2026-12-27)
 
 The [Rust Quality run](https://github.com/OpenJTD/rjtd/actions/runs/52117249692)

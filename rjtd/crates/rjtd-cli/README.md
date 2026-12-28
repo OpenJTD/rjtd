@@ -49,6 +49,17 @@ For the [development CLI](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/CLI
 run `cargo run --locked -p rjtd-cli -- cat document.jtd` from the `rjtd/`
 workspace. The examples above invoke the installed binary.
 
+## Saving copies on dev
+
+Build from the development workspace. Use
+`rjtd save-jtd source.jtd --text body.txt -o copy.jtd` with a UTF-8 file
+based on `rjtd cat`. Choose a new path and retain the original.
+The [save guide](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/JTD-SAVE.md)
+covers `--new`, exact `--replace` ranges and unverified native compatibility.
+For a named body, `--font 16 '東京' 'Hiragino Sans'` assigns a family to the
+verified literal beginning at UTF-16 unit 16. Repeat the option for disjoint
+ranges. Only names are saved. Keep font files on the viewing machine.
+
 ## Reading output on dev
 
 - `cat` preserves source line breaks and includes two-digit tatechuyoko

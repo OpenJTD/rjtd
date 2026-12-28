@@ -32,6 +32,11 @@ shares one WebAssembly initialization across file selections and ignores
 results from superseded reads. The viewer owns this behavior. Applications
 embedding the generated SDK manage their own loading and retry logic.
 
+The development SDK's `saveJtd()` returns a `Uint8Array` for supported edits
+or throws on unsupported changes. Keep the original and load the copy into
+a new `JtdDocument` to continue editing it. See the
+[experimental save guide](https://github.com/OpenJTD/rjtd/blob/dev/rjtd/docs/JTD-SAVE.md).
+
 ## What it provides
 
 - `JtdDocument` construction from JTD-family bytes.

@@ -121,6 +121,15 @@ impl JtdDocument {
     pub fn inject_external_image(&mut self, name: &str, bytes: &[u8], display_path: &str) -> u32 {
         self.core.inject_external_image(name, bytes, display_path)
     }
+    /// Return experimental JTD bytes. This neither saves a snapshot nor
+    /// overwrites the caller's input buffer.
+    #[wasm_bindgen(js_name = saveJtd)]
+    pub fn save_jtd(&self) -> Result<Vec<u8>, JsValue> {
+        self.core
+            .save_jtd(rjtd_core::ParseLimits::DEFAULT.max_input_bytes())
+            .map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = saveSnapshot)]
     pub fn save_snapshot(&mut self) -> u32 {
         self.core.save_snapshot()
@@ -177,4 +186,19 @@ fn blank_document() -> Document {
             rjtd_model::Paragraph::from_text(""),
         )],
     )
+}
+
+#[cfg(test)]
+#[test]
+fn saves_new_jtd_and_resizes_the_reopened_document() {
+    let mut original = JtdDocument::create_empty();
+    original.insert_text(0, 0, 0, "新しい文書").unwrap();
+    let data = original.save_jtd().unwrap();
+    let mut loaded = JtdDocument::from_bytes(&data).unwrap();
+    loaded.replace_text(0, 0, 0, 3, "긴 새 ").unwrap();
+    loaded.insert_text(0, 0, 0, "😀").unwrap();
+    let bytes = loaded.save_jtd().unwrap();
+    let next = JtdDocument::from_bytes(&bytes).unwrap();
+    assert_eq!(next.document().plain_text(), "😀긴 새 文書\n");
+    assert_eq!(original.save_jtd().unwrap(), data);
 }

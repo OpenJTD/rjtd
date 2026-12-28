@@ -18,7 +18,7 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 | --- | --- | --- | --- |
 | M1 | Container exploration | Observed JTD/JTT/JTTC CFB inventories and bounded malformed-FAT recovery | Not universal container or version coverage |
 | M2 | Text extraction | Named and embedded text, ruby base, observed LH5 inner document | General control/paragraph/style semantics remain incomplete |
-| M3 | Document model | Source flow/spans, immutable original CFB archives, retained raw/unknown evidence, source-only model and optional rendering/app facade | Structure-preserving editing/save/reopen unfinished; original archives do not serialize edits |
+| M3 | Document model | Source flow/spans, immutable original CFB archives, retained raw/unknown evidence, source-only model and optional rendering/app facade | Experimental [JTD copies](../rjtd/docs/JTD-SAVE.md) for supported edits. Native reopen remains unverified |
 | M4 | Exports | Text, Markdown, diagnostic JSON, basic HTML and native PDF | HTML is not full layout; PDF uses bounded source/fallback projections |
 | M5 | Format research | Shared RFCs in [OpenJTD/spec](https://github.com/OpenJTD/spec), with evidence and Rust behavior in the local research records | Claim-level evidence and independent review remain required |
 | M6 | WASM viewer | Browser-local selection/drop, page navigation, SVG and text | Not a full editor; runtime coverage and deployment availability are separate checks |
@@ -60,11 +60,22 @@ under an explicit payload limit. Clones and app snapshots share immutable source
 bytes. This load-time archive is separate from selective `raw_streams` used by
 existing interpretation/output; it does not encode subsequent model edits.
 
-An experimental source-patch API can substitute equal-length ASCII alphanumerics
-inside one original plain-text event of uncompressed DocumentText. Local CFB
-reparse and byte preservation are checked; native reopening, saved layout/cache
-regeneration and general edited saving remain unverified. It is separate from
-fallback app edits and is not exposed as the viewer's Save operation.
+The [experimental JTD writer](../rjtd/docs/JTD-SAVE.md) can resize literal
+Unicode ranges in named and indexed bodies, including verified disjoint
+literal allocations. It handles selected style runs, line marks and
+single-member LH5 wrappers. Rust clients can also write combined character
+styles, paragraph settings, ruby, paired vertical digits, a linked note,
+stored web-link and page-number labels, plain running text, single-section
+page geometry, bounded grids with vertical continuations and matched PNG
+or JPEG frames. The [development record](../rjtd/docs/research/jtd-write-boundaries.md)
+lists properties that cannot yet be created. A caller-supplied line plan can grow page and paper records.
+The CLI publishes new files only. The WebAssembly SDK returns bytes to
+its caller. The hosted viewer has no Save operation. General object edits,
+automatic native layout and native Ichitaro acceptance remain open.
+
+The equal-length ASCII patch API retains a narrower guarantee about the
+physical byte ranges that can change. Resizing preserves unrelated logical
+stream content but can change its physical allocation.
 
 `rjtd-core` provides low-level evidence. `rjtd-model` supports source-only
 parsing/inspection with `--no-default-features`; optional `rendering` provides

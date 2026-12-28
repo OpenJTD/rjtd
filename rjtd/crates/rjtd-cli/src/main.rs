@@ -88,6 +88,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
         Some("so-record-fields") => cli::object_stream::run_so_record_fields(args),
         Some("so-record-geometry") => cli::object_stream::run_so_record_geometry(args),
         Some("so-record-halves") => cli::object_stream::run_so_record_halves(args),
+        Some("save-jtd") => cli::save_jtd::run(args),
         Some("cat") => cli::text_token::run_cat(args),
         Some("text-tokens") => cli::text_token::run_text_tokens(args),
         Some("text-control-context") => cli::text_token::run_text_control_context(args),

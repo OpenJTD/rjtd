@@ -7,6 +7,23 @@ This file records user-visible changes to the OpenJTD Rust workspace.
 These changes are on `dev` after [`rjtd-v0.0.3`](https://github.com/OpenJTD/rjtd/tree/rjtd-v0.0.3).
 The workspace still uses package version `0.0.3`.
 
+### Experimental JTD copies
+
+- Save variable-length Unicode changes with `rjtd save-jtd`, the model's
+  `save_jtd` methods and the WebAssembly SDK's `saveJtd()`. Reopen copies
+  in rjtd and check unrelated logical streams. The original stays intact.
+- Save font family names with `save-jtd --font` and
+  `Document::prepare_original_font_edits`. Read the resolved ranges with
+  `Document::text_font_runs`. Existing font records retain their original bytes.
+- Use the Rust model for compound styles, paragraph formatting, ruby,
+  vertical digit pairs, one linked note, page setup and running text.
+  Preserve the saved labels of supported hyperlinks and page-number fields.
+- Create checked grids with vertical continuations, cell line breaks, fixed
+  row pitch and borders. Reject horizontal spans and manual row heights.
+  Add or resize PNG and JPEG frames and apply a caller-measured line and page
+  plan. See the
+  [save guide](docs/JTD-SAVE.md) for limits and native verification status.
+
 ### Reading and export
 
 - Use saved line and page breaks for supported horizontal QLST documents

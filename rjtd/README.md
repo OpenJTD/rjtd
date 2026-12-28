@@ -83,6 +83,10 @@ JS compatibility exports remain after consumer and generated-binding checks.
 See the [dated compatibility review](../docs/VALIDATION.md#wasm-naming-and-compatibility-review-2026-10-08).
 API count is not a JTD feature-completion criterion.
 
+The [JTD save guide](docs/JTD-SAVE.md) covers the development CLI, model and
+WebAssembly APIs. Save supported Unicode edits to a new file and keep the
+original until a native application has verified the result.
+
 Many advanced formatting, table/cell, object, header/footer, and note methods
 still return defaults, no-hit results, or no-op results. Some setting methods
 return success without persisting decoded JTD settings. These compatibility

@@ -139,14 +139,16 @@ rendering, and application boundaries.
 ## Project Status
 
 The development tree reads and renders [supported document profiles](docs/FEATURE-STATUS.md#changes-since-003)
-and allows basic body edits. Full layout fidelity and structure-preserving
-editing and saving remain open. See the [validation record](docs/VALIDATION.md)
-for the inputs tested and known differences.
+and can [save experimental JTD copies](rjtd/docs/JTD-SAVE.md) with
+variable-length Unicode edits. Keep your original. The copies reopen in
+rjtd. Native Ichitaro acceptance, full layout fidelity and general editing
+remain unverified. See the [validation record](docs/VALIDATION.md) for
+tested inputs and known differences.
 
 Interpretation/rendering separation is complete within the current model
 features. A [portable minimum interpretation set](rjtd-testdata/INTERPRETATION.md)
 now runs without private inputs. Next work expands native/version evidence,
-resolves remaining source rules, and builds structure-preserving editing/save.
+resolves remaining source rules, and verifies edited documents in Ichitaro.
 See the [roadmap](docs/ROADMAP.md).
 
 ## Contributing and Security

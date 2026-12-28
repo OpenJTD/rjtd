@@ -54,7 +54,9 @@ consumer review. Unknown format/editing research below remains open.
 
 - [x] Retain exact original CFB bytes, including unrecognized streams and directory relationships; expose bounded directory-ID stream recovery separately from selective interpretation streams.
 - [x] Add an experimental equal-length ASCII source patch with exact expected bytes, physical allocation checks, and local reparse/unknown-byte preservation tests.
-- [ ] Verify each structure-preserving edit through save/reopen with unknown data intact.
+- [x] Add [experimental variable-length JTD copies](rjtd/docs/JTD-SAVE.md) with local save/reopen and unrelated logical stream checks.
+- [x] Write and reopen bounded formatted bodies with measured pages, running text, grids and pictures through the Rust model.
+- [ ] Verify each supported edit in Ichitaro, including a second save, layout, caches and unknown content.
 - [ ] Review rich clipboard, selection, and hit-test support against established JTD semantics.
 - [x] Check the exact candidate and dependency versions in [release preflight](rjtd/RELEASING.md#version-aware-preflight).
 

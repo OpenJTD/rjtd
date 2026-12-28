@@ -33,6 +33,19 @@ try {
     assert.equal(document.exportHwp().length, 0);
     assert.equal(document.exportHwpx().length, 0);
     assert.equal(JSON.parse(document.exportHwpVerify()).ok, false);
+    document.insertText(0, 0, 0, '新しい文書');
+    const original = document.saveJtd();
+    assert(original instanceof Uint8Array);
+    const edited = new api.JtdDocument(original);
+    try {
+      assert.deepEqual(edited.saveJtd(), original);
+      edited.replaceText(0, 0, 0, 3, '긴 새 😀');
+      const saved = new api.JtdDocument(edited.saveJtd());
+      try {
+        assert.equal(saved.plainText(), '긴 새 😀文書\n');
+        assert.equal(document.plainText(), '新しい文書\n');
+      } finally { saved.free(); }
+    } finally { edited.free(); }
   } finally { document.free(); }
   assert.throws(() => new api.JtdDocument(new Uint8Array([0])), /.+/);
   if (process.argv[3]) {
@@ -42,8 +55,9 @@ try {
       assert(document instanceof api.HwpDocument);
       assert(document.pageCount() > 0);
       assert(document.plainText().length > 0);
+      assert.deepEqual(document.saveJtd(), new Uint8Array(bytes));
       for (let page = 0; page < document.pageCount(); page++) assert.match(document.renderPageSvg(page), /^<svg /);
     } finally { document.free(); }
   }
-  console.log('WASM SDK: canonical/legacy identity, viewer calls, errors and retained unsupported exports passed.');
+  console.log('WASM SDK: canonical/legacy identity, viewer calls, JTD save/reopen, errors and retained unsupported exports passed.');
 } finally { await rm(temporary, { recursive: true, force: true }); }

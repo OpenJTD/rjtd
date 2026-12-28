@@ -90,14 +90,15 @@ identified consumers and supported operations.
 
 The immutable load-time CFB archive now retains arbitrary unknown streams and
 directory relationships, including the decoded inner compressed container.
-Serializing supported edits into those structures and verifying save/reopen
-remain the next boundary; returning the original archive would discard edits.
+The [experimental writer](../rjtd/docs/JTD-SAVE.md) serializes selected
+changes to a separate copy. It checks original ranges and unrelated logical
+streams, then reopens the result locally. Keep the fixed-size patch operation
+for consumers that need a list of permitted physical byte changes.
 
-The first experimental operation now prepares an equal-length ASCII substitution
-in a direct original text span, retaining CFB allocation and unrelated bytes.
-Its local reparse checks do not complete the native edit/save/reopen gate. Expand
-the operation only after the [native evidence gates](../rjtd/docs/research/source-text-patching.md)
-establish cache/layout behavior and the additional structures needed for broader edits.
+Verify native acceptance, repair behavior and a second save in Ichitaro.
+Use the [native evidence gates](../rjtd/docs/research/source-text-patching.md)
+to test cache and layout changes before claiming interoperability. Expand
+other compression, control, section and page profiles against new evidence.
 
 **Complete per operation when:** edit/save/reopen checks preserve intended
 changes and unaffected source/unknown content. Returning success, changing a

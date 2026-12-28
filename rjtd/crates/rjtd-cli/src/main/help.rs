@@ -52,6 +52,11 @@ Usage:
   rjtd so-record-geometry <file.jtd>
   rjtd so-record-halves <file.jtd>
   rjtd cat <file.jtd>
+  rjtd save-jtd --new <body.txt> -o <new.jtd>
+  rjtd save-jtd <source.jtd> --font <unit> <expected> <family> -o <copy.jtd>
+  rjtd save-jtd <source.jtd> --text <body.txt> -o <copy.jtd>
+  rjtd save-jtd <source.jtd> --replace <unit> <expected> <replacement> -o <copy.jtd>
+      Experimental. Writes a new file only. Positions are original DocumentText UTF-16 units.
   rjtd text-tokens <file.jtd>
   rjtd text-control-context <file.jtd> [control-code]
   rjtd text-control-clusters <file.jtd> [control-code]
