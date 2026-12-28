@@ -215,7 +215,7 @@ fn checked_old(lines: &[u8], page: &[u8], paper: Option<&[u8]>, old_end: usize) 
         {
             return Err(invalid());
         }
-        for (i, e) in data[12..].chunks_exact(8).enumerate() {
+        for (i, e) in data[12..].as_chunks::<8>().0.iter().enumerate() {
             if e[..4] != (i as u32).to_be_bytes() || !matches!(&e[4..], [0, 1, 0, 0 | 16]) {
                 return Err(invalid());
             }
