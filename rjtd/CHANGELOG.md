@@ -38,6 +38,10 @@ The workspace still uses package version `0.0.3`.
 - Separate cells, rows and following prose in Markdown and HTML for
   unambiguous control tables. Escape Markdown syntax across style runs
   and include a uniquely linked footnote once in both formats.
+- Check named and indexed horizontal text with `rjtd saved-pagination`.
+  Keep saved rows across mixed character widths, supported size changes,
+  grouped readings and 16-bit terminal resets. The command reports a
+  summary or the first failed check without including document text.
 
 ### Rendering and viewer
 

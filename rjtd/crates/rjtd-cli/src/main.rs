@@ -201,6 +201,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
         Some("text-position-delta-scan") => cli::text_position::run_text_position_delta_scan(args),
         Some("page-layer-tree") => cli::render::run_page_layer_tree(args),
         Some("page-info") => cli::render::run_page_info(args),
+        Some("saved-pagination") => cli::render::run_saved_pagination(args),
         Some("document-info") => cli::render::run_document_info(args),
         Some("page-svg") => cli::render::run_page_svg(args),
         Some("export") => cli::render::run_export(args),

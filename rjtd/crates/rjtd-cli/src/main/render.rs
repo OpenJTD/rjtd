@@ -34,6 +34,15 @@ pub(crate) fn run_page_info(mut args: impl Iterator<Item = String>) -> Result<()
     )
 }
 
+pub(crate) fn run_saved_pagination(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let path = required_path(args.next(), "saved-pagination")?;
+    if args.next().is_some() {
+        return Err("usage: rjtd saved-pagination <file.jtd>".into());
+    }
+    let core = DocumentCore::from_bytes(&read_file(path)?).map_err(|e| e.to_string())?;
+    write_stdout_line(&core.saved_pagination_diagnostic())
+}
+
 pub(crate) fn run_document_info(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let path = required_path(args.next(), "document-info")?;
     let bytes = read_file(&path)?;
