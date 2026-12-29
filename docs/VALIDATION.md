@@ -127,6 +127,31 @@ NFKC normalization and whitespace removal. Ten differed in order alone.
 The two vertical pages excluded 62 rotated characters in total. Including
 rotations retained every character there, with different ordering.
 
+## Saved horizontal lines for mixed text (2026-12-29)
+
+The [issue 34 follow-up](https://github.com/OpenJTD/rjtd/issues/34#issuecomment-8122904261)
+reports early wraps and extra pages. Its 142 cases were unavailable. These
+checks use separate controls. The [row tests](../rjtd/crates/rjtd-model/src/tests/native_indexed.rs)
+and [shared cases](../rjtd/crates/rjtd-model/src/tests/native_indexed/shared.rs)
+generate their streams in memory.
+
+| Input | Result | Comparison |
+| --- | --- | --- |
+| Named body, 32,767 visible UTF-16 units | 1,024 rows on 26 pages. The final `7fff 0002` is a checked reset. | Supplied model rows and the earlier synthetic rjtd PDF. |
+| Ordered QLST, 40,000 units with three grouped readings and punctuation | 1,250 rows on 32 pages. | Supplied model rows and the earlier synthetic rjtd PDF. |
+| Both forms at 32,766–32,768 and 65,533–65,536 units with a reading and paragraph breaks | The first set has 1,024 rows on 26 pages and the second has 2,048 rows on 52 pages. The reset crosses both the sign change and zero. | Synthetic model and source-range assertions. |
+| Blank last row with its own page start | A trailing LF preserves the empty row on page two. Missing or inconsistent paragraph flags reject the plan. | Synthetic named and QLST bodies. |
+| Three [public controls](https://github.com/OpenJTD/corpus/tree/main/samples/native) | Body lengths 40/40/1, 39/40/2 and 37/38/6. All nine body lines and both readings matched. Maximum horizontal origin difference was 0.27 pt. | Ichitaro PDFs, excluding the footer. Baselines agreed to 0.1 pt. |
+| 63 local JTDs, one JTT and one JTTC | All 65 page counts agreed with the native PDFs. Plain text and per-page layer text stayed unchanged across 83 pages. | Text compared against `5c09f38`. This checks text and pagination only. |
+| Seven local files whose SVG or layer output changed | All 3,231 non-whitespace body characters matched in page order on nine pages. Maximum absolute origin differences fell from 18.44 to 12.86 pt horizontally and from 1.77 to 0.12 pt vertically. | PyMuPDF extraction between 38 and 753 pt from the top. Both `5c09f38` and the revised build were compared with the same Ichitaro PDFs. |
+
+The saved-row diagnostic reports why a candidate was accepted or rejected
+without printing text. The layout still estimates glyph advances. Unrecognized
+reading formats, fragmented groups and the reported originals need further
+native comparisons. The separate local save suite passed all 39 checks,
+including reopening edited copies with rjtd and restoring logical streams.
+Opening and resaving those copies in Ichitaro remains unverified.
+
 ## Indexed pagination and wrapped ruby (2026-12-27)
 
 The originals reported in [#34](https://github.com/OpenJTD/rjtd/issues/34)

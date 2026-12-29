@@ -490,23 +490,35 @@ a ruby pair and a supplementary character, then permute storage blocks.
 They verify logical text and physical byte ranges. The original private
 documents were unavailable for comparison.
 
-For [#34](https://github.com/OpenJTD/rjtd/issues/34), the renderer can use
-horizontal `0x0915` line marks with fixed84 pages and ordered QLST parts.
-It measures the saved intervals in concatenated payload units, then maps
-each boundary back to the physical data. A row ending exactly at a seam
-ends before the style tail. The following row starts in the next part.
-Source spans and style lookups keep their physical offsets.
+For [#34](https://github.com/OpenJTD/rjtd/issues/34), source inspection and
+rendering now share the `0x0915` row checks. A named `TextV.01` body has
+one span. For ordered QLST parts, saved intervals address concatenated
+payload units. An end at a seam precedes the style tail. The following
+start skips to the next payload. Source spans and style lookups keep
+physical offsets. A final opaque event can contain a ruby footer and
+padding together. Only the exact footer inside the payload is admitted.
 
-This candidate requires a uniform body size, supported text or complete
-grouped kana ruby, and matching text, row counts, page starts and pitch.
-The last row includes an implicit terminator. In the checked profile the
+The last row covers an implicit terminator. In the indexed controls the
 following record has flag 2 and a 16-bit value of `−(visible units + 2)`
 modulo 65,536, counting line feeds and excluding ruby readings and frames.
-It can look like another positive line length. The renderer checks this
-record and complete payload coverage before using the saved rows. Each
-line feed must match a saved paragraph boundary. An empty source line
-occupies a row. Unused page capacity does not. If the model has acquired
-an extra paragraph through editing, the renderer falls back to reflow.
+The record can look like a positive line length. Both storage forms check the
+declared counts, coverage and terminal flag. Indexed bodies require the
+exact reset. Three short named controls also exhibit other negative stops.
+Two 49-unit bodies end with `−2` and one 139-unit body ends with `−142`.
+Those remain admissible only while the visible length plus two still fits
+the magnitude of a negative signed 16-bit value. A zero or positive stop
+must match exactly. Writers keep their separate original-stream checks.
+
+Each line feed must match a saved paragraph boundary. An empty source line
+occupies a row. After a final line feed, a saved empty row has both
+physical boundaries at the payload end. The terminator contributes no
+text. A change to paragraph order, text or ruby binding can
+invalidate the plan. The renderer checks fixed84 page ranges against row
+flags, pitch and body height. Stored capacity can extend beyond the last
+header index. Every entry that owns text must be within that index.
+The source-only range API preserves the named body's historical final
+offset including its implicit terminator. Indexed ranges end at the
+physical payload. Neither form assigns text to an implicit terminator.
 
 The [#30 report](https://github.com/OpenJTD/rjtd/pull/30) describes QLST
 storage in long documents saved by Ichitaro 2026. An index of up to 30
@@ -923,19 +935,35 @@ For fullwidth kana fitting the measured base width, the renderer distributes
 the remaining width between cells, with half a gap at either edge. It retains
 `data-group-ruby-candidate` and decoded-false geometry.
 
-For horizontal fullwidth text with a uniform base size, a complete fixed84
-page plan and `0x0915` line marks, every group must fit in one saved line
-interval. The plain control requires one text event or a single paragraph
-across checked QLST parts, with at least two lines.
-Every nonfinal row must fill the calculated number of cells. The renderer
-estimates a cell from the body width and the number of whole default ems
-that fit. A group reserves the larger of the base cell count and half the
-reading count. On a continued line, spare width is shared between groups
-and ordinary characters. SVG specifies each glyph origin to keep pair
-kerning from shifting later cells. Layer positions use the same advances.
-The estimated body baseline is 7/8 em below the row top. Line pitch and
-page ownership still come from the source marks. These positions remain
-rendering candidates with `geometryDecoded:false`.
+Saved horizontal rows require each group to fit a single physical row
+and payload. The scanner and row checker share the known selector pairs
+`1/80`, `3/82`, `9/88` and `11/90` (hex), including the lower reading
+variants with bit `0800`. The framed kana check includes the prolonged
+sound mark. The SVG renderer keeps the side and alignment for these pairs
+and limits distributed reading spacing to the controlled `0082` selector.
+Alternative selector combinations with this framing have synthetic coverage.
+
+Row membership is independent of estimated advances. Each row can use a
+different uniform font size. A mixed-size row uses individual advances and
+allows space for its largest size. The default size sets the minimum pitch
+contribution. Uncovered font ranges, split surrogate pairs and incompatible
+sizes inside a single ruby base reject the candidate.
+
+For equal-cell painting the renderer divides the body width by the number
+of whole ems that fit. Only eligible fullwidth text can establish a grid
+for adjacent rows. A full continued row supports that pitch. Consecutive
+continued rows of the same measure can also distribute one spare cell.
+An isolated short line supplies no such evidence. A grouped reading reserves
+the larger of the base width and half-size reading width. On a continued
+grid line, spare width is shared between groups and ordinary characters.
+
+Mixed rows use estimated advances in SVG and the layer tree. PDF export
+can replace base estimates with measured glyph widths. A wider reading
+reserves space around the base. When advances exceed the body width the
+candidate scales the row horizontally, including the reading. The baseline
+estimate of 7/8 em below the row top applies to both kinds of row.
+These layout estimates remain `geometryDecoded:false`. Exact glyph positions,
+line justification and native tracking remain open.
 
 The [OpenJTD corpus](https://github.com/OpenJTD/corpus/tree/main/samples/native)
 provides three JTD and Ichitaro PDF pairs. Counting body characters per

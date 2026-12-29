@@ -288,9 +288,16 @@ pub(crate) fn render_text_page_svg(
             let line_font_size = fit.map(|font| font.px).unwrap_or_else(|| {
                 text_line_font_size(style_resolver.as_ref(), &fragments, default_font_size)
             });
-            let fullwidth_row = FullwidthRow::fit(line, layout, line_font_size, &fragments);
-            let baseline_raise = fullwidth_row.map_or(0.0, |row| row.baseline_raise);
-            for mut fragment in fragments {
+            let metrics = SavedRowMetrics::fit(
+                document,
+                line,
+                layout,
+                line_font_size,
+                &fragments,
+                style_resolver.as_ref(),
+                Some(measured_widths),
+            );
+            for (i, mut fragment) in fragments.into_iter().enumerate() {
                 apply_print_date(&mut fragment, &fields, print_date);
                 let field = fragment
                     .source_span
@@ -336,8 +343,8 @@ pub(crate) fn render_text_page_svg(
                 // The PDF pass measures glyphs in the text node's local
                 // coordinates, before its enclosing scale. Fit those glyphs
                 // into the grid rather than moving the following run.
-                character_style.fullwidth_row = fullwidth_row.map(|row| row.run(&fragment));
-                let (width, scale) = if let Some(run) = character_style.fullwidth_row {
+                character_style.saved_run = metrics.runs.get(i).copied();
+                let (width, scale) = if let Some(run) = character_style.saved_run {
                     (run.width, 1.0)
                 } else if let Some(slot) = line.recorded_slot.filter(|s| s.has_grid_advance()) {
                     let ems = text_display_column_width(&fragment.text) as f32 * 0.5;
@@ -388,14 +395,17 @@ pub(crate) fn render_text_page_svg(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
+                if let Some(run) = character_style.saved_run.filter(|run| run.scale < 1.0) {
+                    svg.push_str(&format!(r#"<g transform="matrix({:.6} 0 0 1 {:.6} 0)" data-saved-width-candidate="true" data-geometry-decoded="false">"#,run.scale, x * (1.0 - run.scale)));
+                }
                 if scale != 1.0 {
                     svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-grid-scale-candidate="true">"#, x * (1.0 - scale)));
                 }
                 push_svg_text_run(
                     &mut svg,
                     "rjtd-text",
-                    x + character_style.fullwidth_row.map_or(0.0, |r| r.inset),
-                    baseline - baseline_raise,
+                    x + character_style.saved_run.map_or(0.0, |r| r.inset),
+                    baseline - metrics.baseline_raise,
                     run_font_family,
                     font_size,
                     fill_color,
@@ -415,7 +425,7 @@ pub(crate) fn render_text_page_svg(
                             baseline + font_size * 0.58
                         } else {
                             source_font_size.map_or(y - APP_FONT_SIZE_PX * 0.75, |size| {
-                                baseline - size.px - baseline_raise * 0.5
+                                baseline - size.px - metrics.baseline_raise * 0.5
                             })
                         },
                         &font_family,
@@ -428,7 +438,7 @@ pub(crate) fn render_text_page_svg(
                                     .source_span
                                     .as_ref()
                                     .filter(|span| {
-                                        fullwidth_row.is_some()
+                                        character_style.saved_run.is_some()
                                             || source_group_ruby_candidate(
                                                 document,
                                                 span,
@@ -441,7 +451,10 @@ pub(crate) fn render_text_page_svg(
                         width,
                     );
                 }
-                x += character_style.fullwidth_row.map_or(width, |r| r.advance);
+                if character_style.saved_run.is_some_and(|run| run.scale < 1.0) {
+                    svg.push_str("</g>");
+                }
+                x += character_style.saved_run.map_or(width, |r| r.advance);
             }
             fallback_visual_line_index += 1;
         }
@@ -635,12 +648,12 @@ pub(crate) fn push_svg_text_run(
     }
     // Explicit origins prevent a backend's pair kerning from shifting
     // later cells away from the same positions returned by the layer API.
-    let origins = if let Some(run) = character_style.and_then(|s| s.fullwidth_row) {
+    let origins = if let Some(pitch) = character_style.and_then(|s| s.saved_run?.pitch) {
         style_attrs
             .push_str(" data-fullwidth-row-candidate=\"true\" data-geometry-decoded=\"false\"");
         text.chars()
             .enumerate()
-            .map(|(i, _)| format!("{:.3}", x + i as f32 * run.pitch))
+            .map(|(i, _)| format!("{:.3}", x + i as f32 * pitch))
             .collect::<Vec<_>>()
             .join(" ")
     } else {
@@ -677,6 +690,7 @@ pub(crate) fn push_svg_ruby_annotation(
     let font = source_metrics.map_or(APP_FONT_SIZE_PX * 0.55, |(font, _)| font * 0.5);
     let count = annotation.text.chars().count() as f32;
     let group = source_metrics
+        .filter(|_| annotation.selector == 0x82)
         .and_then(|(_, width)| width)
         .filter(|width| *width >= count * font)
         .map(|width| {

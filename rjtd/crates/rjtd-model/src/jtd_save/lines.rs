@@ -5,7 +5,7 @@ use super::*;
 use rjtd_core::document_text::map_document_text;
 use rjtd_core::layout_mark::{
     PageMarkFamily,
-    line_mark::{BASE_UNIT, LineMarkDeltas},
+    line_mark::{BASE_UNIT, LineMarkDeltas, terminal_reset},
     parse_page_mark,
 };
 
@@ -144,9 +144,7 @@ fn make_lines(body: &[u8], rows: &[JtdLineStart]) -> Result<(Vec<u8>, Vec<usize>
     if !required.is_empty() || pages.len() > 1024 {
         return Err(invalid());
     }
-    let reset = (end.wrapping_sub(BASE_UNIT) as i16)
-        .wrapping_neg()
-        .wrapping_sub(2);
+    let reset = terminal_reset(end.checked_sub(BASE_UNIT).ok_or_else(invalid)?);
     lines.extend(reset.to_be_bytes());
     lines.extend(2u16.to_be_bytes());
     let check = LineMarkDeltas::new(&lines);

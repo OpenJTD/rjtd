@@ -84,7 +84,7 @@ pub(crate) fn push_page_layer_text_run_json(
             f64::from(font_size),
             column.advance(&fragment.text, font_size),
         )
-    } else if let Some(run) = character_style.fullwidth_row {
+    } else if let Some(run) = character_style.saved_run {
         (
             f64::from(run.advance),
             f64::from(APP_LINE_HEIGHT_PX.max(font_size)),
@@ -167,11 +167,8 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if let Some(run) = character_style.fullwidth_row {
-        (0..fragment.char_end - fragment.char_start)
-            .map(|i| f64::from(run.inset + i as f32 * run.pitch))
-            .chain(std::iter::once(width))
-            .collect()
+    let positions = if let Some(run) = character_style.saved_run {
+        run.positions(&fragment.text, font_size)
     } else if recorded_slot.is_some() || line.recorded_column.is_some() {
         recorded_text_positions(&fragment.text, advance)
     } else {

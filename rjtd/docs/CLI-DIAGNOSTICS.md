@@ -38,6 +38,30 @@ cargo run --locked -p rjtd-cli -- page-svg document.jtd 0 > page-1.svg
 cargo run --locked -p rjtd-cli -- page-layer-tree document.jtd 0 > page-1.json
 ```
 
+### Checking saved line and page breaks
+
+```sh
+cargo run --locked -p rjtd-cli -- saved-pagination document.jtd
+```
+
+This command prints one tab-separated decision from the native line planner.
+The result omits the path, document text and reading strings. On successful
+inspection, either decision exits with status zero. File and parsing errors
+still fail the command.
+
+- `status=accepted` includes `profile`, `rows` and `pages`. The
+  `horizontal-0915` profile covers named and ordered indexed bodies.
+  `compact` and `specialized` use their own rules.
+- `status=rejected` includes the first failed check and, when known, a
+  zero-based `record` in LineMark. For example, `terminal-reset` means
+  the final record failed validation. `ruby-binding` indicates a split or
+  mismatched reading group. `page-flag` indicates a disagreement between
+  a row and a saved page start.
+
+The command checks admission to this planner. Other projections or fallback
+wrapping may still render the document. Compare actual page breaks and
+glyph placement with the original application separately.
+
 ### Warnings after a successful command
 
 Read standard error separately from the output. A successful conversion can

@@ -83,7 +83,7 @@ pub(super) fn plan(doc: &Document, flow: &DocumentTextFlow) -> Option<Vec<Native
                 paragraph,
                 start: first,
                 end: last,
-                fullwidth: false,
+                grid_columns: None,
                 indexed_top_mm100: Some(top.saturating_add(raise)),
                 compact_format: Some((format, height as u16)),
             });

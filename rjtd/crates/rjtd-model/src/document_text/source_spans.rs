@@ -445,33 +445,65 @@ pub(crate) fn native_visible_text_span(
     None
 }
 
+pub(crate) struct FramedRuby<'a> {
+    pub start: usize,
+    pub end: usize,
+    pub base: &'a DocumentTextFlowEvent,
+    pub reading: &'a DocumentTextFlowEvent,
+}
+
+/// Check the wire pair independently of reading alignment and grid fitting.
+/// An opening frame by itself is never evidence of a complete group.
+pub(crate) fn framed_ruby_events(
+    g: &[DocumentTextFlowEvent],
+    part_end: usize,
+) -> Option<FramedRuby<'_>> {
+    let [header, open, prefix, base, end, next, tag, reading, close] = g else {
+        return None;
+    };
+    let (Some(b), Some(r)) = (base.selector(), reading.selector()) else {
+        return None;
+    };
+    // Opaque words following an inline can include a QLST style tail,
+    // padding and directory. Only the exact in-payload footer counts.
+    let footer_end = close.unit_end().min(part_end);
+    let footer = close
+        .raw_words()
+        .get(..footer_end.checked_sub(close.unit_start())?)?;
+    (header.kind() == DocumentTextFlowKind::Record
+        && header.is_reading_frame()
+        && g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
+        && open.kind() == DocumentTextFlowKind::Control
+        && open.code() == Some(0x1c)
+        && prefix.raw_words() == [1, 7, 0, 0, b]
+        && base.kind() == DocumentTextFlowKind::Inline
+        && end.raw_words() == [5, 0, 1, 0x1f]
+        && next.kind() == DocumentTextFlowKind::Control
+        && next.code() == Some(0x1c)
+        && tag.raw_words() == [1, 7, 0, 1, r]
+        && reading.kind() == DocumentTextFlowKind::SkippedInline
+        && close.kind() == DocumentTextFlowKind::Opaque
+        && footer == [5, 0, 1, 0x1f]
+        && rjtd_core::document_text::is_ruby_selector_pair(b, r)
+        && !base.text().is_empty()
+        && !reading.text().is_empty()
+        && reading.text().chars().all(|c| {
+            matches!(c as u32,
+            0x3041..=0x3096 | 0x309d..=0x309e | 0x30a1..=0x30fe)
+        }))
+    .then_some(FramedRuby {
+        start: header.unit_start(),
+        end: footer_end,
+        base,
+        reading,
+    })
+}
+
 #[cfg(feature = "rendering")]
 pub(crate) fn grouped_ruby_events(g: &[DocumentTextFlowEvent]) -> bool {
-    if g.len() != 9 {
-        return false;
-    }
-    let annotation = g[7].text();
-    if annotation.is_empty()
-        || !annotation
-            .chars()
-            .all(|c| matches!(c as u32,0x3041..=0x3096|0x30a1..=0x30fa))
-    {
-        return false;
-    }
-    g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
-        && g[0].raw_words() == [0x1c, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 0x1f]
-        && g[1].kind() == DocumentTextFlowKind::Control
-        && g[1].code() == Some(0x1c)
-        && g[2].raw_words() == [1, 7, 0, 0, 3]
-        && g[3].kind() == DocumentTextFlowKind::Inline
-        && g[3].selector() == Some(3)
-        && g[4].raw_words() == [5, 0, 1, 0x1f]
-        && g[5].kind() == DocumentTextFlowKind::Control
-        && g[5].code() == Some(0x1c)
-        && g[6].raw_words() == [1, 7, 0, 1, 0x82]
-        && g[7].kind() == DocumentTextFlowKind::SkippedInline
-        && g[7].selector() == Some(0x82)
-        && g[8].raw_words() == [5, 0, 1, 0x1f]
+    g.last()
+        .and_then(|last| framed_ruby_events(g, last.unit_end()))
+        .is_some_and(|group| group.reading.selector() == Some(0x82))
 }
 
 /// Controlled grouped kana ruby; its raw grouping record and both caches must

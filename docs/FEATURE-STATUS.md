@@ -27,7 +27,7 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 
 | Area | Behavior on `dev` | Limit |
 | --- | --- | --- |
-| Indexed text | Horizontal QLST documents can use saved rows and pages when the body, line marks and page marks agree. | Missing or inconsistent evidence and edits can force reflow. |
+| Saved horizontal text | Named TextV.01 and ordered QLST bodies share 0915 line and fixed84 page checks. Mixed widths, supported font changes and complete grouped kana readings can retain the original rows. [`saved-pagination`](../rjtd/docs/CLI-DIAGNOSTICS.md#checking-saved-line-and-page-breaks) reports the decision. | Glyph positions remain estimates. Conflicting marks, stale edits, broken groups or unsupported styles can force reflow. |
 | Ruby and vertical text | Wrapped bases keep their readings. Supported vertical columns keep small kana and Japanese stops upright. `cat` recovers verified two-digit tatechuyoko. | Dividing a group reading is an estimate. Rotated text can disappear from a reader's layout view. |
 | Paragraphs and tables | Preserve blank paragraphs bounded by literal text in the same run. Paint supported table cells in source order and separate them from following prose. | Markdown and HTML add separators only for an exact cell match. They do not reconstruct a general table grid. |
 | Footnotes | Markdown and HTML retain one uniquely linked note. SVG and PDF wrap it below the body if it fits. | The placement is a fallback for a plain, single-page horizontal document. Printed note geometry remains unknown. |

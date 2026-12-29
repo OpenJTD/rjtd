@@ -13,6 +13,7 @@ use crate::{DecompressionBudget, Error, ParseLimits, Result};
 mod records;
 mod row_headers;
 mod scanner;
+pub use scanner::is_ruby_selector_pair;
 mod segments;
 mod write;
 pub use segments::{
