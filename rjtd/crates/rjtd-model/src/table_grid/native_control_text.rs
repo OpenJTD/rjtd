@@ -779,7 +779,12 @@ fn push_native_control_flow_text_svg(
                 .unwrap_or_default();
             svg.push_str(&format!("<text id=\"rjtd-word-spacing-{unit}\" class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{:.3}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\" data-source-unit-start=\"{unit}\" data-word-justification-width=\"{width:.6}\" data-word-spacing-resolved=\"{}\"{spacing_attr}>{}</text>", slot.x, slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), spacing.is_some(), escape_xml(&slot.text)));
         } else {
-            svg.push_str(&format!("<text class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{:.3}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>", slot.x, slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), escape_xml(&svg_visual_text(&slot.text))));
+            let x = crate::document_text_text_style::indent_origins(
+                slot.x,
+                slot.font_size.px,
+                slot.table_indent(),
+            );
+            svg.push_str(&format!("<text class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{x}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>", slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), escape_xml(&svg_visual_text(&slot.text))));
         }
         svg.push_str("</g>");
     }
@@ -1142,6 +1147,15 @@ fn native_control_table_border_projection(
     })
 }
 
+impl NativeControlFlowTextSlot {
+    pub(crate) fn table_indent(&self) -> usize {
+        if self.alignment_basis == "interstitial-source-line-candidate" {
+            crate::document_text_text_style::table_indent(&self.text)
+        } else {
+            0
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

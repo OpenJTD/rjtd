@@ -1152,7 +1152,13 @@ pub(super) fn page_layer_projection_json(
                     .as_ref()
                     .zip(paint_span.as_ref())
                     .map(|(resolver, span)| {
-                        line.paint_character_style(&core.document, resolver, span, &fragment.text)
+                        line.paint_character_style(
+                            &core.document,
+                            resolver,
+                            span,
+                            &fragment.text,
+                            table_projection.has_rule_layout(),
+                        )
                     })
                     .unwrap_or_default();
                 if core.writing_mode.is_vertical() {

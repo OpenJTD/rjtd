@@ -36,6 +36,7 @@ pub(crate) fn document_text_font_size(
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DocumentTextCharacterStyle {
+    pub(crate) table_indent: usize,
     pub(crate) saved_run: Option<crate::SavedRun>,
     pub(crate) source_unit_start: Option<usize>,
     pub(crate) flags: Option<u32>,
@@ -95,15 +96,23 @@ pub(crate) fn table_fixed_advance(
     Some(crate::JapaneseSpacing::new(face, 0)?.width(text, em))
 }
 
-/// A table has a fixed width. Request the stored face first, retaining the
-/// document's original substitutes if that exact face is unavailable.
-pub(crate) fn table_run_font(
-    document: &Document,
-    resolver: &DocumentTextStyleResolver,
-    text: &str,
-    span: &TextSourceSpan,
-) -> Option<String> {
-    let (_, name) = document_text_source_character_style(document, resolver, span).font?;
+// A fixed-pitch substitute cannot preserve the spacing of Latin text
+// set in proportional Japanese Gothic.
+fn latin_proportional_families(name: &str) -> Vec<String> {
+    [
+        name,
+        "MS PGothic",
+        "Helvetica Neue",
+        "Arial",
+        "Liberation Sans",
+        "Hiragino Sans",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn substitute_families(document: &Document, name: &str, text: &str) -> Vec<String> {
     // Keep the requested proportional face first. For Japanese runs
     // prefer proportional Japanese substitutes before fixed-pitch MS
     // Gothic or a Korean substitute with narrow Japanese glyphs.
@@ -120,6 +129,7 @@ pub(crate) fn table_run_font(
     } else {
         None
     };
+
     let mut names = Vec::new();
     if let Some(face) = japanese_fallback {
         names.push(name.to_owned());
@@ -132,6 +142,57 @@ pub(crate) fn table_run_font(
     } else {
         crate::push_font_family_with_aliases(&mut names, name);
     }
+    names
+}
+
+// Native tables use source ASCII spaces as half-cell indentation. Keep
+// the visible text and cursor on the same origin under font substitution.
+pub(crate) fn table_indent(text: &str) -> usize {
+    let n = text.bytes().take_while(|&c| c == b' ').count();
+    if n >= 2 && n < text.len() && text.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
+        n
+    } else {
+        0
+    }
+}
+pub(crate) fn indent_origins(x: f32, em: f32, n: usize) -> String {
+    (0..=n)
+        .map(|i| format!("{:.3}", x + i as f32 * em * 0.5))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+pub(crate) fn indent_positions(positions: &mut [f64], em: f32, n: usize) {
+    if n == 0 || n >= positions.len() {
+        return;
+    }
+    let step = f64::from(em) * 0.5;
+    let shift = step * n as f64 - positions[n];
+    for (i, x) in positions.iter_mut().enumerate() {
+        if i < n {
+            *x = i as f64 * step;
+        } else {
+            *x += shift;
+        }
+    }
+}
+
+/// A table has a fixed width. Request the stored face first, retaining the
+/// document's original substitutes if that exact face is unavailable.
+pub(crate) fn table_run_font(
+    document: &Document,
+    resolver: &DocumentTextStyleResolver,
+    text: &str,
+    span: &TextSourceSpan,
+) -> Option<String> {
+    let (id, name) = document_text_source_character_style(document, resolver, span).font?;
+    let mut names = if document.source_font(id)?.japanese_face()
+        == Some(crate::JapaneseFace::ProportionalGothic)
+        && text.is_ascii()
+    {
+        latin_proportional_families(name)
+    } else {
+        substitute_families(document, name, text)
+    };
     names.dedup();
     Some(
         names
@@ -157,7 +218,7 @@ pub(crate) fn document_text_character_style(
     resolver: &DocumentTextStyleResolver,
     span: &TextSourceSpan,
 ) -> DocumentTextCharacterStyle {
-    character_style_for_run(document, resolver, span, None)
+    character_style_for_run(document, resolver, span, None, "", false)
 }
 
 impl crate::PageTextLine {
@@ -167,13 +228,9 @@ impl crate::PageTextLine {
         resolver: &DocumentTextStyleResolver,
         span: &TextSourceSpan,
         text: &str,
+        table: bool,
     ) -> DocumentTextCharacterStyle {
-        character_style_for_run(
-            document,
-            resolver,
-            span,
-            self.recorded_slot.map(|s| (s, text)),
-        )
+        character_style_for_run(document, resolver, span, self.recorded_slot, text, table)
     }
 }
 
@@ -181,11 +238,13 @@ fn character_style_for_run(
     document: &Document,
     resolver: &DocumentTextStyleResolver,
     span: &TextSourceSpan,
-    run: Option<(crate::RecordedSlot, &str)>,
+    run: Option<crate::RecordedSlot>,
+    text: &str,
+    table: bool,
 ) -> DocumentTextCharacterStyle {
     let source = document_text_source_character_style(document, resolver, span);
     let inherited = run
-        .and_then(|(s, _)| s.inherited_face())
+        .and_then(|s| s.inherited_face())
         .and_then(|id| Some((id, document.source_font(id)?.name())));
     let font = inherited.or(source.font).map(|(id, name)| {
         let mut names = Vec::new();
@@ -193,13 +252,17 @@ fn character_style_for_run(
             .source_font(id)
             .and_then(crate::DocumentFont::japanese_face)
         {
-            face.push_families(&mut names, name);
+            if table && face == crate::JapaneseFace::ProportionalGothic && text.is_ascii() {
+                names = latin_proportional_families(name);
+            } else {
+                face.push_families(&mut names, name);
+            }
             // Keep the actual saved face first. The extra-bold substitute
             // has proportional digits. Use it only for full-cell runs, so
             // a wider glyph cannot cover the following half-cell origin.
             if face == crate::JapaneseFace::Gothic
                 && name.contains("特太ゴシック")
-                && let Some((_, text)) = run
+                && run.is_some()
                 && crate::JapaneseSpacing::supports(text)
                 && text
                     .chars()
@@ -207,12 +270,19 @@ fn character_style_for_run(
             {
                 names.insert(1, "Hiragino Kaku Gothic StdN".into());
             }
+        } else if run.is_none() {
+            names = substitute_families(document, name, text);
         } else {
             crate::push_font_family_with_aliases(&mut names, name);
         }
         (id, crate::font_family_css_with_preferred(document, names))
     });
     DocumentTextCharacterStyle {
+        table_indent: if table && run.is_none() && source.script.is_none() {
+            table_indent(text)
+        } else {
+            0
+        },
         saved_run: None,
         source_unit_start: Some(span.unit_start()),
         flags: source.flags,
@@ -262,5 +332,29 @@ fn packed_bgr_css_color(packed_bgr: u32) -> Option<&'static str> {
         0x0066_0000 => Some("#000066"),
         0x0080_0000 => Some("#000080"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_origins_preserve_indentation_and_cursor_extent() {
+        let n = table_indent("   ABC");
+        assert_eq!(indent_origins(4., 12., n), "4.000 10.000 16.000 22.000");
+        let mut positions = [0., 7., 14., 21., 29., 37., 45.];
+        indent_positions(&mut positions, 12., n);
+        assert_eq!(positions, [0., 6., 12., 18., 26., 34., 42.]);
+        for text in [" A", "  ", "  A\tB", "  あ", "A   B"] {
+            assert_eq!(table_indent(text), 0);
+        }
+    }
+
+    #[test]
+    fn latin_proportional_fallback_never_prefers_fixed_ms_gothic() {
+        let names = latin_proportional_families("ＭＳ Ｐゴシック");
+        assert_eq!(names[..2], ["ＭＳ Ｐゴシック", "MS PGothic"]);
+        assert!(!names.iter().any(|name| name == "MS Gothic"));
     }
 }

@@ -109,6 +109,26 @@ pub(crate) fn push_page_layer_text_run_json(
             APP_LINE_HEIGHT_PX.max(font_size) as f64,
         )
     };
+    let mut positions = if let Some(run) = character_style.saved_run {
+        run.positions(&fragment.text, font_size)
+    } else if recorded_slot.is_some() || line.recorded_column.is_some() {
+        recorded_text_positions(&fragment.text, advance)
+    } else {
+        text_positions_px_for_mode(layout, writing_mode, &fragment.text)
+            .into_iter()
+            .map(|position| position * font_scale)
+            .collect::<Vec<_>>()
+    };
+    crate::document_text_text_style::indent_positions(
+        &mut positions,
+        font_size,
+        character_style.table_indent,
+    );
+    let width = if character_style.table_indent > 0 {
+        *positions.last().unwrap_or(&width)
+    } else {
+        width
+    };
     output.push_str("{\"type\":\"textRun\",\"bbox\":");
     output.push_str(&format!(
         "{{\"x\":{:.3},\"y\":{:.3},\"width\":{width:.3},\"height\":{height:.3}}}",
@@ -171,16 +191,6 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     push_page_layer_source_span_json(output, source_id, fragment);
     output.push_str(",\"positions\":");
-    let positions = if let Some(run) = character_style.saved_run {
-        run.positions(&fragment.text, font_size)
-    } else if recorded_slot.is_some() || line.recorded_column.is_some() {
-        recorded_text_positions(&fragment.text, advance)
-    } else {
-        text_positions_px_for_mode(layout, writing_mode, &fragment.text)
-            .into_iter()
-            .map(|position| position * font_scale)
-            .collect::<Vec<_>>()
-    };
     push_f64_array_json(output, &positions);
     if character_style
         .saved_run
@@ -343,6 +353,13 @@ pub(crate) fn push_page_layer_native_control_flow_text_slot_json(
         .or(slot.text_length_px)
         .map(f64::from)
         .unwrap_or_else(|| text_width_px_for_font_size(slot.font_size.px, &slot.text));
+    let indent = slot.table_indent();
+    let width = if indent > 0 {
+        text_width_px_for_font_size(slot.font_size.px, &slot.text[indent..])
+            + f64::from(slot.font_size.px) * 0.5 * indent as f64
+    } else {
+        width
+    };
     let bbox_x = f64::from(slot.x)
         - match slot.text_anchor {
             "middle" => width / 2.0,
@@ -398,6 +415,7 @@ pub(crate) fn push_page_layer_native_control_flow_text_slot_json(
             *position += index.min(gaps) as f64 * extra_per_gap;
         }
     }
+    crate::document_text_text_style::indent_positions(&mut positions, slot.font_size.px, indent);
     push_f64_array_json(output, &positions);
     output.push_str(&format!(
         ",\"lineMarkRecordIndex\":{},\"pageMarkPitchMm100\":{},\"leadingAsciiSpaceCount\":{},\"precedingHeaderOffsetUnits\":{},\"precedingHeaderExtentUnits\":{},\"decoded\":false,\"geometryDecoded\":false,\"placementDerived\":true,\"referenceBacked\":false,\"isParaEnd\":false,\"isLineBreakEnd\":{}}}",

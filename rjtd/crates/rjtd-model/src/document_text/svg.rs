@@ -343,7 +343,13 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .zip(paint_span.as_ref())
                     .map(|(resolver, span)| {
-                        line.paint_character_style(document, resolver, span, &fragment.text)
+                        line.paint_character_style(
+                            document,
+                            resolver,
+                            span,
+                            &fragment.text,
+                            table_projection.has_rule_layout(),
+                        )
                     })
                     .unwrap_or_default();
                 character_style.source_unit_start = fragment
@@ -701,6 +707,8 @@ pub(crate) fn push_svg_text_run(
             .map(|(i, _)| format!("{:.3}", x + i as f32 * pitch))
             .collect::<Vec<_>>()
             .join(" ")
+    } else if let Some(style) = character_style.filter(|s| s.table_indent > 0) {
+        crate::document_text_text_style::indent_origins(x, font_size, style.table_indent)
     } else {
         format!("{x:.1}")
     };
