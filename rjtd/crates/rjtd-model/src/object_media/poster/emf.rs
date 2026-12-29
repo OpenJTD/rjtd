@@ -44,9 +44,11 @@ fn scale(r: &[u8], factor: f32) -> Option<()> {
     (r.len() == 36
         && read_le32_at(r, 32)? == 2
         && r[8..32]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .zip([factor, 0., 0., factor, 0., 0.])
-            .all(|(v, expected)| v == expected.to_le_bytes()))
+            .all(|(&v, expected)| v == expected.to_le_bytes()))
     .then_some(())
 }
 
@@ -148,7 +150,7 @@ impl Map {
                     if n == 0 || points.len() / 4 != n || (kind == 88 && !n.is_multiple_of(3)) {
                         return None;
                     }
-                    for (j, p) in points.chunks_exact(4).enumerate() {
+                    for (j, p) in points.as_chunks::<4>().0.iter().enumerate() {
                         if kind == 89 {
                             d.push('L');
                         } else if j % 3 == 0 {

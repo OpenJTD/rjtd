@@ -273,8 +273,8 @@ mod tests {
         let mut pages = vec![0; 162];
         let mut paper = vec![0; 36];
         let fill = |dst: &mut [u8], words: &[u32]| {
-            for (slot, value) in dst.chunks_exact_mut(4).zip(words) {
-                slot.copy_from_slice(&value.to_be_bytes());
+            for (slot, value) in dst.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+                *slot = value.to_be_bytes();
             }
         };
         fill(&mut pages, &[3, 16, 2]);

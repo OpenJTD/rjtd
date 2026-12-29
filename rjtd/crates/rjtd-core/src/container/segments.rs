@@ -54,8 +54,8 @@ impl Index {
         for (&(name, kind), &size) in SLOTS.iter().zip(&self.0) {
             let Some(size) = size else { continue };
             let mut record = [0; RECORD];
-            for (unit, dst) in name.encode_utf16().zip(record[..64].chunks_exact_mut(2)) {
-                dst.copy_from_slice(&unit.to_le_bytes());
+            for (unit, dst) in name.encode_utf16().zip(record[..64].as_chunks_mut::<2>().0) {
+                *dst = unit.to_le_bytes();
             }
             record[SIZE..KIND].copy_from_slice(&size.to_le_bytes());
             record[KIND] = kind;
@@ -201,10 +201,13 @@ mod tests {
             expected.len()
         );
         assert_eq!(bytes.len(), 240 + 96 * expected.len());
-        for (r, &(name, kind)) in bytes[240..].chunks_exact(96).zip(expected) {
+        for (r, &(name, kind)) in bytes[240..].as_chunks::<96>().0.iter().zip(expected) {
             let units = r[..64]
-                .chunks_exact(2)
-                .map(|w| u16::from_le_bytes([w[0], w[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .take_while(|u| *u != 0)
                 .collect::<Vec<_>>();
             assert_eq!(String::from_utf16(&units).unwrap(), name);

@@ -115,7 +115,7 @@ impl<'a> Packets<'a> {
             (332, 40, 1) => {
                 self.expect(EMBEDDED_PRESS_RECORD_BEGIN_PATH, &[])?;
                 self.expect(EMBEDDED_PRESS_RECORD_MOVE_TO, &[points[0].0, points[0].1])?;
-                for triple in p[20..].chunks_exact(24) {
+                for triple in p[20..].as_chunks::<24>().0 {
                     let q = self.take(EMBEDDED_PRESS_RECORD_BEZIER_TO)?;
                     if read_le32_at(q, 0)? != 3
                         || read_le32_at(q, 4)? != 24
@@ -347,8 +347,8 @@ mod tests {
             if closed {
                 packet(&mut bytes, 0x4c, &[]);
                 packet(&mut bytes, 0xd0, &points[..2]);
-                for triple in points[2..].chunks_exact(6) {
-                    packet(&mut bytes, 0xd7, &[&[3, 24], triple].concat());
+                for triple in points[2..].as_chunks::<6>().0 {
+                    packet(&mut bytes, 0xd7, &[&[3, 24], triple.as_slice()].concat());
                 }
                 packet(&mut bytes, 0xd0, &points[78..]);
                 packet(&mut bytes, 0x4d, &[]);

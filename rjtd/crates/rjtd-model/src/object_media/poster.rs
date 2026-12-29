@@ -96,8 +96,11 @@ fn anchors(doc: &Document) -> Option<BTreeMap<u16, u32>> {
             let suffix = body.get(event.unit_end() * 2..(event.unit_end() + 13) * 2)?;
             if found.len() >= doc.object_frame_records().len()
                 || !suffix
-                    .chunks_exact(2)
-                    .map(|p| u16::from_be_bytes([p[0], p[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_be_bytes)
                     .eq([28, 1, 7, 0, 0, 1, 29, 2, 30, 5, 0, 1, 31])
                 || found.insert(id, i as u32 * pitch).is_some()
             {

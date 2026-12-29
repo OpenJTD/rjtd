@@ -217,7 +217,7 @@ pub(super) fn project(
     {
         return None;
     }
-    let mut fills = alpha[16..].chunks_exact(24);
+    let mut fills = alpha[16..].as_chunks::<24>().0.iter();
     let mut drawings = Vec::new();
     let mut cursor = 0;
     for (i, (&(f, y), entry)) in frames.iter().zip(entries).enumerate() {
