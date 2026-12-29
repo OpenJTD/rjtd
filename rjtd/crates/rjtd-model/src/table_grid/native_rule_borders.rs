@@ -60,6 +60,35 @@ pub(crate) fn native_rule_paint(
     page_number: Option<usize>,
     writing_mode: WritingMode,
 ) -> Option<NativeRulePaint> {
+    native_rule_plan(document, layout, page_number, writing_mode, None)
+}
+
+// Structural row evidence survives unsupported paint presets. Collect only
+// after validating the same strip extents, line intervals and page placement.
+pub(crate) struct NativeRuleBand {
+    pub range: std::ops::Range<usize>,
+    pub offset: usize,
+    pub y: f32,
+    pub xs: Vec<f32>,
+}
+
+pub(crate) fn native_rule_bands(
+    document: &Document,
+    layout: PageLayout,
+    writing_mode: WritingMode,
+) -> Option<Vec<NativeRuleBand>> {
+    let mut bands = Vec::new();
+    native_rule_plan(document, layout, Some(1), writing_mode, Some(&mut bands))?;
+    Some(bands)
+}
+
+fn native_rule_plan(
+    document: &Document,
+    layout: PageLayout,
+    page_number: Option<usize>,
+    writing_mode: WritingMode,
+    mut bands: Option<&mut Vec<NativeRuleBand>>,
+) -> Option<NativeRulePaint> {
     if writing_mode.is_vertical() || !layout.has_source_margins() {
         return None;
     }
@@ -207,9 +236,22 @@ pub(crate) fn native_rule_paint(
         if y - pitch / 2.0 < 0.0 || y + pitch / 2.0 > layout.height_px() {
             return None;
         }
+        let x_at = |center: u32| layout.margin_left_px() + center as f32 * unit_px;
+        if let Some(out) = bands.as_mut() {
+            if page_number != Some(page) {
+                return None;
+            }
+            out.push(NativeRuleBand {
+                range: interval.unit_start..interval.unit_end,
+                offset,
+                y,
+                xs: centers.iter().copied().map(x_at).collect(),
+            });
+            continue;
+        }
         for (column, state) in pattern.into_iter().enumerate() {
             let source_unit = row.unit_start() + 9 + offset + column * 4;
-            let x = layout.margin_left_px() + centers[column] as f32 * unit_px;
+            let x = x_at(centers[column]);
             for (bit, direction, points) in [
                 (
                     1,

@@ -773,6 +773,17 @@ pub(super) fn page_layer_projection_json(
         form_projection.as_ref(),
         shanai_lan_text_projection.as_ref(),
     );
+    if let Some(cells) = core.projected_table_cells(page_num as usize, Some(&table_projection)) {
+        let styles = core.recorded_layout.as_ref().and_then(|_| {
+            crate::document_text_text_style::document_text_style_resolver(&core.document)
+        });
+        for cell in cells {
+            if let Some(shade) = styles.as_ref().and_then(|s| cell.screen(s)) {
+                layers.push(|out| shade.push_layer(out));
+            }
+            layers.push(|out| cell.push_layer(out));
+        }
+    }
     if let Some(segments) = &table_projection.borders {
         for segment in segments {
             layers.push(|output| output.push_str(&native_rule_border_layer_json(segment)));

@@ -26,6 +26,10 @@ pub(super) struct SheetRules {
 #[derive(Debug, Clone)]
 pub(super) enum Rules {
     Sheets(SheetRules),
+    Section {
+        page: usize,
+        cells: Vec<RecordedTableCell>,
+    },
     Reports(reports::ReportRules),
 }
 
@@ -39,6 +43,7 @@ impl DocumentCore {
             crate::document_text_text_style::document_text_style_resolver(&self.document)?;
         let rules = match rules {
             Rules::Sheets(sheet) => sheet,
+            Rules::Section { .. } => return None,
             Rules::Reports(rows) => return rows.segments(page, &resolver),
         };
         rules.segments(page, self.document.document_text_flow()?, &resolver)

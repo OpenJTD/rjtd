@@ -194,6 +194,25 @@ fn section_break_keeps_source_blank_and_distinct_cells_with_no_summary_count() {
     assert!(core.recorded_layout.is_some());
     assert_eq!(core.page_count(), 2);
     assert_eq!(core.pages[0][0].text(), "A");
+    assert!(core.recorded_table_cells(0).is_none());
+    let cells = core.recorded_table_cells(1).unwrap();
+    assert_eq!(
+        cells
+            .iter()
+            .map(|c| (c.row_index, c.column_index, c.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, 0, "D"), (0, 1, "E"), (1, 0, "F"), (1, 1, "G")]
+    );
+    assert_eq!(cells[0].bounds[1], cells[1].bounds[1]);
+    assert!(cells[0].bounds[1] < cells[2].bounds[1]);
+    assert_eq!(
+        core.get_page_layer_tree(1)
+            .unwrap()
+            .matches(r#""projectionKind":"recordedTableCell""#)
+            .count(),
+        4
+    );
+    assert!(core.recorded_table_cells(usize::MAX).is_none());
     let lines = &core.pages[1];
     assert_eq!(
         lines.iter().map(|line| line.text()).collect::<Vec<_>>(),

@@ -61,6 +61,15 @@ pub(crate) fn render_text_page_svg(
     core.push_recorded_pictures_svg(&mut svg, page_number);
     core.push_recorded_figures_svg(&mut svg, page_number, false);
     if let Some(segments) = &table_projection.borders {
+        if core.recorded_layout.is_some()
+            && let Some(cells) = core.recorded_table_cells(page_number - 1)
+            && let Some(styles) =
+                crate::document_text_text_style::document_text_style_resolver(document)
+        {
+            for shade in cells.iter().filter_map(|cell| cell.screen(&styles)) {
+                shade.push_svg(&mut svg, page_number);
+            }
+        }
         push_native_rule_borders_svg(&mut svg, segments);
     }
     if native_image.is_none() && native_figures.is_none() && native_equation.is_none() {

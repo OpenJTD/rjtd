@@ -1297,8 +1297,21 @@ mod tests {
                 70,
             ),
         ] {
-            let document =
-                parse_document(&std::fs::read(root.join(format!("{name}.jtd"))).unwrap()).unwrap();
+            let bytes = std::fs::read(root.join(format!("{name}.jtd"))).unwrap();
+            let core = DocumentCore::from_bytes(&bytes).unwrap();
+            let cells = core.recorded_table_cells(0).unwrap_or_default();
+            match name {
+                "table-empty-cells" => {
+                    assert_eq!(cells.iter().filter(|cell| cell.text.is_empty()).count(), 2)
+                }
+                "table-space-only" => assert!(cells.iter().any(|cell| cell.text == "  ")),
+                "table-merge-vertical" => assert!(cells.is_empty()),
+                "table-hard-linebreak" => assert_eq!(cells[0].header_units.len(), 2),
+                "table-row-grow-auto" => assert_eq!(cells.len(), 8),
+                "table-wrap-japanese" => assert_eq!(cells.len(), 2),
+                _ => unreachable!(),
+            }
+            let document = parse_document(&bytes).unwrap();
             let layout =
                 page_layout_with_source_margins(&document, page_layout_from_document(&document));
             let flow = native_rule_flow_text_projection(

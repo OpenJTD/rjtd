@@ -1,5 +1,7 @@
 #[cfg(feature = "rendering")]
 mod legacy;
+#[cfg(feature = "rendering")]
+pub use legacy::RecordedTableCell;
 mod manuscript;
 pub(crate) use manuscript::rebase_manuscript_tail;
 #[cfg(feature = "rendering")]

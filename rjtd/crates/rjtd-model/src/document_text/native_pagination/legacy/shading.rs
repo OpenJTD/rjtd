@@ -8,6 +8,7 @@ pub(crate) struct Shading {
     bounds: [f32; 4],
     color: String,
     screen: bool,
+    cell: bool,
 }
 
 impl RecordedSlot {
@@ -56,6 +57,7 @@ impl RecordedSlot {
             bounds: [x, y, width, height],
             color,
             screen: mode == 103,
+            cell: false,
         })
     }
 }
@@ -77,11 +79,43 @@ impl Shading {
     }
     pub(crate) fn push_layer(&self, out: &mut String) {
         let [x, y, w, h] = self.bounds;
+        let kind = if self.cell {
+            "recordedCellShading"
+        } else {
+            "recordedRunShading"
+        };
         let mode = if self.screen {
             "staggered-dots"
         } else {
             "solid"
         };
-        out.push_str(&format!(r#"{{"type":"rect","projectionKind":"recordedRunShading","source":"DocumentText","sourceUnitStart":{},"decoded":false,"geometryDecoded":false,"referenceBacked":true,"bbox":{{"x":{x:.3},"y":{y:.3},"width":{w:.3},"height":{h:.3}}},"fillColor":"{}","pattern":"{mode}"}}"#,self.unit,self.color));
+        out.push_str(&format!(r#"{{"type":"rect","projectionKind":"{kind}","source":"DocumentText","sourceUnitStart":{},"decoded":false,"geometryDecoded":false,"referenceBacked":true,"bbox":{{"x":{x:.3},"y":{y:.3},"width":{w:.3},"height":{h:.3}}},"fillColor":"{}","pattern":"{mode}"}}"#,self.unit,self.color));
+    }
+}
+
+impl RecordedTableCell {
+    // A screen on the cell header is distinct from highlighting a text run.
+    // Do not extend a screen across a conflicting continuation.
+    pub(crate) fn screen(&self, resolver: &DocumentTextStyleResolver) -> Option<Shading> {
+        let mut ink = None;
+        for &unit in &self.header_units {
+            let read = |id| resolver.uniform_value_in_range(unit, unit + 1, id);
+            let (U8(103), U32(color @ 0..=0xffffff), U32(0x80000000)) =
+                (read(12)?, read(16)?, read(20)?)
+            else {
+                return None;
+            };
+            if ink.replace(color).is_some_and(|old| old != color) {
+                return None;
+            }
+        }
+        let [r, g, b, _] = ink?.to_le_bytes();
+        Some(Shading {
+            unit: *self.header_units.first()?,
+            bounds: self.bounds,
+            color: format!("#{r:02x}{g:02x}{b:02x}"),
+            screen: true,
+            cell: true,
+        })
     }
 }
