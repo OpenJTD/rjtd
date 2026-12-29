@@ -569,3 +569,19 @@ fn export_command_rejects_unknown_format() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn saved_pagination_reports_only_the_decision_for_an_unmarked_document() {
+    let path = tiny_cfb_path();
+    let output = Command::new(env!("CARGO_BIN_EXE_rjtd"))
+        .arg("saved-pagination")
+        .arg(&path)
+        .output()
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "saved-pagination\tstatus=rejected\treason=source-margins\n"
+    );
+}

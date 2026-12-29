@@ -283,7 +283,7 @@ pub struct PageTextLine {
     pub(crate) char_start: usize,
     pub(crate) char_end: usize,
     pub(crate) native_line_mark_index: Option<usize>,
-    /// Distance from the body top for a verified, fixed-pitch indexed row.
+    /// Distance from the body top for a checked horizontal or compact row.
     pub(crate) indexed_top_mm100: Option<u32>,
     pub(crate) compact_format: Option<(crate::JtdParagraphFormat, u16)>,
     /// For verified horizontal fullwidth source rows, does this paragraph wrap?

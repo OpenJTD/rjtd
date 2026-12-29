@@ -107,6 +107,7 @@ Usage:
   rjtd text-position-line-context <file.jtd>
   rjtd text-position-delta-scan <file.jtd>
   rjtd document-info <file.jtd>
+  rjtd saved-pagination <file.jtd>
   rjtd page-info <file.jtd> <zero-based-page-index>
   rjtd page-layer-tree <file.jtd> <zero-based-page-index>
   rjtd page-svg <file.jtd> <zero-based-page-index>

@@ -1,6 +1,6 @@
 use super::*;
 use crate::layout_mark::line_mark::{
-    BASE_UNIT, HEADER_BYTES, LineMarkDeltas, LineMarkInterval, RECORD_BYTES,
+    BASE_UNIT, HEADER_BYTES, LineMarkDeltas, LineMarkInterval, RECORD_BYTES, terminal_reset,
 };
 use crate::layout_mark::{PageMarkFamily, parse_page_mark};
 
@@ -83,16 +83,15 @@ impl RewrittenDocumentText {
         }
         // A validated 16-bit reset can look like a positive row once the
         // body exceeds 32766 units. Check both counts and the full extent.
-        let reset_for = |units: usize| (units as i16).wrapping_neg().wrapping_sub(2);
         let (reset, flag) = marks.record(n - 1).ok_or_else(unsupported)?;
         // Some control-bearing bodies reset on visible units. Match only
         // an exact original count, leaving unrelated terminal values intact.
-        let adjusted_reset = if flag == 2 && reset == reset_for(self.old_units) {
-            Some(reset_for(self.new_units))
+        let adjusted_reset = if flag == 2 && reset == terminal_reset(self.old_units) {
+            Some(terminal_reset(self.new_units))
         } else {
             self.visible_units
-                .filter(|(old, _)| flag == 2 && reset == reset_for(*old))
-                .map(|(_, new)| reset_for(new))
+                .filter(|(old, _)| flag == 2 && reset == terminal_reset(*old))
+                .map(|(_, new)| terminal_reset(new))
         };
         let prefix = marks.intervals().take(n - 1).collect::<Vec<_>>();
         if reset >= 0 && (adjusted_reset.is_none() || data[10..14] != (n as u32).to_be_bytes())

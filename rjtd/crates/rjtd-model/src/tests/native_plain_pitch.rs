@@ -154,7 +154,7 @@ fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
                 let run = row.run(&fragment);
                 if fragment.ruby_annotation.is_some() {
                     assert!(run.width >= reading.chars().count() as f32 * font / 2.0);
-                    assert!(run.pitch > font);
+                    assert!(run.pitch.is_some_and(|pitch| pitch > font));
                 }
                 width += run.advance;
             }

@@ -12,7 +12,6 @@ pub(super) type NativeSourceTextRun<'a> = (usize, usize, TextSourceSpan, &'a str
 
 // These layout profiles use binary searches on physical offsets. The text
 // decoder can follow an interleaved allocation even when layout cannot.
-#[cfg(feature = "rendering")]
 pub(super) fn ordered_qlst_spans(
     bytes: &[u8],
 ) -> Option<Vec<rjtd_core::document_text::DocumentTextSourceSpan>> {
@@ -22,7 +21,6 @@ pub(super) fn ordered_qlst_spans(
 
 // Translate successive logical rows in one pass. At a part boundary the
 // previous end precedes its style tail and the next start skips the tail.
-#[cfg(feature = "rendering")]
 pub(super) fn physical_rows(
     rows: &mut [ShanaiLanLineMarkInterval],
     spans: &[rjtd_core::document_text::DocumentTextSourceSpan],
@@ -42,7 +40,9 @@ pub(super) fn physical_rows(
         None
     };
     for row in rows {
-        row.unit_start = physical(row.unit_start, false)?;
+        // After a final LF the last row can consist solely of the implicit
+        // terminator. Both its physical boundaries are the payload end.
+        row.unit_start = physical(row.unit_start, row.unit_start == row.unit_end)?;
         row.unit_end = physical(row.unit_end, true)?;
     }
     Some(())
@@ -89,7 +89,7 @@ pub struct NativeSourceLineRange {
     pub(super) paragraph: Option<usize>,
     pub(super) start: usize,
     pub(super) end: usize,
-    source_units: (usize, usize),
+    pub(super) source_units: (usize, usize),
 }
 
 pub(super) fn native_page_source_intervals(
@@ -133,10 +133,10 @@ pub(super) fn source_char_range(
     source_char_range_by(units, runs, char_offset_at_utf16_unit)
 }
 
-pub(super) fn source_char_range_by(
+pub(super) fn source_char_range_by<'a>(
     units: std::ops::Range<usize>,
-    runs: &[NativeSourceTextRun<'_>],
-    char_offset: impl Fn(&str, usize) -> Option<usize>,
+    runs: &[NativeSourceTextRun<'a>],
+    mut char_offset: impl FnMut(&'a str, usize) -> Option<usize>,
 ) -> Option<(Option<usize>, std::ops::Range<usize>)> {
     let mut range: Option<(usize, usize, usize)> = None;
     let first_run = runs.partition_point(|(_, _, span, _)| span.unit_end() <= units.start);
@@ -365,8 +365,22 @@ pub(crate) fn native_toc_cached_entries(document: &Document) -> Vec<DocumentTocE
 
 impl Document {
     /// Logical ranges linked to complete physical source rows, not rendered pages.
-    /// Unsupported/ruby/ambiguous row associations remain None and retain raw data.
+    /// Checked 0915 rows include complete ruby bases. Ambiguous associations remain None.
     pub fn source_line_range_candidates(&self) -> Option<Vec<NativeSourceLineRange>> {
+        let flow = self.document_text_flow()?;
+        if super::saved::is_body(self, flow) {
+            let mut ranges: Vec<_> = super::saved::rows(self, flow)
+                .ok()?
+                .into_iter()
+                .map(|row| row.source)
+                .collect();
+            // Keep the named source API's historical end including the
+            // implicit terminator. Indexed ends stop at the physical payload.
+            if flow.source_span().unit_start() == rjtd_core::layout_mark::line_mark::BASE_UNIT {
+                ranges.last_mut()?.source_units.1 = flow.source_span().unit_end().checked_add(1)?;
+            }
+            return Some(ranges);
+        }
         let runs = native_page_source_runs(self)?;
         native_page_source_intervals(self)?
             .iter()
