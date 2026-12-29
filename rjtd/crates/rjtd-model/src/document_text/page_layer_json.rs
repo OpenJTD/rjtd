@@ -191,7 +191,14 @@ pub(crate) fn push_page_layer_text_run_json(
         };
         output.push_str(&format!(r#","pageAssignmentCandidate":true,"sourceLineBasis":"{basis}","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#));
     } else if let Some(record) = line.native_line_mark_index {
-        output.push_str(&format!(",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true,\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false"));
+        output.push_str(&format!(
+            ",\"lineMarkRecordIndex\":{record},\"pageAssignmentCandidate\":true"
+        ));
+        if source_line_basis.is_none() {
+            output.push_str(r#","decoded":false,"geometryDecoded":false,"positionsDecoded":false"#);
+        }
+    } else if line.indexed_top_mm100.is_some() && line.compact_format.is_none() {
+        output.push_str(r#","pageAssignmentCandidate":true"#);
     }
     if let Some(basis) = source_line_basis {
         output.push_str(&format!(",\"sourceLineBasis\":{},\"decoded\":false,\"geometryDecoded\":false,\"positionsDecoded\":false",json_string(basis)));

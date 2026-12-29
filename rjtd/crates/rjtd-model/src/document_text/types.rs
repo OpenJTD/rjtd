@@ -2,12 +2,10 @@ use crate::*;
 
 pub(crate) const DOCUMENT_TEXT_INLINE_START_TAG: u32 = 0x001d;
 
-#[cfg(feature = "rendering")]
 pub(crate) const DOCUMENT_TEXT_TEXT_RUN_MARKER: u16 = 0x001f;
 
 pub(crate) const DOCUMENT_TEXT_TOC_PAGE_SELECTOR: u16 = 0x0101;
 
-#[cfg(feature = "rendering")]
 pub(crate) const DOCUMENT_TEXT_PAGE_BREAK_CONTROL: u16 = 0x000c;
 
 pub(crate) const DOCUMENT_TEXT_PATH: &str = "/DocumentText";

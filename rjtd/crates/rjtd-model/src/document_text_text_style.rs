@@ -6,7 +6,9 @@ pub(crate) use source::default_font_id;
 #[cfg(feature = "rendering")]
 pub(crate) use render::*;
 #[cfg(feature = "rendering")]
-pub(crate) use source::{document_text_style_resolver, document_view_style_payload};
+pub(crate) use source::{
+    document_text_source_font_size, document_text_style_resolver, document_view_style_payload,
+};
 
 #[cfg(all(test, feature = "rendering"))]
 mod tests {

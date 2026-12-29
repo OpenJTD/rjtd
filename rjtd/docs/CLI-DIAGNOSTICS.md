@@ -49,18 +49,25 @@ The result omits the path, document text and reading strings. On successful
 inspection, either decision exits with status zero. File and parsing errors
 still fail the command.
 
-- `status=accepted` includes `profile`, `rows` and `pages`. The
-  `horizontal-0915` profile covers named and ordered indexed bodies.
-  `compact` and `specialized` use their own rules.
+- `status=accepted` includes `profile`, `rows` and `pages`. For named and
+  ordered indexed bodies, `horizontal-0915` uses checked LineMark rows and
+  fixed84 PageMark entries. When the PageMark stream is absent,
+  `horizontal-0915-estimated-pages` keeps the checked rows and estimates
+  page placement from page-start flags, available height and line pitch.
+  An invalid PageMark cannot select this profile. `compact` and
+  `specialized` use their own rules.
 - `status=rejected` includes the first failed check and, when known, a
   zero-based `record` in LineMark. For example, `terminal-reset` means
   the final record failed validation. `ruby-binding` indicates a split or
   mismatched reading group. `page-flag` indicates a disagreement between
   a row and a saved page start.
 
-The command checks admission to this planner. Other projections or fallback
-wrapping may still render the document. Compare actual page breaks and
-glyph placement with the original application separately.
+The command checks admission to the saved-line planner. For example, a
+`missing-line-mark` result can still produce horizontal reflow. In
+`page-layer-tree`, `sourceLineBasis` distinguishes
+`horizontal-line-mark-estimated-pages` from `horizontal-reflow-candidate`.
+Only the former carries a saved `lineMarkRecordIndex`. Compare actual page
+breaks and glyph placement with the original application separately.
 
 ### Warnings after a successful command
 

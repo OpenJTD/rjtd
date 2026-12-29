@@ -62,6 +62,45 @@ They are separate from CI and from the [hosted viewer](../openjtd.github.io/READ
 | Compare the text tab with the CLI | All 65 controlled documents matched. The viewer produced SVG for all 83 pages. In 33 table cases, the following text came after the cells. |
 | Compare page bounds with 0.0.3 | On 22 pages from 13 synthetic inputs, the number of text elements outside the page fell from 28 to zero. This checks page bounds only. |
 
+## Ruby groups at fallback line boundaries (2026-12-29)
+
+For each [public JTD and Ichitaro PDF pair](https://github.com/OpenJTD/corpus/tree/main/samples/native),
+export the original JTD and two local copies. Remove only PageMark from one
+copy and both PageMark and LineMark from the other. Reopen each copy before
+export. The reference is the PDF for the original JTD. The copies test the
+renderer when records are missing. They were not opened in Ichitaro.
+
+| Body characters per line | Ichitaro PDF | Both marks | LineMark only | Neither mark |
+| --- | --- | --- | --- | --- |
+| `rb15-fit-plain` | 40/40/1 | 40/40/1 | 40/40/1 | 40/40/1 |
+| `rb15-half` | 39/40/2 | 39/40/2 | 39/40/2 | 39/40/2 |
+| `rb15-over` | 37/38/6 | 37/38/6 | 37/38/6 | 37/38/6 |
+
+Before the change all six copies wrapped at 35/35/11. The nine revised
+exports matched the extracted body and reading text on each line. The
+maximum differences in glyph origins were below 0.265 pt horizontally
+and 0.016 pt vertically. The comparison used characters above the 750 pt
+cutoff, excluding the footer.
+
+The [named and indexed controls](../rjtd/crates/rjtd-model/src/tests/native_indexed/reflow.rs)
+check page flags, rejected marks, source sizes, adjacent groups, combining
+marks, page limits and the distinction between saved and estimated rows.
+An indexed 60,000-character body produced 1,500 rows on 38 pages in both
+missing-mark cases. [Additional tests](../rjtd/crates/rjtd-model/src/tests/native_plain_pitch.rs)
+cover an explicit page break followed by ordinary text and a ruby group.
+At a body width of 150 mm the controls fit 40 cells of 3.75 mm and 39
+cells of 3.76 mm, both with and without saved rows.
+
+In a separate local check of 65 native inputs, all 83 page SVGs and page
+layer JSON outputs matched the build before the reflow change byte for
+byte. Plain-text exports were unchanged. Page counts matched the paired
+native PDFs. These checks establish stability on that set.
+
+The [issue 35 originals](https://github.com/OpenJTD/rjtd/issues/35#issuecomment-8122905773)
+were unavailable. Dividing the reading of a base longer than a whole line
+remains a proportional estimate. The controls do not establish general
+Japanese punctuation or native page-placement rules.
+
 ## PDF page text and layout extraction (2026-12-27)
 
 The native exporter places each page's drawing commands in its content stream

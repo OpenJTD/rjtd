@@ -442,6 +442,9 @@ pub(crate) fn page_construction_shape(
     if let Some(plan) = native_page_line_plan(document, layout, writing_mode) {
         return Ok(native_page_output_shape(&plan));
     }
+    if let Some(shape) = horizontal_reflow(document, layout, writing_mode, None) {
+        return Ok(shape);
+    }
     let normal = page_output_shape(document, layout, writing_mode)?;
     if !writing_mode.is_vertical() {
         return Ok(normal);
@@ -475,19 +478,17 @@ pub(crate) fn page_construction_shape(
 pub(crate) fn page_shape_for_paragraph(
     paragraph: &Paragraph,
     paragraph_breaks: &[usize],
-    mut wrap: LineWrap,
+    wrap: LineWrap,
     preflight: &mut PagePreflight,
 ) -> Result<bool> {
     let mut line_start = 0usize;
     let mut char_offset = 0usize;
-    for text in paragraph.visible_text_fragments() {
-        for character in text.chars() {
-            if wrap.break_before(character) {
-                page_shape_for_wrapped_line(line_start, char_offset, paragraph_breaks, preflight)?;
-                line_start = char_offset;
-            }
-            char_offset = checked_page_shape_add(char_offset, 1)?;
+    for (_, should_wrap) in wrap.paragraph_chars(paragraph, paragraph_breaks) {
+        if should_wrap {
+            page_shape_for_wrapped_line(line_start, char_offset, paragraph_breaks, preflight)?;
+            line_start = char_offset;
         }
+        char_offset = checked_page_shape_add(char_offset, 1)?;
     }
 
     if char_offset == 0 {

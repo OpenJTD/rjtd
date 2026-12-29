@@ -179,39 +179,36 @@ fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
 
 #[test]
 fn wrapped_ruby_keeps_the_reading_once_and_the_saved_type_size() {
-    let control = document(&[], false);
-    let layout = page_layout_with_source_margins(&control, page_layout_from_document(&control));
-    let width = layout.wrap_columns(WritingMode::Horizontal) / 2;
-    for (prefix, expected) in [
-        (width - 2, &["よみがなを"][..]),
-        (width - 1, &["よみ", "がなを"]),
-    ] {
+    // The body is 150 mm wide at 3.70 mm per fullwidth character. A
+    // five-character reading needs 2.5 cells, even over a two-cell base.
+    for (prefix, line_index) in [(34, 0), (35, 0), (37, 0), (38, 1), (39, 1), (40, 1)] {
         let mut units = vec![0x3042; prefix];
         units.extend(ruby_pair("よみがなを"));
         let core = DocumentCore::from_document(saved_rows(units, false, &[(1, 3)], [0xff, 592]));
         let lines = core.page_text_lines(0).unwrap();
-        assert_eq!(lines.len(), expected.len());
-        for (line, reading) in lines.iter().zip(expected) {
-            let fragments = page_text_line_fragments(&core.document, line);
-            let found = fragments
-                .iter()
-                .filter_map(|f| f.ruby_annotation.as_ref())
-                .map(|r| r.text.as_str())
-                .collect::<Vec<_>>();
-            assert_eq!(found, [*reading]);
-        }
+        assert_eq!(lines.len(), line_index + 1);
+        assert_eq!(
+            lines[0].char_end(),
+            if line_index == 0 { prefix + 2 } else { prefix }
+        );
+        let last = &lines[line_index];
+        assert!(last.text().ends_with("漢字"));
+        assert_eq!(last.char_end(), prefix + 2);
+        let fragments = page_text_line_fragments(&core.document, last);
+        let group = fragments.last().unwrap();
+        assert_eq!(group.text, "漢字");
+        assert_eq!(group.ruby_annotation.as_ref().unwrap().text, "よみがなを");
         assert_eq!(
             lines.iter().map(PageTextLine::text).collect::<String>(),
             format!("{}漢字", "あ".repeat(prefix))
         );
         let svg = core.render_page_svg(0).unwrap();
         let layer = core.get_page_layer_tree(0).unwrap();
-        assert_eq!(svg.matches("class=\"rjtd-ruby\"").count(), expected.len());
-        assert_eq!(layer.matches("\"rubyText\"").count(), expected.len());
-        for reading in expected {
-            assert_eq!(svg.matches(&format!(">{reading}</text>")).count(), 1);
-            assert!(layer.contains(&format!("\"rubyText\":\"{reading}\"")));
-        }
+        assert!(layer.contains("horizontal-reflow-candidate"));
+        assert!(!layer.contains("lineMarkRecordIndex"));
+        assert_eq!(svg.matches("class=\"rjtd-ruby\"").count(), 1);
+        assert_eq!(svg.matches(">よみがなを</text>").count(), 1);
+        assert_eq!(layer.matches("\"rubyText\":\"よみがなを\"").count(), 1);
         assert!(layer.contains("\"fontSize\":13.984"));
         assert!(layer.contains("\"rubyGeometryDecoded\":false"));
     }
@@ -269,15 +266,14 @@ fn short_ruby_crossing_a_page_is_neither_duplicated_nor_drawn_empty() {
         Metadata::default(),
         vec![Block::Paragraph(paragraph)],
     ));
-    assert!(
-        core.page_text_lines(0)
-            .unwrap()
-            .last()
-            .unwrap()
-            .text()
-            .ends_with('上')
+    assert_eq!(core.page_count(), 2);
+    assert_eq!(
+        core.page_text_lines(0).unwrap().last().unwrap().char_end(),
+        count - 1
     );
-    assert_eq!(core.page_text_lines(1).unwrap()[0].text(), "下");
+    let next = &core.page_text_lines(1).unwrap()[0];
+    assert_eq!(next.text(), "上下");
+    assert_eq!(next.char_start(), count - 1);
     let first = core.render_page_svg(0).unwrap();
     let second = core.render_page_svg(1).unwrap();
     assert!(!first.contains("class=\"rjtd-ruby\""));
@@ -351,4 +347,130 @@ fn plain_fixed_pitch_rejects_unknown_fields_direction_and_lost_source_binding() 
     }
     assert!(native_rule_line_placement(&doc, layout, 1).is_none());
     assert!(native_page_line_plan(&doc, layout, WritingMode::Horizontal).is_none());
+}
+
+fn base_with_reading(base: &str, reading: &str) -> Inline {
+    Inline::Ruby(RubyAnnotation::new(
+        base,
+        reading,
+        0x82,
+        UnknownObject::new(UnknownRecordKind::new(Some(0x1d)), vec![]),
+    ))
+}
+
+#[test]
+fn an_oversized_ruby_base_still_wraps_and_draws_every_reading_unit_once() {
+    let layout = PageLayout::default();
+    let mode = WritingMode::Horizontal;
+    let width = layout.wrap_columns(mode) / 2;
+    let base = "漢".repeat(width + 1);
+    let reading = "あ".repeat(width) + "い";
+    let p = Paragraph::new(vec![base_with_reading(&base, &reading)], None);
+    let doc = Document::new(Metadata::default(), vec![Block::Paragraph(p)]);
+    let core = DocumentCore::from_document(doc);
+    let lines = core.page_text_lines(0).unwrap();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].char_end(), width);
+    assert_eq!(lines[1].text(), "漢");
+    let readings = lines
+        .iter()
+        .flat_map(|l| page_text_line_fragments(&core.document, l))
+        .filter_map(|f| f.ruby_annotation.map(|r| r.text))
+        .collect::<Vec<_>>();
+    assert_eq!(readings, ["あ".repeat(width), "い".to_string()]);
+}
+
+#[test]
+fn moving_adjacent_groups_preserves_preflight_and_limits() {
+    let mode = WritingMode::Horizontal;
+    let layout = PageLayout::default();
+    let width = layout.wrap_columns(mode) / 2;
+    let p = Paragraph::new(
+        vec![
+            Inline::Text(TextRun::new("い".repeat(width - 1), None)),
+            base_with_reading("𠮷野", "よしの"),
+            base_with_reading(&"字".repeat(width - 1), "じ"),
+        ],
+        None,
+    );
+    let doc = Document::new(Metadata::default(), vec![Block::Paragraph(p)]);
+    let shape = page_construction_shape(&doc, layout, mode).unwrap();
+    assert_eq!((shape.pages, shape.lines), (1, 3));
+    assert!(matches!(
+        DocumentCore::from_document_with_limits(
+            doc.clone(),
+            ParseLimits::DEFAULT.with_max_page_lines(2)
+        ),
+        Err(Error::ResourceLimit { .. })
+    ));
+    let core = DocumentCore::from_document(doc);
+    let lines = core.page_text_lines(0).unwrap();
+    assert_eq!(lines.len(), shape.lines);
+    assert_eq!(lines[1].text(), "𠮷野");
+    assert_eq!(lines[2].char_start(), width + 1);
+}
+
+#[test]
+fn a_forced_break_before_ruby_does_not_add_an_empty_page() {
+    let control = document(&[], false);
+    let layout = page_layout_with_source_margins(&control, page_layout_from_document(&control));
+    let width = layout.wrap_columns(WritingMode::Horizontal) / 2;
+    let mut units = vec![0x3042; width - 1];
+    units.extend([0x000c, 0x001f]);
+    units.extend(ruby_pair("かんじ"));
+    let doc = saved_rows(units, false, &[(1, 3)], [0xff, 592]);
+    assert_eq!(projected_page_breaks(&doc).get(&0), Some(&vec![width - 1]));
+    let shape = page_construction_shape(&doc, layout, WritingMode::Horizontal).unwrap();
+    assert_eq!((shape.pages, shape.lines), (2, 2));
+    let core = DocumentCore::from_document(doc);
+    assert_eq!(core.page_count(), 2);
+    assert_eq!(core.page_text_lines(1).unwrap()[0].text(), "漢字");
+}
+
+#[test]
+fn a_page_break_resets_the_width_before_ordinary_text_and_following_ruby() {
+    for prefix in [34, 39, 40] {
+        let mut units = vec![0x3042; prefix];
+        units.extend([0x000c, 0x001f, 0x3044]);
+        units.extend(ruby_pair("かんじ"));
+        let doc = saved_rows(units, false, &[(1, 3)], [0xff, 592]);
+        let layout = page_layout_with_source_margins(&doc, page_layout_from_document(&doc));
+        let shape = page_construction_shape(&doc, layout, WritingMode::Horizontal).unwrap();
+        assert_eq!((shape.pages, shape.lines), (2, 2), "prefix {prefix}");
+        let core = DocumentCore::from_document(doc);
+        assert_eq!(core.page_count(), 2);
+        let second = core.page_text_lines(1).unwrap();
+        assert_eq!(second[0].text(), "い漢字");
+        assert_eq!(second[0].char_start(), prefix);
+        assert!(
+            core.get_page_layer_tree(1)
+                .unwrap()
+                .contains("horizontal-reflow-candidate")
+        );
+        assert_eq!(
+            core.render_page_svg(1)
+                .unwrap()
+                .matches(">かんじ</text>")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn two_character_base_at_column_40_moves_to_the_next_line() {
+    let paragraph = Paragraph::new(
+        vec![
+            Inline::Text(TextRun::new("あ".repeat(39), None)),
+            base_with_reading("漢字", "かんじ"),
+            Inline::Text(TextRun::new("。", None)),
+        ],
+        None,
+    );
+    let breaks = LineWrap::grid(80)
+        .paragraph_chars(&paragraph, &[])
+        .enumerate()
+        .filter_map(|(i, (_, wrap))| wrap.then_some(i))
+        .collect::<Vec<_>>();
+    assert_eq!(breaks, [39]);
 }

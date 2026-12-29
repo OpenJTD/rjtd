@@ -62,20 +62,8 @@ pub(super) fn is_body(doc: &Document, flow: &DocumentTextFlow) -> bool {
 }
 
 pub(super) fn rows(doc: &Document, flow: &DocumentTextFlow) -> Checked<Vec<SavedRow>> {
-    let bytes = document_text_raw_stream(doc).ok_or(reject("missing-body"))?;
     let named = flow.source_span().unit_start() == BASE_UNIT;
-    let spans = if named {
-        let span = map_document_text(bytes)
-            .content_span()
-            .ok_or(reject("body-span"))?;
-        if span.unit_start() != BASE_UNIT || span.unit_end() != flow.source_span().unit_end() {
-            return Err(reject("body-span"));
-        }
-        vec![span]
-    } else {
-        ordered_qlst_spans(bytes).ok_or(reject("unordered-or-invalid-parts"))?
-    };
-    let groups = payload_groups(flow, &spans)?;
+    let (spans, groups) = body_groups(doc, flow, false)?;
     let runs = source_runs(doc, !groups.is_empty()).ok_or(reject("source-binding"))?;
     let visible = checked_visible_units(flow, &runs).ok_or(reject("visible-text"))?;
     let line = raw_stream_bytes(doc, "/LineMark").ok_or(reject("missing-line-mark"))?;
@@ -170,13 +158,27 @@ fn saved_rows(
     Ok(rows)
 }
 
-fn payload_groups<'a>(
+pub(super) fn body_groups<'a>(
+    doc: &Document,
     flow: &'a DocumentTextFlow,
-    spans: &[DocumentTextSourceSpan],
-) -> Checked<Vec<FramedRuby<'a>>> {
+    reflow: bool,
+) -> Checked<(Vec<DocumentTextSourceSpan>, Vec<FramedRuby<'a>>)> {
+    let bytes = document_text_raw_stream(doc).ok_or(reject("missing-body"))?;
+    let named = flow.source_span().unit_start() == BASE_UNIT;
+    let spans = if named {
+        let span = map_document_text(bytes)
+            .content_span()
+            .ok_or(reject("body-span"))?;
+        if span.unit_start() != BASE_UNIT || span.unit_end() != flow.source_span().unit_end() {
+            return Err(reject("body-span"));
+        }
+        vec![span]
+    } else {
+        ordered_qlst_spans(bytes).ok_or(reject("unordered-or-invalid-parts"))?
+    };
     let events = flow.events();
     let mut groups = Vec::new();
-    for span in spans {
+    for span in &spans {
         let start = events.partition_point(|e| e.unit_end() <= span.unit_start());
         let end = events.partition_point(|e| e.unit_start() < span.unit_end());
         let mut body = events.get(start..end).ok_or(reject("part-boundary"))?;
@@ -196,17 +198,41 @@ fn payload_groups<'a>(
                     return Err(reject("text-control"));
                 }
                 body = &body[1..];
+            } else if reflow
+                && event.kind() == DocumentTextFlowKind::Control
+                && event.code() == Some(DOCUMENT_TEXT_PAGE_BREAK_CONTROL)
+            {
+                body = &body[1..];
+                // The scanner can expose the text-run terminator as its own
+                // opaque event. Never consume a longer or unrelated payload.
+                if body.first().is_some_and(|tail| {
+                    tail.kind() == DocumentTextFlowKind::Opaque
+                        && tail.unit_start() == event.unit_end()
+                        && tail.raw_words() == [DOCUMENT_TEXT_TEXT_RUN_MARKER]
+                }) {
+                    body = &body[1..];
+                }
             } else {
+                // Only the saved-row path requires a grouping record. An
+                // independently bound model pair can wrap without that record.
+                let header = event.kind() == DocumentTextFlowKind::Record;
+                let count = 8 + usize::from(header);
                 let group = body
-                    .get(..9)
-                    .and_then(|g| framed_ruby_events(g, span.unit_end()))
+                    .get(..count)
+                    .and_then(|g| {
+                        if reflow {
+                            ruby_pair_events(g, span.unit_end())
+                        } else {
+                            framed_ruby_events(g, span.unit_end())
+                        }
+                    })
                     .ok_or(reject("unsupported-frame"))?;
                 groups.push(group);
-                body = &body[9..];
+                body = &body[count..];
             }
         }
     }
-    Ok(groups)
+    Ok((spans, groups))
 }
 
 fn verify_row_boundaries(
@@ -249,18 +275,9 @@ fn verify_row_boundaries(
             return Err(reject("line-flags").at(row.record_index));
         }
         for group in &groups[..count] {
-            let base = group.base;
-            let reading = group.reading;
             let invalid = || reject("ruby-binding").at(row.record_index);
             let r = ruby.next().ok_or_else(invalid)?;
-            if row.unit_start > group.start
-                || row.unit_end < group.end
-                || r.base_text() != base.text()
-                || r.annotation_text() != reading.text()
-                || Some(r.annotation_selector()) != reading.selector()
-                || r.base_source_span().map(TextSourceSpan::unit_start)
-                    != Some(base.unit_start() + 1)
-            {
+            if row.unit_start > group.start || row.unit_end < group.end || !group.binds(r) {
                 return Err(invalid());
             }
         }
@@ -291,7 +308,7 @@ fn sequential_offsets<'a>() -> impl FnMut(&'a str, usize) -> Option<usize> {
     }
 }
 
-fn checked_visible_units(
+pub(super) fn checked_visible_units(
     flow: &DocumentTextFlow,
     runs: &[NativeSourceTextRun<'_>],
 ) -> Option<usize> {

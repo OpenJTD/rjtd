@@ -1182,6 +1182,14 @@ pub(super) fn page_layer_projection_json(
                     field,
                     if line.recorded_slot.is_some() || core.writing_mode.is_vertical() {
                         None
+                    } else if line.indexed_top_mm100.is_some() && line.compact_format.is_none() {
+                        if line.native_line_mark_index.is_none() {
+                            Some("horizontal-reflow-candidate")
+                        } else if core.document.page_marks().is_empty() {
+                            Some("horizontal-line-mark-estimated-pages")
+                        } else {
+                            None
+                        }
                     } else {
                         linked_footnote_body_line_top(
                             &core.document,

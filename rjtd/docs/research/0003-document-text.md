@@ -972,8 +972,25 @@ line gives 40/40/1 for `rb15-fit-plain`, 39/40/2 for `rb15-half` and
 base characters. The saved intervals reproduce these breaks. In a local
 PDF comparison, the largest differences in the extracted body and reading
 origins were below 0.27 pt horizontally and 0.02 pt vertically. This
-comparison covers these three pairs only. Other grouping records, mixed
-scripts and split pairs retain the fallback path.
+comparison covers these three pairs only.
+
+For a checked horizontal body with no PageMark, the renderer keeps the
+validated 0915 intervals. A page-start flag starts a new page, and the
+available height can force another break. The two recognized `0x100b`
+profiles with a 600 gap use an estimated 1.6 em pitch. Other profiles
+use the application line height or the default font size, whichever is
+larger. An invalid PageMark still rejects the saved plan.
+
+When no saved plan is usable, the renderer can recompute lines from a
+complete horizontal body with source margins, matching text and covered
+styles. An intact pair without the outer grouping record may take this
+path. It cannot establish a saved row. A reset of property 2 to zero has
+the same default-size meaning as in ordinary text. An explicit nonzero
+size on the reading remains unsupported. Uniform fullwidth paragraphs
+use whole cells. The cell count uses hundredths of a millimetre to avoid
+losing an exact fit to pixel rounding. Mixed runs use estimated advances and
+source sizes. An explicit page break resets the measure before the next
+character. These estimates supply no LineMark record index.
 
 For [#35](https://github.com/OpenJTD/rjtd/issues/35), if fallback wrapping
 splits a base of `B` characters, the boundary after character `i` uses
