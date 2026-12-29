@@ -1,13 +1,12 @@
 //! Plain header/footer text and the modern page-number switch.
 //! Header slots and view policy are verified and written together.
 use super::*;
+use crate::document_text::running_number_setting;
 use layout::record;
 use rjtd_core::header_stream::{
     HEADER_PATH, RUNNING_FORMAT, SLOT_FORMAT, SLOT_STYLE, create_header_text_slots,
 };
-use rjtd_core::style_stream::{
-    DOCUMENT_VIEW_STYLES_PATH as VIEW, parse_document_edit_style_sections, summarize_style_stream,
-};
+use rjtd_core::style_stream::{DOCUMENT_VIEW_STYLES_PATH as VIEW, summarize_style_stream};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JtdRunningText<'a> {
@@ -49,27 +48,6 @@ fn view_end(data: &[u8]) -> Option<usize> {
     let end = 6usize.checked_add(u32::from_be_bytes(data.get(6..10)?.try_into().ok()?) as usize)?;
     (end >= 10 && data.get(end..end + 4)? == [255, 255, 0, 0]).then_some(end)
 }
-fn options(data: &[u8]) -> Option<bool> {
-    let sections = parse_document_edit_style_sections(data)?;
-    let [format, settings] = sections.sections() else {
-        return None;
-    };
-    if sections.header() != &[255, 255, 0, 0]
-        || format.section_code() != 0x1001
-        || format.payload() != RUNNING_FORMAT
-        || settings.section_code() != 0x1002
-        || settings.payload().len() != 2026
-        || settings.payload()[..8] != [0, 3, 0, 8, 0, 0, 0, 1]
-        || !sections.trailing_bytes().is_empty()
-    {
-        return None;
-    }
-    match &settings.payload()[8..12] {
-        [0, 0, 0, 2] => Some(true),
-        [0, 0, 0, 0] => Some(false),
-        _ => None,
-    }
-}
 fn flag7(complex: bool) -> [u8; 11] {
     [
         0x84,
@@ -96,7 +74,10 @@ impl Policy {
     fn location(self, group: u16, distance: u16) -> Result<Vec<u8>> {
         let (mode, align) = if self.facing { (3, 2) } else { (0, 1) };
         let mut out = match group {
-            0x31 => vec![3, 0, 9, 1],
+            // The viewer uses the placement record to draw the number.
+            // Keep the distance and centre style for the next toggle.
+            0x31 if self.numbers => vec![3, 0, 9, 1],
+            0x31 => vec![3, 0, 8],
             0x32 => vec![3, mode, 11, align, 0],
             0x33 if self.facing => vec![3, mode, 11, 3, 0],
             0x33 => vec![3, 0, 10, 0],
@@ -108,8 +89,8 @@ impl Policy {
         out.extend(distance.to_be_bytes());
         Ok(out)
     }
-    pub(super) fn view(self, setup: JtdPageSetup) -> Result<Vec<u8>> {
-        let mut out = setup.view(None)?;
+    pub(super) fn view(self, setup: JtdPageSetup, family: u16) -> Result<Vec<u8>> {
+        let mut out = setup.view(None, family)?;
         out.truncate(out.len() - 4);
         out[3] = 2;
         record(&mut out, 0x1007, &flag7(self.facing || self.hide))?;
@@ -133,9 +114,14 @@ impl Policy {
         let size = (out.len() - 6) as u32;
         out[6..10].copy_from_slice(&size.to_be_bytes());
         out.extend([255, 255, 0, 0]);
-        let mut settings = [0; 2026];
-        settings[..8].copy_from_slice(&[0, 3, 0, 8, 0, 0, 0, 1]);
-        settings[11] = 2 * u8::from(self.numbers);
+        // 0x1002 contains a list of records, not a fixed-size buffer. Zero
+        // padding would be read as additional empty records by the viewer.
+        let mut settings = Vec::new();
+        let mut numbering = [0; 8];
+        numbering[3] = 1;
+        numbering[7] = 2 * u8::from(self.numbers);
+        record(&mut settings, 3, &numbering)?;
+        record(&mut settings, 0xffff, &[])?;
         for (key, value) in [(0x1001u16, RUNNING_FORMAT), (0x1002, &settings[..])] {
             out.extend(key.to_be_bytes());
             out.extend((value.len() as u32).to_be_bytes());
@@ -145,9 +131,9 @@ impl Policy {
     }
 }
 
-pub(super) fn compact_policy(setup: JtdPageSetup, data: &[u8]) -> Option<Policy> {
+pub(super) fn compact_policy(setup: JtdPageSetup, data: &[u8], family: u16) -> Option<Policy> {
     let end = view_end(data)?;
-    let numbers = options(data.get(end..)?)?;
+    let numbers = running_number_setting(data.get(end..)?)?;
     let summary = summarize_style_stream(data);
     let payload = |id| {
         let r = summary.records().iter().find(|r| r.code() == id)?;
@@ -159,15 +145,35 @@ pub(super) fn compact_policy(setup: JtdPageSetup, data: &[u8]) -> Option<Policy>
         hide: payload(0x1011)?.len() == 9,
         numbers,
     };
-    (policy.view(setup).ok()? == data).then_some(policy)
+    if policy.view(setup, family).ok()? == data {
+        return Some(policy);
+    }
+    // The first Nihime writer used FFFF, a permanently enabled placement
+    // and a padded 2026-byte settings list. Match the entire old view,
+    // including its zero tail. Never emit this layout on a fresh save.
+    if family != 0xffff {
+        return None;
+    }
+    let mut legacy = Policy {
+        numbers: true,
+        ..policy
+    }
+    .view(setup, family)
+    .ok()?;
+    let length = legacy.len() - 20;
+    legacy.truncate(length + 16);
+    legacy[length..length + 4].copy_from_slice(&2026u32.to_be_bytes());
+    legacy[length + 15] = 2 * u8::from(numbers);
+    legacy.resize(length + 4 + 2026, 0);
+    (legacy == data).then_some(policy)
 }
 
 // Existing documents retain all unrelated records and the entire settings
-// payload except for the checked page-number switch. Distances belong to
-// the producer. Only an inactive slot needs an initial distance.
+// payload except for the checked page-number switch. Preserve the producer's
+// distances when the number is hidden and shown again.
 fn update_view(data: &[u8], policy: Policy, initial: [u16; 2]) -> Result<Vec<u8>> {
     let end = view_end(data).ok_or_else(unsupported)?;
-    options(&data[end..]).ok_or_else(unsupported)?;
+    running_number_setting(&data[end..]).ok_or_else(unsupported)?;
     let summary = summarize_style_stream(data);
     let mut changed = std::collections::BTreeSet::new();
     let mut out = data[..10].to_vec();
@@ -185,6 +191,16 @@ fn update_view(data: &[u8], policy: Policy, initial: [u16; 2]) -> Result<Vec<u8>
             }
             0x1011 if value == flag11(false) || value == flag11(true) => {
                 flag11(policy.hide).to_vec()
+            }
+            0x3106 => {
+                let ([3, 0, 9, 1, hi, lo] | [3, 0, 8, hi, lo]) = value else {
+                    return Err(unsupported());
+                };
+                let d = u16::from_be_bytes([*hi, *lo]);
+                if !(1..=10000).contains(&d) {
+                    return Err(unsupported());
+                }
+                policy.location(0x31, d)?
             }
             0x3206 | 0x3306 | 0x3606 | 0x3706 => {
                 let group = key >> 8;
@@ -221,7 +237,7 @@ fn update_view(data: &[u8], policy: Policy, initial: [u16; 2]) -> Result<Vec<u8>
         record(&mut out, key, &value)?;
         cursor = stop;
     }
-    if changed.len() != 6 || cursor != end {
+    if changed.len() != 7 || cursor != end {
         return Err(unsupported());
     }
     let size = (out.len() - 6) as u32;
@@ -271,7 +287,10 @@ impl Document {
             numbers: options.numbers,
         };
         let new_view = if let Some(setup) = self.compact_page_setup() {
-            policy.view(setup)?
+            policy.view(
+                setup,
+                crate::document_text_text_style::default_font_id(self).ok_or_else(unsupported)?,
+            )?
         } else {
             let [_, _, top, bottom] = self
                 .page_margins_mm100_candidate()

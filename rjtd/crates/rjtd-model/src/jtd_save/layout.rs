@@ -1,7 +1,8 @@
 //! Modern view groups and saved line plans. Paper orientation is independent
 //! of writing direction. Preserve printer-specific bytes on source edits.
 use super::*;
-use crate::WritingMode;
+use crate::{WritingMode, document_text_text_style::default_font_id};
+use rjtd_core::font_stream::FONT_STREAM_PATH;
 use rjtd_core::style_stream::{DOCUMENT_VIEW_STYLES_PATH as VIEW, PAGE_LAYOUT_STYLE_PATH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,7 @@ impl JtdPageSetup {
         Ok(data)
     }
 
-    pub(super) fn view(self, old: Option<&[u8]>) -> Result<Vec<u8>> {
+    pub(super) fn view(self, old: Option<&[u8]>, family: u16) -> Result<Vec<u8>> {
         self.validate()?;
         let mut out = vec![];
         if let Some(bytes) = old {
@@ -140,12 +141,15 @@ impl JtdPageSetup {
             record(&mut out, 0x1001, &self.paper(None)?)?;
             record(&mut out, 0x1002, &self.margin())?;
             record(&mut out, 0x100b, &[2, 2, 88, 0, 4, 0, 0, 0, 8])?;
-            // 13 pt, default family. Per-run source formatting takes precedence.
+            // In a view default, FFFF does not resolve like a character-run
+            // reset. The viewer piles the glyphs at one origin. Bind the ID
+            // actually assigned by the font table, not a presumed slot.
+            let [hi, lo] = family.to_be_bytes();
             record(
                 &mut out,
                 0x1006,
                 &[
-                    31, 0, 0, 1, 203, 255, 255, 255, 254, 255, 254, 255, 253, 3, 0, 2, 0, 13, 0, 0,
+                    31, 0, 0, 1, 203, hi, lo, 255, 254, 255, 254, 255, 253, 3, 0, 2, 0, 13, 0, 0,
                 ],
             )?;
             out.extend([255, 255, 0, 0]);
@@ -157,6 +161,48 @@ impl JtdPageSetup {
 }
 
 impl Document {
+    fn compact_fonts(
+        &self,
+        source: &SourceContainer,
+        entries: &[CfbDirectoryEntry],
+        limit: usize,
+    ) -> Result<font::Fonts> {
+        let body = crate::document_text_raw_stream(self).ok_or_else(unsupported)?;
+        self.register_families(source, entries, body, &["BIZ UDPGothic"], limit)
+    }
+
+    // This runs on an edited, newly indexed compact copy. Preserve the
+    // existing character font IDs and all streams unrelated to the view.
+    pub(super) fn upgrade_legacy_view(&self, limit: usize) -> Result<Vec<u8>> {
+        let setup = self.compact_page_setup().ok_or_else(unsupported)?;
+        if default_font_id(self) != Some(0xffff) {
+            return Err(unsupported());
+        }
+        let source = self.writable_source()?;
+        let entries = source.directory_entries()?;
+        let fonts = self.compact_fonts(source, &entries, limit)?;
+        let family = *fonts.ids.first().ok_or_else(unsupported)?;
+        let old = read(
+            source,
+            stream_id(&entries, VIEW)?.ok_or_else(unsupported)?,
+            limit,
+        )?;
+        let view = if let Some(policy) = super::running::compact_policy(setup, &old, 0xffff) {
+            policy.view(setup, family)?
+        } else {
+            setup.view(None, family)?
+        };
+        self.rewrite_related(
+            source,
+            &[
+                (VIEW.to_owned(), view),
+                (FONT_STREAM_PATH.to_owned(), fonts.after),
+            ],
+            limit,
+        )?
+        .ok_or_else(unsupported)
+    }
+
     /// Return a copy with modern paper size, margins and direction updated.
     /// A separate section or PageLayoutStyle takes precedence and is not
     /// safe to replace by changing the view defaults alone.
@@ -175,16 +221,29 @@ impl Document {
         let before = stream_id(&entries, VIEW)?
             .map(|id| read(source, id, limit))
             .transpose()?;
+        let mut streams = Vec::new();
+        let family = if before.is_none() {
+            // Initialize a fresh view with the editor's default Japanese
+            // sans-serif family. An existing view owns its own font selection.
+            let fonts = self.compact_fonts(source, &entries, limit)?;
+            if fonts.before != fonts.after {
+                streams.push((FONT_STREAM_PATH.to_owned(), fonts.after));
+            }
+            *fonts.ids.first().ok_or_else(unsupported)?
+        } else {
+            default_font_id(self).unwrap_or(0xffff)
+        };
         let view = if let Some(old) = self.compact_page_setup()
             && let Some(policy) = before
                 .as_deref()
-                .and_then(|data| super::running::compact_policy(old, data))
+                .and_then(|data| super::running::compact_policy(old, data, family))
         {
-            policy.view(settings)?
+            policy.view(settings, family)?
         } else {
-            settings.view(before.as_deref())?
+            settings.view(before.as_deref(), family)?
         };
-        let copy = self.related_streams(&[(VIEW.to_owned(), view)], limit)?;
+        streams.push((VIEW.to_owned(), view));
+        let copy = self.related_streams(&streams, limit)?;
         let checked = parse_document(&copy)?;
         let [w, h] = settings.size.map(u32::from);
         let mode = if settings.vertical {
@@ -219,8 +278,9 @@ impl Document {
             .unknown_styles()
             .iter()
             .find(|s| s.name() == Some(VIEW))?;
-        (setup.view(None).ok()?.as_slice() == view.payload()
-            || super::running::compact_policy(setup, view.payload()).is_some())
+        let family = default_font_id(self)?;
+        (setup.view(None, family).ok()?.as_slice() == view.payload()
+            || super::running::compact_policy(setup, view.payload(), family).is_some())
         .then_some(setup)
     }
 }

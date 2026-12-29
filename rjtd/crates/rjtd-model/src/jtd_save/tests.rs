@@ -339,7 +339,12 @@ fn resizing_the_only_stream_does_not_leave_its_old_payload_in_free_sectors() {
     let token = "REPLACED-ORIGINAL-文字";
     let encoded: Vec<_> = token.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let large = token.repeat(200);
-    let mut bytes = Document::create_plain_jtd("短文", LIMIT).unwrap();
+    // Exercise a single-stream container explicitly. New documents also
+    // have a segment index, so their mini sectors may be noncontiguous.
+    let mut bytes = crate::tests::support::cfb_with_streams(&[(
+        "/DocumentText",
+        &create_document_text("短文", LIMIT).unwrap(),
+    )]);
     for wanted in [large.as_str(), "", token, &large, "短文"] {
         bytes = parse_document(&bytes)
             .unwrap()
@@ -988,6 +993,47 @@ fn native_paragraph_and_reading_controls_keep_structural_neighbors() {
 }
 
 #[test]
+fn new_view_binds_the_default_face_across_header_and_paper_changes() {
+    let mut setup = JtdPageSetup {
+        size: [21000, 29700],
+        margins: [2000; 4],
+        vertical: false,
+    };
+    let raw = Document::create_plain_jtd("ABC 123", LIMIT).unwrap();
+    let page = parse_document(&raw)
+        .unwrap()
+        .prepare_original_page_setup(setup, LIMIT)
+        .unwrap();
+    let header = parse_document(&page)
+        .unwrap()
+        .prepare_original_running_text(
+            JtdRunningText {
+                header: "表題",
+                ..Default::default()
+            },
+            LIMIT,
+        )
+        .unwrap();
+    setup.vertical = true;
+    let vertical = parse_document(&header)
+        .unwrap()
+        .prepare_original_page_setup(setup, LIMIT)
+        .unwrap();
+    for bytes in [&page, &header, &vertical] {
+        let doc = parse_document(bytes).unwrap();
+        let id = crate::document_text_text_style::default_font_id(&doc).unwrap();
+        assert_eq!(id, 1);
+        assert!(
+            doc.fonts()
+                .iter()
+                .any(|f| f.id() == id && f.name() == "BIZ UDPGothic")
+        );
+        assert_eq!(doc.text_font_runs(), vec![(16..23, "BIZ UDPGothic")]);
+        assert_eq!(doc.save_jtd(LIMIT).unwrap(), *bytes);
+    }
+}
+
+#[test]
 fn page_view_creation_and_orientation_are_independent_of_direction() {
     let mut data = Document::create_plain_jtd("縦組み\nA", LIMIT).unwrap();
     for (size, vertical) in [
@@ -1073,6 +1119,103 @@ fn measured(rows: usize, per_page: usize, len: usize) -> Vec<crate::JtdLineStart
             page_start: i % per_page == 0,
         })
         .collect()
+}
+
+#[test]
+fn only_edited_legacy_compact_copies_gain_viewer_metadata() {
+    use crate::tests::support::cfb_with_streams;
+    use rjtd_core::style_stream::summarize_style_stream;
+    let setup = JtdPageSetup {
+        size: [21000, 29700],
+        margins: [2000; 4],
+        vertical: false,
+    };
+    let plain = Document::create_plain_jtd("ABC", LIMIT).unwrap();
+    let page = parse_document(&plain)
+        .unwrap()
+        .prepare_original_page_setup(setup, LIMIT)
+        .unwrap();
+    let header = parse_document(&page)
+        .unwrap()
+        .prepare_original_running_text(
+            JtdRunningText {
+                header: "Title",
+                numbers: true,
+                ..Default::default()
+            },
+            LIMIT,
+        )
+        .unwrap();
+    let full = parse_document(&header)
+        .unwrap()
+        .prepare_original_line_layout(None, &measured(1, 1, 3), LIMIT)
+        .unwrap();
+    let get = |path| read_cfb_stream(&full, path).unwrap();
+    // Reproduce the old, unclassified writer with a zero-filled settings
+    // tail and an unresolved view default. Its active number position was
+    // present even when the saved switch was off.
+    let mut view = get("/DocumentViewStyles");
+    let id = summarize_style_stream(&view)
+        .records()
+        .iter()
+        .find(|r| r.code() == 0x1006)
+        .unwrap()
+        .offset()
+        + 4
+        + 5;
+    view[id..id + 2].fill(255);
+    let len = view.len() - 20;
+    view.truncate(len + 12);
+    view[len..len + 4].copy_from_slice(&2026u32.to_be_bytes());
+    view.resize(len + 4 + 2026, 0);
+    let original = |v: &[u8]| {
+        cfb_with_streams(&[
+            ("/DocumentText", &get("/DocumentText")),
+            ("/DocumentViewStyles", v),
+            ("/Header", &get("/Header")),
+            ("/LineMark", &get("/LineMark")),
+            ("/PaperMark", &get("/PaperMark")),
+            ("/PageMark", &get("/PageMark")),
+        ])
+    };
+    let old = original(&view);
+    let doc = parse_document(&old).unwrap();
+    assert_eq!(doc.compact_page_setup(), Some(setup));
+    assert_eq!(doc.save_jtd(LIMIT).unwrap(), old);
+    for body in ["春BC", "春風BC"] {
+        let changed = doc.save_jtd_with_text(body, LIMIT).unwrap();
+        let after = parse_document(&changed).unwrap();
+        assert_eq!(text(&changed), body);
+        assert_eq!(after.compact_page_setup(), Some(setup));
+        assert!(
+            !after
+                .running_text_source_candidate()
+                .unwrap()
+                .page_number_enabled()
+        );
+        assert_eq!(
+            read_cfb_stream(&changed, "/Header").unwrap(),
+            get("/Header")
+        );
+        assert!(
+            read_cfb_stream(&changed, "/\u{4}JSRV_SegmentInformation")
+                .unwrap()
+                .starts_with(b"VDA_DOC\0")
+        );
+        assert_eq!(
+            crate::document_text_text_style::default_font_id(&after),
+            Some(1)
+        );
+    }
+    *view.last_mut().unwrap() = 1;
+    let foreign = parse_document(&original(&view)).unwrap();
+    assert_eq!(foreign.compact_page_setup(), None);
+    let saved = foreign.save_jtd_with_text("春BC", LIMIT).unwrap();
+    assert!(read_cfb_stream(&saved, "/\u{4}JSRV_SegmentInformation").is_err());
+    assert_eq!(
+        read_cfb_stream(&saved, "/DocumentViewStyles").unwrap(),
+        view
+    );
 }
 
 #[test]
@@ -1508,11 +1651,34 @@ fn running_text_and_policy_survive_sheet_changes() {
             .unwrap();
         let doc = parse_document(&data).unwrap();
         assert_eq!(doc.compact_page_setup(), Some(setup));
+        let mut view = read_cfb_stream(&data, "/DocumentViewStyles").unwrap();
+        let end = 6 + u32::from_be_bytes(view[6..10].try_into().unwrap()) as usize;
+        // The viewer must encounter the terminator immediately after the
+        // record. Padding a native-sized settings buffer makes it unreadable.
+        let flag = 2 * u8::from(options.numbers);
+        let expected = [
+            0x10, 2, 0, 0, 0, 16, 0, 3, 0, 8, 0, 0, 0, 1, 0, 0, 0, flag, 255, 255, 0, 0,
+        ];
+        assert!(view.ends_with(&expected));
+        let setting = crate::document_text::running_number_setting;
+        assert_eq!(setting(&view[end..]), Some(options.numbers));
+        view.pop();
+        assert_eq!(setting(&view[end..]), None);
+        view.push(1);
+        assert_eq!(setting(&view[end..]), None);
         assert_eq!(
             doc.prepare_original_running_text(options, LIMIT).unwrap(),
             data
         );
         let old = doc.running_text_source_candidate().unwrap();
+        let pos =
+            crate::document_text_text_style::document_view_style_payload(&doc, 0x3106).unwrap();
+        let [hi, lo] = old.page_number_distance_mm100().to_be_bytes();
+        if options.numbers {
+            assert_eq!(pos, [3, 0, 9, 1, hi, lo]);
+        } else {
+            assert_eq!(pos, [3, 0, 8, hi, lo]);
+        }
         setup.size.swap(0, 1);
         setup.vertical = !setup.vertical;
         data = doc.prepare_original_page_setup(setup, LIMIT).unwrap();
@@ -1576,6 +1742,29 @@ fn native_running_slots_retain_layout_and_private_settings() {
             v[v.len() - 2014..].to_vec()
         };
         assert_eq!(trailer(&data), trailer(&copy));
+        let hidden = after
+            .prepare_original_running_text(
+                JtdRunningText {
+                    numbers: false,
+                    ..options
+                },
+                LIMIT,
+            )
+            .unwrap();
+        let off = parse_document(&hidden).unwrap();
+        let placement = crate::document_text_text_style::document_view_style_payload;
+        let active = placement(&after, 0x3106).unwrap();
+        assert_eq!(
+            placement(&off, 0x3106).unwrap(),
+            [3, 0, 8, active[4], active[5]]
+        );
+        assert_eq!(placement(&off, 0x3107), placement(&after, 0x3107));
+        assert_eq!(trailer(&hidden), trailer(&data));
+        let shown = off.prepare_original_running_text(options, LIMIT).unwrap();
+        assert_eq!(
+            read_cfb_stream(&shown, "/DocumentViewStyles").unwrap(),
+            read_cfb_stream(&copy, "/DocumentViewStyles").unwrap()
+        );
         assert_eq!(
             read_cfb_stream(&data, "/DocumentText").unwrap(),
             read_cfb_stream(&copy, "/DocumentText").unwrap()

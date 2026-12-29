@@ -44,6 +44,65 @@ builds share the same serialization rules.
 | Editable drawings and multiple images at a shared anchor | Shape geometry, stacking, shared anchor and object identities | Save a single object, move or resize it, then add a second at the same anchor. Check the embedding and placement records together. |
 | Printing date, field evaluation, general bookmark and index updates | Arguments, hidden decorations, dependency links and cache refresh rules | Separate changes to the label, target and evaluated value. Compare a fresh native save with an explicit native refresh. |
 
+## Windows viewer comparisons
+
+The following observations apply to the controlled samples and Ichitaro
+Viewer 32.0 on Windows. The tests used copies of files and did not examine
+the viewer implementation.
+
+- The 158 local JTD files and 65 controlled native JTD files shared root
+  class ID `78597001-1d84-11cf-9713-0020afd806f4`. Clearing that ID on
+  a working original caused a version warning. Setting it on a generated
+  file alone still produced a read error.
+- All 65 controlled originals contained `/\x04JSRV_SegmentInformation`.
+  After adding a matching directory, the viewer opened the test body.
+  A separate compound file containing the class ID, the directory and a
+  single `/DocumentText` stream displayed `ABC 123` correctly.
+- In this profile the directory begins with `VDA_DOC\0`. The header is
+  240 bytes. Little-endian 16-bit fields at offsets 16 and 18 give the
+  96-byte stride and record count. Each record has a UTF-16LE root name
+  at offset 0, a 32-bit little-endian byte length at 68 and an observed
+  flag at 72. The writer uses the observed flags for supported names.
+  A storage such as `EmbedItems` has a zero length and flag. Its children
+  have no separate root record. The writer updates only an exact match
+  for the directory it generates. Other producers' directories stay intact.
+- With the same compact view, body and font table, only two bytes differed
+  between a sample with overlapping glyphs and a readable one. The default
+  font reference at offsets 5 and 6 of the `0x1006` payload changed from
+  `FF FF` to `00 01`, the registered ID. This comparison does not change
+  the meaning of resets in individual character runs.
+- The extended `0x1002` section of `/DocumentViewStyles` holds typed
+  records. The controlled native files ended the list with `FF FF 00 00`.
+  With the body, header and other settings unchanged, a 12-byte record
+  followed by zero padding failed to open, even with an end marker at the
+  far end of the padding. Ending the list immediately after the record
+  (16 bytes total) displayed the header and page number. This is a compact
+  output rule. The writer preserves all other native settings records.
+- The first `0x1002` record's final word alone did not switch off page
+  numbers. Using a zero value with a full native settings list still showed
+  the number. In the sequential `0x3106` payload, replacing `03 00 09 01`
+  with `03 00 08` and keeping the two-byte bottom distance hid the number
+  while leaving the header and footer in place. Changing the alignment byte
+  in `0x3107` alone moved the number to the left. The writer keeps the
+  centred style, the distance and slot 0 so that numbering can be restored.
+  These results cover the tested horizontal profile. They do not establish
+  the meaning of every flag in the extended settings or of print options.
+
+In the final viewer check, the six previously rejected outputs opened:
+two short bodies, a poem, its variable-length re-edit, a vertical example
+and a reading program with a table and footnote. A generated document
+retained both running texts across an off/on/off numbering cycle. A
+three-page native document retained its header and footer on all pages,
+hid all numbers and then displayed 1, 2 and 3 again. The restored native
+copy had the same logical streams as the input.
+
+The six original Nihime 0.0.1 files were also reopened in Nihime and
+edited. Substituting one character and expanding it to two characters
+produced 12 copies. All opened in the viewer without a warning. The
+short text cases exercise the same-length path that could otherwise
+bypass the writer. Unchanged saves still reproduce the original bytes.
+Editing or resaving in the full Ichitaro application remains unverified.
+
 ## Preservation and re-evaluation
 
 Keep unrelated container entries, unknown properties and source-only

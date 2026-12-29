@@ -6,6 +6,34 @@ use rjtd_core::style_stream::{
     parse_document_edit_style_sections, summarize_style_stream,
 };
 
+pub(crate) fn running_number_setting(data: &[u8]) -> Option<bool> {
+    let sections = parse_document_edit_style_sections(data)?;
+    let [format, settings] = sections.sections() else {
+        return None;
+    };
+    if sections.header() != &[255, 255, 0, 0]
+        || format.section_code() != 0x1001
+        || format.payload() != RUNNING_FORMAT
+        || settings.section_code() != 0x1002
+        || settings.payload().get(..8)? != [0, 3, 0, 8, 0, 0, 0, 1]
+        || !sections.trailing_bytes().is_empty()
+    {
+        return None;
+    }
+    // Preserve the bounded native settings profile and recognize just the
+    // writer's single, terminated page-number record for compact documents.
+    match settings.payload().len() {
+        2026 => (),
+        16 if settings.payload()[12..] == [0xff, 0xff, 0, 0] => (),
+        _ => return None,
+    }
+    match &settings.payload()[8..12] {
+        [0, 0, 0, 2] => Some(true),
+        [0, 0, 0, 0] => Some(false),
+        _ => None,
+    }
+}
+
 impl Document {
     pub fn header_text_candidates(&self) -> Vec<HeaderTextCandidate> {
         let mut streams = self
@@ -159,25 +187,7 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
     {
         return None;
     }
-    let trailer = parse_document_edit_style_sections(bytes.get(end..)?)?;
-    let [format, settings] = trailer.sections() else {
-        return None;
-    };
-    if trailer.header() != &[0xff, 0xff, 0, 0]
-        || !trailer.trailing_bytes().is_empty()
-        || format.section_code() != 0x1001
-        || format.payload() != RUNNING_FORMAT
-        || settings.section_code() != 0x1002
-        || settings.payload().len() != 2026
-        || settings.payload().get(..8) != Some(&[0, 3, 0, 8, 0, 0, 0, 1])
-    {
-        return None;
-    }
-    let page_number_enabled = match settings.payload().get(8..12)? {
-        [0, 0, 0, 0] => false,
-        [0, 0, 0, 2] => true,
-        _ => return None,
-    };
+    let page_number_enabled = running_number_setting(bytes.get(end..)?)?;
     for group in [0x31, 0x32, 0x33, 0x36, 0x37] {
         if record(group * 256 + 4)? != SLOT_FORMAT || record(group * 256 + 5)? != SLOT_STYLE {
             return None;
@@ -225,8 +235,10 @@ pub(super) fn native_running_source(document: &Document) -> Option<NativeRunning
     let header_mm100 = [distance(primary_header)?, distance(secondary_header)?];
     let footer_mm100 = [distance(primary_footer)?, distance(secondary_footer)?];
     let number = record(0x3106)?;
-    if number.len() != 6 || number.get(..4) != Some(&[3, 0, 9, 1]) {
-        return None;
+    match number {
+        [3, 0, 9, 1, _, _] => (),
+        [3, 0, 8, _, _] if !page_number_enabled => (),
+        _ => return None,
     }
     let number_mm100 = distance(number)?;
     Some(NativeRunningSource {

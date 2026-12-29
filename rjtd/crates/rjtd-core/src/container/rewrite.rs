@@ -83,13 +83,21 @@ fn write_copy(
     result
 }
 
-/// Create a minimal CFB containing just the supplied DocumentText stream.
+// Only new documents and recognized, classless compact copies get this ID.
+const JTD_CLASS: &str = "78597001-1d84-11cf-9713-0020afd806f4";
+
+/// Create a JTD compound file with a named body and its native segment index.
 /// This does not supply any of Ichitaro's optional settings or layout streams.
 pub fn create_document_text_cfb_with_limit(text: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let index = segments::initial(text.len())?;
     let bytes = write_copy(Vec::new(), limit, |file| {
-        let mut stream = file.create_stream("/DocumentText")?;
-        stream.write_all(text)?;
-        stream.flush()
+        file.set_storage_clsid("/", JTD_CLASS.parse().expect("valid JTD class ID"))?;
+        for (name, payload) in [("/DocumentText", text), (segments::PATH, index.as_slice())] {
+            let mut stream = file.create_stream(name)?;
+            stream.write_all(payload)?;
+            stream.flush()?;
+        }
+        Ok(())
     })?;
     let mut check = cfb::CompoundFile::open_strict(Cursor::new(&bytes))?;
     let mut stream = check.open_stream("/DocumentText")?;
@@ -145,6 +153,20 @@ pub fn rewrite_cfb_with_additions(
     additions: &[(&str, &[u8])],
     limit: usize,
 ) -> Result<Vec<u8>> {
+    rewrite_checked(data, changes, additions, limit, false)
+}
+
+pub(super) fn add_legacy_index(data: &[u8], index: &[u8], limit: usize) -> Result<Vec<u8>> {
+    rewrite_checked(data, &[], &[(segments::PATH, index)], limit, true)
+}
+
+fn rewrite_checked(
+    data: &[u8],
+    changes: &[CfbStreamReplacement<'_>],
+    additions: &[(&str, &[u8])],
+    limit: usize,
+    add_legacy_index: bool,
+) -> Result<Vec<u8>> {
     if data.len() > limit {
         return Err(limit_error(limit, data.len()));
     }
@@ -167,14 +189,15 @@ pub fn rewrite_cfb_with_additions(
         if !path.starts_with('/')
             || path.len() > 128
             || !path.is_ascii()
-            || path[1..].split('/').any(|part| {
-                part.is_empty()
-                    || part.len() > 31
-                    || matches!(part, "." | "..")
-                    || part
-                        .bytes()
-                        .any(|b| b < 32 || matches!(b, b'\\' | b':' | b'!'))
-            })
+            || !(add_legacy_index && path == segments::PATH)
+                && path[1..].split('/').any(|part| {
+                    part.is_empty()
+                        || part.len() > 31
+                        || matches!(part, "." | "..")
+                        || part
+                            .bytes()
+                            .any(|b| b < 32 || matches!(b, b'\\' | b':' | b'!'))
+                })
             || !names.insert(path.to_ascii_uppercase())
         {
             return Err(Error::Unsupported("invalid or conflicting CFB addition"));
@@ -258,6 +281,9 @@ pub fn rewrite_cfb_with_additions(
         }
     }
     let mut bytes = write_copy(scratch, limit, |file| {
+        if add_legacy_index {
+            file.set_storage_clsid("/", JTD_CLASS.parse().expect("valid JTD class ID"))?;
+        }
         for change in changes {
             let path = input.entries[change.directory_id]
                 .path
@@ -414,6 +440,25 @@ fn release_unused_root_sectors(bytes: &mut [u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_new_jtd_files_without_reclassifying_existing_containers() {
+        let id = |data: &[u8]| {
+            cfb::CompoundFile::open_strict(Cursor::new(data))
+                .unwrap()
+                .root_entry()
+                .clsid()
+                .to_string()
+        };
+        let created = create_document_text_cfb_with_limit(b"text", 8192).unwrap();
+        assert_eq!(id(&created), "78597001-1d84-11cf-9713-0020afd806f4");
+        for data in [created, fixture()] {
+            let extended =
+                rewrite_cfb_with_additions(&data, &[], &[("/Font", b"test")], 65536).unwrap();
+            assert_eq!(id(&extended), id(&data));
+        }
+    }
+
     fn fixture() -> Vec<u8> {
         let mut file =
             cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))

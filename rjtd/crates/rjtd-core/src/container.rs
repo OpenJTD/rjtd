@@ -5,11 +5,13 @@ use std::io::{Cursor, Read};
 
 mod patch;
 mod rewrite;
+mod segments;
 pub use patch::{CfbStreamPatch, patch_cfb_stream_by_id_with_limit};
 pub use rewrite::{
     CfbStreamReplacement, create_document_text_cfb_with_limit, rewrite_cfb_streams_with_limit,
     rewrite_cfb_with_additions, rewrite_cfb_with_new_font_stream,
 };
+pub use segments::{index_legacy_compact_jtd, rewrite_jtd_with_additions};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Container {
