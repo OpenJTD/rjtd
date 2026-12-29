@@ -20,6 +20,7 @@ pub(crate) struct NativeControlTableBorderProjection {
 
 #[derive(Debug, Clone)]
 pub(crate) struct NativeControlTableTextSlot {
+    pub(crate) fixed_advance: Option<f32>,
     pub(crate) candidate_index: usize,
     pub(crate) preferred_font: Option<String>,
     pub(crate) text: String,
@@ -61,6 +62,7 @@ pub(crate) struct NativeControlFlowTextSlot {
     pub(crate) preceding_header_offset_units: u16,
     pub(crate) preceding_header_extent_units: u16,
     pub(crate) raw_span_flags: [u16; 2],
+    pub(crate) fixed_advance: Option<f32>,
     pub(crate) text_length_px: Option<f32>,
     pub(crate) word_justification_width_px: Option<f32>,
     pub(crate) character_style: Option<(DocumentTextCharacterStyle, Option<String>)>,
@@ -218,7 +220,7 @@ pub(crate) fn native_control_flow_text_projection(
                 layout.margin_top_px() + line.line_mark_record_index as f32 * pitch + font_size.px
                     - native_rule_baseline_raise(document, font_size.px);
             (baseline_y <= layout.height_px()).then_some(NativeControlFlowTextSlot {
-                preferred_font: table_run_font(document, &resolver, &line.source_span),
+                preferred_font: table_run_font(document, &resolver, &line.text, &line.source_span),
                 text: line.text,
                 x: layout.margin_left_px(),
                 text_anchor: "start",
@@ -233,6 +235,7 @@ pub(crate) fn native_control_flow_text_projection(
                 preceding_header_offset_units: header.offset_units,
                 preceding_header_extent_units: header.extent_units,
                 raw_span_flags: [header.raw_words[6], header.raw_words[7]],
+                fixed_advance: None,
                 text_length_px: None,
                 word_justification_width_px: None,
                 character_style: None,
@@ -489,7 +492,7 @@ pub(super) fn rule_text_with_grid(
                 }
                 let source_trim = if whitespace_only { 0 } else { leading };
                 slots.push(NativeControlFlowTextSlot {
-                    preferred_font: table_run_font(document, &resolver, &visible_span),
+                    preferred_font: table_run_font(document, &resolver, text, &visible_span),
                     text: text.to_string(),
                     x,
                     text_anchor,
@@ -516,6 +519,20 @@ pub(super) fn rule_text_with_grid(
                     preceding_header_offset_units: words[4],
                     preceding_header_extent_units: words[5],
                     raw_span_flags: [words[6], words[7]],
+                    fixed_advance: if text_length_px.is_none()
+                        && word_justification_width_px.is_none()
+                        && !whitespace_only
+                    {
+                        crate::document_text_text_style::table_fixed_advance(
+                            document,
+                            &resolver,
+                            &visible_span,
+                            text,
+                            font_size.px,
+                        )
+                    } else {
+                        None
+                    },
                     text_length_px,
                     word_justification_width_px,
                     character_style: None,
@@ -604,19 +621,24 @@ pub(crate) fn push_native_control_table_text_svg(
                 slot.source_span.unit_start(),
                 slot.source_span.unit_start() + slot.leading_space_count,
             ));
-            push_svg_text_run(
-                svg,
-                "rjtd-text rjtd-native-control-table-cell",
-                slot.x,
-                slot.baseline_y,
-                &table_font_stack(slot.preferred_font.as_deref(), font_family),
-                slot.font_size.px,
-                fallback_text_fill_color(),
-                &slot.text,
-                None,
-                None,
-                None,
-            );
+            if let Some(width) = slot.fixed_advance {
+                let family = table_font_stack(slot.preferred_font.as_deref(), font_family);
+                svg.push_str(&format!(r#"<text class="rjtd-text rjtd-native-control-table-cell" x="{:.3}" y="{:.3}" font-family="{}" font-size="{:.3}" fill="{}" letter-spacing="0" xml:space="preserve" textLength="{width:.3}" lengthAdjust="spacingAndGlyphs">{}</text>"#,slot.x,slot.baseline_y,escape_xml(&family),slot.font_size.px,fallback_text_fill_color(),escape_xml(&svg_visual_text(&slot.text))));
+            } else {
+                push_svg_text_run(
+                    svg,
+                    "rjtd-text rjtd-native-control-table-cell",
+                    slot.x,
+                    slot.baseline_y,
+                    &table_font_stack(slot.preferred_font.as_deref(), font_family),
+                    slot.font_size.px,
+                    fallback_text_fill_color(),
+                    &slot.text,
+                    None,
+                    None,
+                    None,
+                );
+            }
             svg.push_str("</g>");
         }
         svg.push_str("</g>");
@@ -740,8 +762,13 @@ fn push_native_control_flow_text_svg(
             if scale.is_some() {
                 svg.push_str("</g>");
             }
-        } else if let Some(width) = slot.text_length_px {
-            svg.push_str(&format!("<text class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{:.3}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\" textLength=\"{width:.3}\" lengthAdjust=\"spacing\">{}</text>", slot.x, slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), escape_xml(&svg_visual_text(&slot.text))));
+        } else if let Some(width) = slot.fixed_advance.or(slot.text_length_px) {
+            let adjust = if slot.fixed_advance.is_some() {
+                "spacingAndGlyphs"
+            } else {
+                "spacing"
+            };
+            svg.push_str(&format!("<text class=\"rjtd-text rjtd-native-control-flow-line\" x=\"{:.3}\" y=\"{:.3}\" font-family=\"{}\" font-size=\"{:.3}\" fill=\"{}\" letter-spacing=\"0\" xml:space=\"preserve\" textLength=\"{width:.3}\" lengthAdjust=\"{adjust}\">{}</text>", slot.x, slot.baseline_y, escape_xml(font_family), slot.font_size.px, fallback_text_fill_color(), escape_xml(&svg_visual_text(&slot.text))));
         } else if let Some(width) = slot.word_justification_width_px {
             let unit = slot.source_span.unit_start();
             let spacing = measured_widths
@@ -977,7 +1004,14 @@ fn native_control_table_text_projection(
                 return None;
             }
             slots.push(NativeControlTableTextSlot {
-                preferred_font: table_run_font(document, &resolver, &visible_span),
+                fixed_advance: crate::document_text_text_style::table_fixed_advance(
+                    document,
+                    &resolver,
+                    &visible_span,
+                    segment.text(),
+                    font_size.px,
+                ),
+                preferred_font: table_run_font(document, &resolver, segment.text(), &visible_span),
                 candidate_index: candidate.index(),
                 text: segment.text().to_string(),
                 x,
@@ -1197,6 +1231,7 @@ mod tests {
     #[test]
     fn control_cell_padding_keeps_raw_source_range_and_separate_prefix_provenance() {
         let slot = NativeControlTableTextSlot {
+            fixed_advance: None,
             preferred_font: None,
             candidate_index: 0,
             text: "ABCDEF".into(),
@@ -1556,6 +1591,7 @@ mod tests {
                 preceding_header_offset_units: 2,
                 preceding_header_extent_units: 78,
                 raw_span_flags: [3, 2],
+                fixed_advance: None,
                 text_length_px: Some(120.0),
                 word_justification_width_px: None,
                 character_style: None,
@@ -1587,6 +1623,32 @@ mod tests {
         assert!(json.contains("\"spanRawWord6\":3,\"spanRawWord7\":2"));
         assert!(json.contains("\"positions\":[0.000,56.150,112.300,120.000]"));
         assert!(json.contains("\"geometryDecoded\":false"));
+
+        let mut fixed = projection.clone();
+        fixed.slots[0].text_length_px = None;
+        fixed.slots[0].fixed_advance = Some(21.);
+        fixed.slots[0].text_anchor = "middle";
+        fixed.slots[0].raw_span_flags = [1, 0];
+        svg.clear();
+        json.clear();
+        push_native_control_flow_text_svg(
+            &mut svg,
+            fixed.projection_kind,
+            &fixed.slots,
+            "Fallback",
+            &BTreeMap::new(),
+        );
+        push_page_layer_native_control_flow_text_slot_json(
+            &mut json,
+            0,
+            &fixed.slots[0],
+            "Fallback",
+            fixed.projection_kind,
+        );
+        assert!(svg.contains(r#"textLength="21.000" lengthAdjust="spacingAndGlyphs""#));
+        assert!(json.contains(r#""x":9.500"#));
+        assert!(json.contains(r#""positions":[0.000,7.000,14.000,21.000]"#));
+        assert!(json.contains(r#""width":21.000"#));
 
         for (anchor, bbox_x) in [("middle", "8.450"), ("end", "-3.100")] {
             let mut aligned = projection.clone();

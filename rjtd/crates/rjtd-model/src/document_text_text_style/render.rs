@@ -64,16 +64,74 @@ impl DocumentTextCharacterStyle {
     }
 }
 
+/// A proportional substitute must fit the recorded half-width cells.
+/// Restrict the estimate to a single fixed-pitch Japanese face and plain ASCII.
+pub(crate) fn table_fixed_advance(
+    document: &Document,
+    resolver: &DocumentTextStyleResolver,
+    span: &TextSourceSpan,
+    text: &str,
+    em: f32,
+) -> Option<f32> {
+    if text.is_empty() || !text.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
+        return None;
+    }
+    let style = document_text_source_character_style(document, resolver, span);
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::U8;
+    if style.script.is_some()
+        || ![4, 5].into_iter().all(|key| {
+            matches!(
+                resolver.uniform_optional_value_in_range(span.unit_start(), span.unit_end(), key),
+                Some(None | Some(U8(0 | 100)))
+            )
+        })
+    {
+        return None;
+    }
+    let face = document.source_font(style.font?.0)?.japanese_face()?;
+    if face == crate::JapaneseFace::ProportionalGothic {
+        return None;
+    }
+    Some(crate::JapaneseSpacing::new(face, 0)?.width(text, em))
+}
+
 /// A table has a fixed width. Request the stored face first, retaining the
 /// document's original substitutes if that exact face is unavailable.
 pub(crate) fn table_run_font(
     document: &Document,
     resolver: &DocumentTextStyleResolver,
+    text: &str,
     span: &TextSourceSpan,
 ) -> Option<String> {
     let (_, name) = document_text_source_character_style(document, resolver, span).font?;
+    // Keep the requested proportional face first. For Japanese runs
+    // prefer proportional Japanese substitutes before fixed-pitch MS
+    // Gothic or a Korean substitute with narrow Japanese glyphs.
+    let japanese_fallback = if crate::is_malgun_face(name)
+        && text
+            .chars()
+            .any(|c| matches!(c,'\u{3041}'..='\u{30ff}'|'\u{4e00}'..='\u{9fff}'))
+        && !text.chars().any(|c| matches!(c, '\u{ac00}'..='\u{d7a3}'))
+    {
+        document
+            .fonts()
+            .iter()
+            .find(|face| face.japanese_face() == Some(crate::JapaneseFace::Gothic))
+    } else {
+        None
+    };
     let mut names = Vec::new();
-    crate::push_font_family_with_aliases(&mut names, name);
+    if let Some(face) = japanese_fallback {
+        names.push(name.to_owned());
+        names.extend(
+            crate::font_family_aliases(face.name())
+                .into_iter()
+                .map(str::to_owned),
+        );
+        names.push(face.name().to_owned());
+    } else {
+        crate::push_font_family_with_aliases(&mut names, name);
+    }
     names.dedup();
     Some(
         names

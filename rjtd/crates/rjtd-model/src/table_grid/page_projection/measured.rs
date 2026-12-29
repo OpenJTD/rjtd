@@ -147,7 +147,7 @@ pub(super) fn project<'a>(
                 for (text, span, size, length) in parts {
                     let natural = parts_anchor(cell.spec.alignment, from, to, at, length, total);
                     slots.push(NativeControlFlowTextSlot {
-                        preferred_font: table_run_font(document, &resolver, &span),
+                        preferred_font: table_run_font(document, &resolver, text, &span),
                         text: text.to_owned(),
                         x: natural.0,
                         text_anchor: natural.1,
@@ -166,6 +166,7 @@ pub(super) fn project<'a>(
                         preceding_header_offset_units: word(marker + 4)?,
                         preceding_header_extent_units: word(marker + 5)?,
                         raw_span_flags: [word(marker + 6)?, word(marker + 7)?],
+                        fixed_advance: None,
                         text_length_px: (factor < 1.).then_some(length * factor),
                         word_justification_width_px: None,
                     });
