@@ -41,6 +41,8 @@ mod source_container;
 pub(crate) mod support;
 #[cfg(feature = "rendering")]
 mod table_grid_and_table_candidate;
+#[cfg(feature = "rendering")]
+mod viewer_layout;
 
 #[cfg(feature = "rendering")]
 use document_text::*;

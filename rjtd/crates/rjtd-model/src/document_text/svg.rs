@@ -48,6 +48,7 @@ pub(crate) fn render_text_page_svg(
         shanai_lan_text_projection.as_ref(),
     );
     let native_figures = native_figure_projection(document, layout, page_number, writing_mode);
+    let poster = poster_projection(document, layout, page_number, writing_mode);
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
     let box_text = core.page_box_text(layout, page_number);
@@ -94,7 +95,10 @@ pub(crate) fn render_text_page_svg(
     }
     // Line-rule candidates stay in the layer tree until the topology decoder is reliable enough
     // to render them without adding false connector trunks.
-    let fdm_vector_primitives_rendered = if let Some(shapes) = &native_figures {
+    let fdm_vector_primitives_rendered = if let Some(poster) = &poster {
+        poster.push_svg(&mut svg);
+        true
+    } else if let Some(shapes) = &native_figures {
         push_native_figure_svg(&mut svg, shapes);
         true
     } else {
@@ -109,7 +113,7 @@ pub(crate) fn render_text_page_svg(
         push_observed_form_text_projection_svg(&mut svg, projection, &font_family);
     } else if let Some(projection) = &native_equation {
         push_native_equation_svg(&mut svg, projection, document);
-    } else if native_figures.is_some() {
+    } else if native_figures.is_some() || poster.is_some() {
         // A fully source-bound drawing page does not need the no-text notice.
     } else if let Some(projection) = &native_image {
         push_native_image_svg(&mut svg, projection);
@@ -224,7 +228,10 @@ pub(crate) fn render_text_page_svg(
         }
         svg.push_str("</g>");
     } else {
-        if let Some(slots) = success_data_test_top_text_projection(document, page_number) {
+        let recorded_formulas = RecordedSlot::has_formula_labels(lines);
+        if !recorded_formulas
+            && let Some(slots) = success_data_test_top_text_projection(document, page_number)
+        {
             push_success_data_test_top_text_projection_svg(
                 &mut svg,
                 document,
@@ -239,7 +246,9 @@ pub(crate) fn render_text_page_svg(
             if line.text().is_empty() {
                 continue;
             }
-            if success_data_test_top_text_line_should_skip(document, page_number, line) {
+            if !recorded_formulas
+                && success_data_test_top_text_line_should_skip(document, page_number, line)
+            {
                 continue;
             }
             if let Some(row) = native_toc_row(

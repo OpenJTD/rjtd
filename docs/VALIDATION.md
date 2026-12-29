@@ -4,13 +4,46 @@ This record describes the scope and limits of local checks and CI runs.
 See [feature status](FEATURE-STATUS.md), [roadmap](ROADMAP.md), and the
 [fixture guide](../rjtd-testdata/README.md).
 
+## Saved sheets and viewer compatibility (2026-12-29)
+
+We compared the combined reader and writer with the preceding reader on
+56 local originals. The comparison covered all sheets in documents with
+up to six sheets and the first and last sheets in longer documents. It
+sampled 108 sheets before the change and 105 after it. SVG or page layers
+changed in nine documents. The other 47 retained their sheet counts and
+sampled output hashes.
+
+For 41 originals, the rendered count or the number of panels in a checked
+sheet layout matched the total previously recorded in Ichitaro Viewer
+32.0 on Windows. Twelve originals had no usable viewer result. Three
+additional drawing controls completed the set. No new Windows run was
+part of this comparison.
+
+| Check | Result |
+| --- | --- |
+| Tables and cards | Two ruled tables went from three sheets to two. A two-card form went from two sheets to one, matching a separate template. These were the only sheet count changes. |
+| Paired sheets | A horizontal guide gained a two-panel candidate while retaining its 11 image groups and identical SVG and page layers. A vertical manuscript kept five panels on three sheets after a length change in each of the first four panels, tested separately. |
+| Drawing and equation placement | Replacing a title kept one sheet and 334 drawing commands. Four equation snapshots cleared their labels. Selection and SVG coordinates agreed with page layers within 0.05 CSS px across 491 characters in 32 text runs. The second sheet was unchanged. |
+| Posters | Two pairs of documents produced matching SVG and layers within each pair. The checks cover recorded paths and solid fills. EMF+ effects and gradients remain unverified. |
+| Preservation | Nineteen unchanged saves reproduced the original bytes. Reversal restored the exact manuscript and drawing inputs. Both passed save, reopen, undo and redo checks. In 126 variants with inconsistent records, the affected layout was declined and the input bytes were retained. |
+
+The equation check uses the original document alone. A separate optional
+test for a document and reference PDF expects 39 answer-table intervals.
+The unpaired document yielded 30 both before and after this change. The
+paired-document expectation remains unverified for this input.
+
+The [Windows viewer comparisons](../rjtd/docs/research/jtd-write-boundaries.md#windows-viewer-comparisons)
+cover selected compact outputs, 12 edited copies and page numbering.
+The combined writer also passed all 20 opt-in save tests with the controlled
+inputs below. Full Ichitaro editing, repair behavior and a second native
+save remain unverified.
+
 ## Experimental JTD saving (2026-12-28)
 
 These are local results for the [development writer](../rjtd/docs/JTD-SAVE.md).
 The inputs were native files already held for testing. No private document,
-picture or generated copy is part of the test suite. **Ichitaro has not
-opened or re-saved the outputs.** Reopening in rjtd establishes only the
-behavior of these readers.
+picture or generated copy is part of the test suite. This earlier run
+checked reopening in rjtd only. It did not exercise Ichitaro.
 
 | Check | Observation |
 | --- | --- |

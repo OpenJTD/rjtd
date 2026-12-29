@@ -2,9 +2,17 @@ mod dib;
 pub(crate) use dib::EmbeddedDib;
 #[cfg(feature = "rendering")]
 mod diagnostics;
+#[cfg(feature = "rendering")]
+mod formula;
+#[cfg(feature = "rendering")]
+pub(crate) use formula::FormulaSnapshot;
 mod native_equation;
 mod native_image;
 mod parse;
+#[cfg(feature = "rendering")]
+mod poster;
+#[cfg(feature = "rendering")]
+pub(crate) use poster::poster_projection;
 #[cfg(feature = "rendering")]
 mod svg;
 mod types;

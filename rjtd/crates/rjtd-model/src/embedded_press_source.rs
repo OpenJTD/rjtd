@@ -92,6 +92,10 @@ pub(crate) fn embedded_press_snapshot_candidate_from_stream(
         vector_segments,
         vector_paths,
     );
+    #[cfg(feature = "rendering")]
+    if !snapshot.vector_paths().is_empty() {
+        snapshot.formula = crate::FormulaSnapshot::read(stream, &snapshot).map(Box::new);
+    }
     // In this bounded GCI profile word 14 counts records. Leave the raw
     // field and the more permissive diagnostic projection unchanged.
     snapshot.complete_vector_records = record_count == Some(object_table_offset_candidate as usize)
@@ -280,6 +284,14 @@ pub(crate) fn push_embedded_press_texture_bezier_record(
     let Some(points) = embedded_press_record_points(payload, 12, width, height) else {
         return;
     };
+    push_embedded_press_curve(builder, &points, true);
+}
+
+pub(crate) fn push_embedded_press_curve(
+    builder: &mut ObjectEmbeddedPressVectorPathBuilder,
+    points: &[(u32, u32)],
+    closed: bool,
+) {
     let Some((x, y)) = points.first().copied() else {
         return;
     };
@@ -297,7 +309,9 @@ pub(crate) fn push_embedded_press_texture_bezier_record(
             y3: *y3,
         });
     }
-    builder.push(ObjectEmbeddedPressVectorPathCommandCandidate::Close);
+    if closed {
+        builder.push(ObjectEmbeddedPressVectorPathCommandCandidate::Close);
+    }
 }
 
 pub(crate) fn embedded_press_texture_bezier_header(

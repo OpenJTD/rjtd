@@ -1,8 +1,9 @@
 # Saving JTD copies
 
 The development build can write variable-length Unicode text and reopen the
-result in rjtd. **Keep the original.** Native Ichitaro acceptance, repair
-prompts, page layout and a second native save have not been verified.
+result in rjtd. **Keep the original.** We checked selected outputs in
+Ichitaro Viewer 32.0 on Windows. Full Ichitaro editing, repair prompts,
+pagination and a second native save remain unverified.
 These APIs are experimental and were added after version 0.0.3.
 
 ## How to interpret support
@@ -14,8 +15,22 @@ Reopening in rjtd checks consistency. It cannot establish how Ichitaro
 will paginate, repair or re-save a document. The minimum set of streams
 required by Ichitaro remains unknown. In particular, a successful read
 of a document containing only `/DocumentText` does not establish that
-native applications accept it. Do not synthesize missing streams solely
-because they occur in other files.
+native applications accept it.
+
+New files identify the JTD class and include a native segment directory.
+When the writer creates view settings it binds the default face to a real
+entry in the font table. The viewer can open a file with an unresolved
+default yet draw multiple characters at the same position. Check the
+rendered words as well as the opening dialog. See the
+[viewer comparisons](research/jtd-write-boundaries.md#windows-viewer-comparisons).
+
+For an existing JTD, an unchanged save still returns the exact input.
+An edited copy from the first Nihime writer can gain the missing class,
+segment directory, default font and terminated settings. The source must
+match the compact view and measured line layout, with an unresolved default
+font, an empty class ID, no segment directory and only known root entries.
+The writer retains the original text formatting IDs and adds a font entry
+only if needed. This path does not repair arbitrary damaged JTD files.
 
 An operation can preserve an existing record without knowing how to
 create it. Unmapped controls and streams stay with the original. A
@@ -176,6 +191,13 @@ fonts, floating objects and different print engines can change the result.
   within the available page slots. Long edits can leave stale wraps.
   Use the separate measured operation to grow the slot count. Linked fields,
   embedded previews and search caches can remain stale.
+- For a paired vertical manuscript with a verified `0x0909` line grid,
+  the last reset follows the declared rows. A length change before the
+  recovered panel can update that reset to the negative of the new
+  `TextV.01` payload length in UTF-16 units plus two, `-(units + 2)`.
+  The writer rechecks the column boundaries, breaks and available space.
+  It rejects an overfull column or a length change that alters the recovered
+  panel. Unrecognized tails retain their original bytes.
 - Require complete, disjoint CFB stream allocations. Resize in a private
   copy, including mini-stream transitions, and compare every unrelated
   logical stream. Reopen the result and verify the edited payload. New

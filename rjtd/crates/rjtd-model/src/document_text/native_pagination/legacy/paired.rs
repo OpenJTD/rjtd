@@ -1,7 +1,41 @@
 //! Two equal grids on one physical sheet. Each panel has its own saved
 //! line range and anchor origins, followed by a virtual line and a reset.
 use super::*;
-use rjtd_core::layout_mark::line_mark::{BASE_UNIT, LineMarkDeltas};
+use rjtd_core::layout_mark::line_mark::{BASE_UNIT, LineMarkDeltas, LineMarkInterval};
+
+// A checkpoint between two ranges, followed by a virtual row and a
+// reset. Check the actual stream extent before consuming either range.
+pub(super) fn marked_rows(
+    line: &[u8],
+    flow: &DocumentTextFlow,
+) -> Option<(Vec<LineMarkInterval>, usize)> {
+    let text = flow.source_span();
+    let (array, header) = match read_be16_at(line, 0)? {
+        0x0902 => (LineMarkDeltas::short_header_0902(line)?, 14),
+        0x0915 if line.starts_with(&[9, 0x15, 0, 0, 0, 1]) => (LineMarkDeltas::new(line), 18),
+        _ => return None,
+    };
+    let n = array.complete_count()?.checked_sub(2)?;
+    let split = read_be32_at(line, header - 8)? as usize;
+    let (reset, 2) = array.record(n + 1)? else {
+        return None;
+    };
+    if split == 0
+        || split >= n
+        || text.unit_start() != BASE_UNIT
+        || line.len() != header + (n + 2) * 4
+        || read_be32_at(line, header - 12)? as usize != n + 2
+        || read_be32_at(line, header - 4)? as usize != n + 1
+        || array.record(n)? != (1, 3)
+        || reset >= 0
+        || usize::from(reset.unsigned_abs())
+            != text.unit_end().checked_sub(BASE_UNIT)?.checked_add(2)?
+    {
+        return None;
+    }
+    let rows: Vec<_> = array.intervals().take(n).collect();
+    (rows.len() == n && rows.last()?.unit_end == text.unit_end()).then_some((rows, split))
+}
 
 pub(super) fn project(
     doc: &Document,
@@ -12,24 +46,14 @@ pub(super) fn project(
 ) -> Option<RecordedPages> {
     let source = raw_stream_bytes(doc, "/DocumentText")?;
     let flow = doc.document_text_flow()?;
-    let text = flow.source_span();
-    let array = LineMarkDeltas::short_header_0902(line)?;
-    let n = array.complete_count()?.checked_sub(2)?;
-    let split = usize::from(read_be16_at(line, 8)?);
-    let (reset, 2) = array.record(n + 1)? else {
-        return None;
+    let (rows, split) = marked_rows(line, flow)?;
+    let n = rows.len();
+    let stride = if read_be16_at(line, 0)? == 0x0902 {
+        80
+    } else {
+        84
     };
-    if sheet.columns != 2
-        || split == 0
-        || n != 2 * split
-        || text.unit_start() != BASE_UNIT
-        || array.capacity() != n + 2
-        || usize::from(read_be16_at(line, 12)?) != n + 1
-        || array.record(n)? != (1, 3)
-        || reset >= 0
-        || usize::from(reset.unsigned_abs())
-            != text.unit_end().checked_sub(BASE_UNIT)?.checked_add(2)?
-    {
+    if sheet.columns != 2 || n != 2 * split {
         return None;
     }
     let [2, a, b] = document_view_style_payload(doc, 0x100d)? else {
@@ -41,8 +65,8 @@ pub(super) fn project(
     };
     if split > capacity
         || left.offset != 12
-        || right.offset != 92
-        || next.offset != 172
+        || right.offset != 12 + stride
+        || next.offset != 12 + 2 * stride
         || right.index != 0
         || right.flags != 0x30000
         || left.line_end as usize + 1 != split
@@ -52,10 +76,6 @@ pub(super) fn project(
         || next.flags != 0x10000
         || next.line_start as usize != n
     {
-        return None;
-    }
-    let rows: Vec<_> = array.intervals().take(n).collect();
-    if rows.len() != n || rows.last()?.unit_end != text.unit_end() {
         return None;
     }
     let width = sheet.column_width()?;
@@ -159,10 +179,12 @@ pub(super) fn project(
         }
         if local + 1 == split {
             let at = marks[column].offset;
+            // Fixed84 has another two bytes before the last row metrics.
+            let last = at + if stride == 84 { 50 } else { 48 };
             if read_be16_at(mark, at + 38)? != sheet.font
                 || u32::from(read_be16_at(mark, at + 42)?) != sheet.pitch
-                || read_be32_at(mark, at + 48)? != y
-                || read_be16_at(mark, at + 52)? != rule.height
+                || read_be32_at(mark, last)? != y
+                || read_be16_at(mark, last + 4)? != rule.height
             {
                 return None;
             }

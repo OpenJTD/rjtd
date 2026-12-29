@@ -5,6 +5,25 @@ use rjtd_core::layout_mark::line_mark::{BASE_UNIT, HEADER_BYTES, LineMarkDeltas,
 
 type Row = ShanaiLanLineMarkInterval;
 
+// The row plan already validates the page break and LineMark checkpoint.
+// For reporting two faces, also check the declared PaperMark prefix.
+// Subsequent capacity entries may belong to an earlier save.
+pub(super) fn has_two_up_paper(doc: &Document) -> bool {
+    let [paper] = doc.paper_marks() else {
+        return false;
+    };
+    let Some(entries) = paper.entries().get(..paper.header_count() as usize) else {
+        return false;
+    };
+    paper.header_stride() == 12
+        && entries.len() >= 2
+        && paper.header_last_index().checked_add(1) == Some(paper.header_count())
+        && entries.iter().enumerate().all(|(i, sheet)| {
+            (i as u32).checked_mul(2) == Some(sheet.index())
+                && (sheet.flags() == 0x20010 || (i >= 2 && sheet.flags() == 0x20000))
+        })
+}
+
 pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let flow = doc.document_text_flow()?;
     let runs = source_runs(doc, true)?;
@@ -33,7 +52,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         return None;
     }
     let line = raw_stream_bytes(doc, "/LineMark")?;
-    if read_be16_at(line, 0)? == 0x0902 {
+    if matches!(read_be16_at(line, 0)?, 0x0902 | 0x0915) {
         return paired::project(doc, sheet, &runs, &marks, line);
     }
     let end = flow.source_span().unit_end();
@@ -259,6 +278,11 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         obstacles::wrap(doc, sheet, &anchors, &mut pages);
         indexed::refine(doc, sheet, grid, &mut pages);
     } else if sheet.columns == 1 {
+        if let Some(labels) = formulas::labels(doc, sheet, &anchors, &marks, &pages) {
+            for (index, slot) in labels {
+                pages[0][index].slot = slot;
+            }
+        }
         metrics::wrap_body(doc, sheet, &anchors, &mut pages);
     }
     if mixed_form {

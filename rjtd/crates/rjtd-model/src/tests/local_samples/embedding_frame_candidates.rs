@@ -3,6 +3,61 @@ use super::*;
 use crate::*;
 use std::fs;
 
+fn reference_core(document: &Document) -> DocumentCore {
+    let mut core = DocumentCore::from_document_unpaginated(document.clone());
+    core.page_layout = PageLayout::new(core.page_layout.width_px(), core.page_layout.height_px());
+    core.pages = paginate_document_text(&core.document, core.page_layout, core.writing_mode);
+    core
+}
+
+#[test]
+#[ignore = "requires the local four-equation RJTD_JSEQ_FIXTURE"]
+fn recorded_equations_keep_labels_and_snapshot_geometry_separate_from_the_reference_grid() {
+    let path = std::env::var_os("RJTD_JSEQ_FIXTURE").expect("input JTD");
+    let bytes = fs::read(path).unwrap();
+    let mut core = DocumentCore::from_bytes(&bytes).unwrap();
+    assert_eq!(core.page_count(), 2);
+    let recorded_svg = core.render_page_svg(0).unwrap();
+    let recorded_tree = core.get_page_layer_tree(0).unwrap();
+    assert_eq!(
+        recorded_svg
+            .matches("data-frame-y-basis=\"lineMarkFrame\"")
+            .count(),
+        4
+    );
+    assert_eq!(
+        recorded_tree
+            .matches("\"formulaPlacementCandidate\"")
+            .count(),
+        4
+    );
+    assert_eq!(
+        recorded_svg
+            .matches("class=\"rjtd-jseq-formula-text\"")
+            .count(),
+        31
+    );
+    assert_eq!(
+        recorded_svg
+            .matches("class=\"rjtd-jseq-formula-path\"")
+            .count(),
+        11
+    );
+    assert!(!recorded_svg.contains("rjtd-success-data-test-top-text-projection"));
+    core.set_file_name("renamed.jtd");
+    assert!(recorded_svg == core.render_page_svg(0).unwrap());
+    let fallback = reference_core(core.document());
+    assert_eq!(fallback.page_count(), 2);
+    let svg = fallback.render_page_svg(0).unwrap();
+    assert_eq!(
+        svg.matches("data-frame-y-basis=\"topTextSourceGrid\"")
+            .count(),
+        4
+    );
+    assert!(!svg.contains("data-frame-y-basis=\"lineMarkFrame\""));
+    assert!(svg.contains("rjtd-success-data-test-top-text-projection"));
+}
+
 #[test]
 fn local_success_data_test_preserves_embedding_frame_candidates_when_reference_pdf_is_available() {
     let sample_dir = local_samples_dir();
@@ -533,6 +588,9 @@ fn local_success_data_test_preserves_embedding_frame_candidates_when_reference_p
     assert!(info.contains("\"text\":\"110°\",\"textOffset\":2260,\"markerOffset\":2054"));
     assert!(info.contains("\"sourceSpanCandidate\":{\"width\":782,\"height\":1135}"));
 
+    // The PDF calibration below describes the previous unpositioned
+    // fallback. The recorded positions have their own checks above.
+    let core = reference_core(&document);
     let layer_tree = core.get_page_layer_tree(0).unwrap();
     assert!(layer_tree.contains("\"type\":\"embeddingFrameDiagnostic\""));
     assert!(layer_tree.contains("\"sourcePath\":\"/EmbedItems/EmbeddingInfo\""));

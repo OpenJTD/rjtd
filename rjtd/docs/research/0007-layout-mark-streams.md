@@ -552,9 +552,12 @@ alignment values 2/3 corroborate odd-left/even-right placement; the known cover
 profile in `0x1011` suppresses the first page without renumbering later pages.
 The declared sequential view extent locates a trailer with a four-byte header
 and code/u32-length sections `0x1001` and `0x1002`. In the bounded 2026-byte
-settings section, the BE-u32 at payload offset 8 differs from 0 to 2 when
-page-number printing is enabled. Slot 0's presence alone does not enable it.
-This trailer is not a sequential u16-length style record.
+settings section the BE-u32 at payload offset 8 differed between comparison
+files (0 and 2). This correlation alone cannot determine visibility in
+Ichitaro Viewer. In the [writer comparisons](jtd-write-boundaries.md#windows-viewer-comparisons)
+an active `0x3106` still displayed the number with the value 0. The writer
+pairs the setting with the corresponding placement record. Slot 0 alone
+does not establish visibility. The trailer has its own section lengths.
 
 SVG/PDF and layer output share source bindings and nominal mm100 anchors:
 header from the paper top, footer below the body bottom, and page number from

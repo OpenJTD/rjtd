@@ -47,7 +47,6 @@ pub(crate) use fragments::*;
 pub(crate) use layout_box::*;
 pub(crate) use native_pagination::*;
 pub(crate) use native_paragraph::*;
-#[cfg(feature = "rendering")]
 pub(crate) use native_running::*;
 #[cfg(any(test, feature = "rendering"))]
 pub(crate) use native_sections::*;

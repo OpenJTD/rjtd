@@ -1,4 +1,8 @@
 #[cfg(feature = "rendering")]
+mod evidence;
+#[cfg(feature = "rendering")]
+pub(crate) use evidence::*;
+#[cfg(feature = "rendering")]
 mod line_rule_geometry;
 #[cfg(feature = "rendering")]
 mod line_rule_json;

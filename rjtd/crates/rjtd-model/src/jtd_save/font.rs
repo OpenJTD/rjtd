@@ -113,6 +113,18 @@ impl Document {
         if edits.len() > body.len() / 2 {
             return Err(Error::Unsupported("too many JTD font edits"));
         }
+        let names = edits.iter().map(|e| e.family).collect::<Vec<_>>();
+        self.register_families(source, entries, body, &names, limit)
+    }
+
+    pub(super) fn register_families(
+        &self,
+        source: &SourceContainer,
+        entries: &[CfbDirectoryEntry],
+        body: &[u8],
+        names: &[&str],
+        limit: usize,
+    ) -> Result<Fonts> {
         let directory_id = stream_id(entries, FONT_STREAM_PATH)?;
         let original = directory_id.map(|id| read(source, id, limit)).transpose()?;
         // Don't accidentally bind an unresolved reference elsewhere in the document.
@@ -130,8 +142,7 @@ impl Document {
                 }
             }
         }
-        let names = edits.iter().map(|e| e.family).collect::<Vec<_>>();
-        let (after, ids) = register_font_names(original.as_deref(), &names, &reserved, limit)?;
+        let (after, ids) = register_font_names(original.as_deref(), names, &reserved, limit)?;
         Ok(Fonts {
             directory_id,
             before: original.unwrap_or_default(),

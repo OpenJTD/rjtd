@@ -7,6 +7,7 @@ use crate::{
 use rjtd_core::container::{
     CfbDirectoryEntry, CfbDirectoryEntryKind, CfbStreamReplacement,
     create_document_text_cfb_with_limit, rewrite_cfb_streams_with_limit,
+    rewrite_jtd_with_additions,
 };
 use rjtd_core::document_text::{
     COMPRESSED_DOCUMENT_PATH, DOCUMENT_TEXT_PATH, DocumentTextMapKind, RewrittenDocumentText,
@@ -294,7 +295,7 @@ impl Document {
             }
         }
         let old_lines;
-        let new_lines;
+        let mut new_lines;
         if let Some(lines) = stream_id(&entries, "/LineMark")? {
             old_lines = read(source, lines, max_output_bytes)?;
             let pages = stream_id(&entries, rjtd_core::layout_mark::PAGE_MARK_PATH)?
@@ -305,6 +306,7 @@ impl Document {
                 pages.as_deref(),
                 max_output_bytes,
             )?;
+            crate::rebase_manuscript_tail(self, &original, &rewritten, &old_lines, &mut new_lines)?;
             if old_lines != new_lines {
                 changes.push(CfbStreamReplacement {
                     directory_id: lines,
@@ -314,10 +316,10 @@ impl Document {
             }
         }
         let bytes = if fonts.before != fonts.after && fonts.directory_id.is_none() {
-            rjtd_core::container::rewrite_cfb_with_new_font_stream(
+            rewrite_jtd_with_additions(
                 source.bytes(),
                 &changes,
-                &fonts.after,
+                &[("/Font", &fonts.after)],
                 max_output_bytes,
             )?
         } else {
@@ -330,7 +332,7 @@ impl Document {
                     replacement: &fonts.after,
                 });
             }
-            rewrite_cfb_streams_with_limit(source.bytes(), &changes, max_output_bytes)?
+            rewrite_jtd_with_additions(source.bytes(), &changes, &[], max_output_bytes)?
         };
         let result = self.rewrap(source, bytes, max_output_bytes)?;
         if !font_edits.is_empty()
@@ -586,6 +588,14 @@ impl Document {
                 }],
                 max_output_bytes,
             )?
+        } else if crate::document_text_text_style::default_font_id(self) == Some(0xffff)
+            && bytes != source.bytes()
+            && self.compact_page_setup().is_some()
+            && self.checked_line_layout().is_some()
+            && let Some(indexed) =
+                rjtd_core::container::index_legacy_compact_jtd(&bytes, max_output_bytes)?
+        {
+            parse_document(&indexed)?.upgrade_legacy_view(max_output_bytes)?
         } else {
             bytes
         };
@@ -596,6 +606,18 @@ impl Document {
     // fields and checks the projection of the reopened document.
     fn related_streams(&self, streams: &[(String, Vec<u8>)], limit: usize) -> Result<Vec<u8>> {
         let source = self.writable_source()?;
+        let Some(bytes) = self.rewrite_related(source, streams, limit)? else {
+            return Ok(self.source_containers()[0].bytes().to_vec());
+        };
+        self.rewrap(source, bytes, limit)
+    }
+
+    fn rewrite_related(
+        &self,
+        source: &SourceContainer,
+        streams: &[(String, Vec<u8>)],
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>> {
         check_size(source.bytes(), limit)?;
         check_size(self.source_containers()[0].bytes(), limit)?;
         let entries = source.directory_entries()?;
@@ -618,7 +640,7 @@ impl Document {
             }
         }
         if old.is_empty() && added.is_empty() {
-            return Ok(self.source_containers()[0].bytes().to_vec());
+            return Ok(None);
         }
         let changes = old
             .iter()
@@ -628,12 +650,6 @@ impl Document {
                 replacement: after,
             })
             .collect::<Vec<_>>();
-        let bytes = rjtd_core::container::rewrite_cfb_with_additions(
-            source.bytes(),
-            &changes,
-            &added,
-            limit,
-        )?;
-        self.rewrap(source, bytes, limit)
+        rewrite_jtd_with_additions(source.bytes(), &changes, &added, limit).map(Some)
     }
 }

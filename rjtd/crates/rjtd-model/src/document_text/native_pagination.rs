@@ -1,5 +1,7 @@
 #[cfg(feature = "rendering")]
 mod legacy;
+mod manuscript;
+pub(crate) use manuscript::rebase_manuscript_tail;
 #[cfg(feature = "rendering")]
 mod render;
 mod saved;

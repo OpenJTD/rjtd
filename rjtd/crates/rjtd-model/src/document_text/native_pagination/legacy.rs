@@ -5,6 +5,7 @@ mod columns;
 pub(crate) use columns::RecordedColumn;
 mod figures;
 mod flow;
+mod formulas;
 mod headers;
 mod indexed;
 mod metrics;
@@ -14,6 +15,7 @@ mod pictures;
 use pictures::RecordedPictures;
 mod reports;
 mod ruled;
+mod section_table;
 mod spacing;
 use super::source::{
     NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
@@ -25,6 +27,7 @@ use crate::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
     Flow,
+    FormulaLabel { id: u16, top: u16, row: u16 },
     Ruled,
     SavedRow,
     ReflowedRow,
@@ -47,7 +50,7 @@ impl RecordedSlot {
     pub(crate) fn basis(self) -> &'static str {
         match self.kind {
             SlotKind::Ruled => Self::GRID,
-            SlotKind::Flow => Self::FLOW,
+            SlotKind::Flow | SlotKind::FormulaLabel { .. } => Self::FLOW,
             SlotKind::SavedRow => "indexed-report-row-candidate",
             SlotKind::ReflowedRow => "report-row-reflow-candidate",
         }
@@ -111,6 +114,7 @@ type PageBoxes = BTreeMap<usize, LayoutBoxTextProjection>;
 #[derive(Debug, Clone)]
 pub(crate) struct RecordedLayout {
     original: PageLayout,
+    projected: PageLayout,
     boxes: Option<PageBoxes>,
     pictures: RecordedPictures,
     figures: figures::PageFigures,
@@ -118,6 +122,39 @@ pub(crate) struct RecordedLayout {
 }
 
 impl DocumentCore {
+    /// A recorded sheet temporarily replaces the source layout for display.
+    /// Saving still requires both settings to match their unedited values.
+    pub(crate) fn has_source_page_layout(&self, source: PageLayout) -> bool {
+        match &self.recorded_layout {
+            Some(sheet) => sheet.original == source && sheet.projected == self.page_layout,
+            None => self.page_layout == source,
+        }
+    }
+
+    /// The physical rendering plan is independent of the summary property.
+    /// A pair of grids does not in itself establish a print setting.
+    pub(crate) fn sheet_panels(&self) -> Option<(&'static str, usize)> {
+        if self.writing_mode.is_vertical() {
+            let panels = self.manuscript_panel_count()?;
+            return (panels.div_ceil(2) == self.pages.len())
+                .then_some(("vertical-manuscript", panels));
+        }
+        if self.pages.len() != 1 || self.recorded_layout.is_none() {
+            return None;
+        }
+        if self.has_paired_grid() {
+            return Some(("paired-grid", 2));
+        }
+        match Sheet::read(&self.document)?.columns {
+            // The ruled planner checks two ranges of two columns each.
+            4 => Some(("horizontal-ruled", 2)),
+            // The 0909 flow planner already checked the two starts, shared
+            // sheet index and an explicit 0082 row with a page break.
+            2 if flow::has_two_up_paper(&self.document) => Some(("horizontal-flow", 2)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn clear_recorded_layout(&mut self) {
         if let Some(recorded) = self.recorded_layout.take() {
             self.page_layout = recorded.original;
@@ -193,6 +230,7 @@ impl RecordedPages {
         core.clear_recorded_layout();
         core.recorded_layout = Some(RecordedLayout {
             original: core.page_layout,
+            projected: self.layout,
             boxes: self.boxes,
             pictures: self.pictures,
             figures: self.figures,
@@ -318,7 +356,11 @@ impl Sheet {
             {
                 1
             }
-            (0x0902, 0x20010, 267, 0xf8, 35) if margins.get(12..14) == Some(&[0x42, 1]) => 2,
+            (0x0902 | 0x0915, 0x20010, 267, 0xf8, 35)
+                if margins.get(12..14) == Some(&[0x42, 1]) =>
+            {
+                2
+            }
             (0x0909, 0x20010, 267, 0x78, 33) => 2,
             (0x0909, 0x20010, 267, 0xf8, 35) => 4,
             _ => return None,
@@ -424,21 +466,79 @@ pub(crate) fn legacy_pages(doc: &Document, mode: WritingMode) -> Option<SavedPla
     horizontal_pages(doc).map(|p| SavedPlan::Sheets(Box::new(p)))
 }
 
+// In these complete fixed84 streams PaperMark indexes the first face
+// of each sheet, while PageMark indexes the sheet of each face. Check
+// the inverse mapping even for the capacity records after the content.
+fn fixed_sheet_marks(doc: &Document, faces: u32) -> Option<()> {
+    let [page] = doc.page_marks() else {
+        return None;
+    };
+    let [paper] = doc.paper_marks() else {
+        return None;
+    };
+    let [first, second, ..] = paper.entries() else {
+        return None;
+    };
+    if !matches!(
+        (faces, first.flags(), second.flags()),
+        (1, 0x10010, 0x10000) | (2, 0x20010, 0x20010)
+    ) || page.family() != "fixed84"
+        || page.header_stride() != 16
+        || paper.header_stride() != 12
+        || page.header_count() as usize != page.entries().len()
+        || paper.header_count() as usize != paper.entries().len()
+        || paper.header_last_index().checked_add(1)? != paper.header_count()
+        || paper.header_count().checked_mul(faces)? != page.header_count()
+        || paper.header_last_index().checked_mul(faces)? != page.header_last_index()
+    {
+        return None;
+    }
+    let groups = page.entries().chunks_exact(faces as usize);
+    for (i, (sheet, group)) in paper.entries().iter().zip(groups).enumerate() {
+        if sheet.index() != (i as u32).checked_mul(faces)?
+            || sheet.flags() & !0x10 != faces << 16
+            || group.iter().any(|face| face.index() != Some(i as u32))
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn horizontal_pages(doc: &Document) -> Option<RecordedPages> {
     if matches!(
-        document_view_style_payload(doc, 0x1001)?,
-        [0x40, 8, 4, 1, 0, ..]
+        document_view_style_payload(doc, 0x1001),
+        Some([0x40, 8, 4, 1, 0, ..])
     ) {
         return reports::project(doc);
     }
-    let sheet = Sheet::read(doc)?;
     let flow = doc.document_text_flow()?;
     let bytes = raw_stream_bytes(doc, "/DocumentText")?;
-    if bytes.get(20..28)? != b"TextV.01" {
+    let named = bytes.get(20..28)? == b"TextV.01";
+    if named
+        && (read_be32_at(bytes, 28)? as usize).checked_add(16)? != flow.source_span().unit_end()
+    {
+        return None;
+    }
+    if raw_stream_bytes(doc, "/LineMark")?.starts_with(&[9, 0x15]) {
+        if !named || !bytes.starts_with(b"SsmgV.01") {
+            return None;
+        }
+        if doc
+            .unknown_styles()
+            .iter()
+            .any(|style| style.name() == Some(PAGE_LAYOUT_STYLE_PATH))
+        {
+            fixed_sheet_marks(doc, 1)?;
+            return section_table::project(doc);
+        }
+        let sheet = Sheet::read(doc)?;
+        fixed_sheet_marks(doc, 2)?;
         return flow::project(doc, &sheet);
     }
-    if (read_be32_at(bytes, 28)? as usize).checked_add(16)? != flow.source_span().unit_end() {
-        return None;
+    let sheet = Sheet::read(doc)?;
+    if !named {
+        return flow::project(doc, &sheet);
     }
     let has_grid = flow
         .events()

@@ -148,6 +148,12 @@ pub(crate) fn push_jseq_formula_projection_svg(
         if snapshot.vector_paths().is_empty() || snapshot.width() == 0 || snapshot.height() == 0 {
             continue;
         }
+        if let Some((bounds, row)) = RecordedSlot::formula_frame(lines, diagnostic)
+            && let Some(formula) = &snapshot.formula
+        {
+            formula.push_svg(svg, snapshot, diagnostic.frame, bounds, row, font_family);
+            continue;
+        }
         let Some((x, y, width, height)) =
             embedding_frame_render_bbox(layout, lines, document, diagnostic)
         else {
@@ -198,8 +204,19 @@ pub(crate) fn push_jseq_formula_projection_svg(
             "<defs><clipPath id=\"{}\"><rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{clip_width:.2}\" height=\"{clip_height:.2}\"/></clipPath></defs>",
             escape_xml(&clip_id)
         ));
+        let segments = snapshot
+            .vector_segments()
+            .iter()
+            .filter(|s| jseq_formula_vector_segment_should_render(snapshot, s))
+            .collect::<Vec<_>>();
         push_jseq_formula_vector_segment_svg(
-            svg, snapshot, &clip_id, vector_x, vector_y, scale_x, scale_y,
+            svg,
+            segments.into_iter(),
+            &clip_id,
+            vector_x,
+            vector_y,
+            scale_x,
+            scale_y,
         );
         svg.push_str(&format!(
             "<g class=\"rjtd-jseq-formula-paths\" clip-path=\"url(#{})\">",
@@ -312,21 +329,16 @@ pub(crate) fn jseq_formula_context_path_stroke_source_unit(
         .unwrap_or(expected)
 }
 
-pub(crate) fn push_jseq_formula_vector_segment_svg(
+pub(crate) fn push_jseq_formula_vector_segment_svg<'a>(
     svg: &mut String,
-    snapshot: &ObjectEmbeddedPressSnapshotCandidate,
+    segments: impl ExactSizeIterator<Item = &'a ObjectEmbeddedPressVectorSegmentCandidate>,
     clip_id: &str,
     x: f32,
     y: f32,
     scale_x: f32,
     scale_y: f32,
 ) {
-    let segments = snapshot
-        .vector_segments()
-        .iter()
-        .filter(|segment| jseq_formula_vector_segment_should_render(snapshot, segment))
-        .collect::<Vec<_>>();
-    if segments.is_empty() {
+    if segments.len() == 0 {
         return;
     }
 
@@ -551,6 +563,9 @@ pub(crate) fn embedding_frame_render_bbox(
     document: &Document,
     diagnostic: EmbeddingFrameDiagnostic<'_>,
 ) -> Option<(f32, f32, f32, f32)> {
+    if let Some((bounds, _)) = RecordedSlot::formula_frame(lines, diagnostic) {
+        return Some(bounds.into());
+    }
     jseq_formula_line_anchored_bbox(layout, lines, document, diagnostic)
         .or_else(|| embedding_frame_diagnostic_bbox(layout, diagnostic))
 }

@@ -661,6 +661,9 @@ pub(crate) fn push_page_layer_embedding_frame_diagnostic_json(
     output.push_str(&json_string(diagnostic.frame.class_name()));
     output.push_str(",\"frameRef\":");
     output.push_str(&diagnostic.frame.frame_ref().to_string());
+    if let Some((_, row)) = RecordedSlot::formula_frame(lines, diagnostic) {
+        output.push_str(&format!(",\"formulaPlacementCandidate\":{{\"basis\":\"lineMarkFrame\",\"anchorRow\":{row},\"decoded\":false}}"));
+    }
     output.push_str(",\"frameSize\":{\"width\":");
     output.push_str(&diagnostic.frame.frame_width().to_string());
     output.push_str(",\"height\":");

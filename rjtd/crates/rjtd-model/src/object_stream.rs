@@ -46,6 +46,7 @@ pub(super) fn object_stream_candidates_from_cfb(
     data: &[u8],
     budget: &mut ResourceBudget,
     snapshots: &mut BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
+    raw_streams: &mut Vec<RawStream>,
 ) -> Result<Vec<ObjectStreamCandidate>> {
     let Ok(entries) = inspect_cfb_entries(data) else {
         return Ok(Vec::new());
@@ -84,7 +85,33 @@ pub(super) fn object_stream_candidates_from_cfb(
     attach_object_stream_ownership_references(&mut candidates, &streams);
     attach_object_stream_fdm_index_entries(&mut candidates, &streams, budget)?;
     attach_object_stream_fdm_text_index_entries(&mut candidates, &streams);
+    // Preserve the alternate representation under its own storage path.
+    // A metafile is not an additional frame or a JSSnapShot32 bitmap.
+    for (path, stream) in streams {
+        if path.starts_with("/EmbedItems/Embedding ")
+            && path.ends_with("/EmbeddedPressForPOP")
+            && stream.starts_with(b"JSGrcTxtAlphaImage\0")
+            && stream.len() <= 2 * 1024 * 1024
+        {
+            budget.reserve_image(stream.len())?;
+            raw_streams.push(RawStream::new(path, stream));
+        }
+    }
     Ok(candidates)
+}
+
+// Rendering a recorded drawing requires a complete, unambiguous directory.
+// The diagnostic reader below also retains records from partial profiles.
+#[cfg(feature = "rendering")]
+pub(crate) fn checked_frame_directory(doc: &Document) -> Option<&[ObjectFrameRecordCandidate]> {
+    let mut streams = doc.raw_streams().iter().filter(|s| s.name() == "/Frame");
+    let bytes = streams.next()?.bytes();
+    let frames = doc.object_frame_records();
+    (streams.next().is_none()
+        && bytes.len() == FRAME_RECORD_HEADER_BYTES + FRAME_RECORD_BYTES * frames.len()
+        && bytes.starts_with(&[0, 1, 0, 4, 0, 2, 0, 1, 1, 1, 0, 4])
+        && read_be32_at(bytes, 12)? as usize == frames.len())
+    .then_some(frames)
 }
 
 pub(super) fn object_frame_records_from_cfb(

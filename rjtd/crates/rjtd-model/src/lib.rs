@@ -654,9 +654,12 @@ impl IchitaroParser {
             Some(bytes) => object_embedding_frames_from_stream(EMBEDDING_INFO_PATH, bytes, budget)?,
             None => EmbeddingInfo::default(),
         };
-        for candidate in
-            object_stream_candidates_from_cfb(source_container, budget, &mut info.snapshots)?
-        {
+        for candidate in object_stream_candidates_from_cfb(
+            source_container,
+            budget,
+            &mut info.snapshots,
+            &mut document.raw_streams,
+        )? {
             document.push_object_stream_candidate(candidate);
         }
         let object_frame_records = object_frame_records_from_cfb(source_container, budget)?;
