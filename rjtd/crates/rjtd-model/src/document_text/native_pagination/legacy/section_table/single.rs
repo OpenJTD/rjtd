@@ -112,6 +112,21 @@ impl Rhythm {
             } else {
                 return None;
             };
+            if let (Some(fields), Some(c)) = (info.fields, cells.as_mut())
+                && let Ok(height) = u16::try_from(step)
+                && header.table_row_header_fields(if data_grid.is_some() { 5 } else { 15 })
+                    == Some(fields)
+            {
+                c.strokes.push(borders::RuleRow {
+                    page: 1,
+                    start: row.unit_start,
+                    end: row.unit_end,
+                    left: sheet.left,
+                    width: sheet.body_width,
+                    top: sheet.top.checked_add(y)?,
+                    height,
+                });
+            }
             if let Some(extent) = data_grid {
                 cells = cells.and_then(|c| c.row(sheet, rest, extent, y, step));
             }

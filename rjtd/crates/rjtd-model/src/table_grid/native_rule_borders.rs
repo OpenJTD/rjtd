@@ -329,6 +329,7 @@ pub(super) fn native_rule_border_segment(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordedRuleProfile {
+    Section,
     Compact,
     Landscape,
     Form,
@@ -392,6 +393,7 @@ fn border_segment(
         // Retain unresolved report styles in the layer tree, without
         // synthesizing a solid stroke or discarding unrelated sides.
         (Some(RecordedRuleProfile::Report), Some(7 | 15)) => (0.0, false),
+        (Some(RecordedRuleProfile::Section), None | Some(0)) => (0.8, false),
         // Approximate legacy strokes from the local print profiles.
         // Unknown presets leave the entire legacy grid unpainted.
         (Some(RecordedRuleProfile::Compact), Some(0 | 0xffff)) => (0.32, false),

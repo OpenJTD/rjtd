@@ -82,7 +82,7 @@ impl DocumentCore {
                 self.document.document_text_flow()?,
                 page_index.checked_add(1)?,
             ),
-            Rules::Section { page, cells } if *page == page_index => Some(cells.clone()),
+            Rules::Section { page, cells, .. } if *page == page_index => Some(cells.clone()),
             _ => None,
         }
     }

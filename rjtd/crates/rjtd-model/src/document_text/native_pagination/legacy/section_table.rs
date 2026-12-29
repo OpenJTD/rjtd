@@ -1,5 +1,5 @@
 //! Named horizontal body with one applied page style, an optional page
-//! break and a trailing borderless grid. The terminating section row and
+//! break and a trailing grid. The terminating section row and
 //! the virtual line are not text. Never use the summary count to paginate.
 use super::*;
 mod single;
@@ -330,6 +330,7 @@ struct SectionCells {
     cells: Vec<RecordedTableCell>,
     rows: usize,
     spans: Vec<(u16, u16)>,
+    strokes: Vec<borders::RuleRow>,
 }
 
 impl SectionCells {
@@ -393,6 +394,11 @@ impl SectionCells {
         (self.rows > 0).then_some(borders::Rules::Section {
             page,
             cells: self.cells,
+            strokes: (self.strokes.len() == self.rows + 1).then_some(borders::SheetRules {
+                rows: self.strokes,
+                profile: borders::RecordedRuleProfile::Section,
+                gap: 0,
+            }),
         })
     }
 }

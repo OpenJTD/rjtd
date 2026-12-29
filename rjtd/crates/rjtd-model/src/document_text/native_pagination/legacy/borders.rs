@@ -29,6 +29,7 @@ pub(super) enum Rules {
     Section {
         page: usize,
         cells: Vec<RecordedTableCell>,
+        strokes: Option<SheetRules>,
     },
     Reports(reports::ReportRules),
 }
@@ -43,11 +44,24 @@ impl DocumentCore {
             crate::document_text_text_style::document_text_style_resolver(&self.document)?;
         let rules = match rules {
             Rules::Sheets(sheet) => sheet,
-            Rules::Section { .. } => return None,
+            Rules::Section { strokes, .. } => strokes.as_ref()?,
             Rules::Reports(rows) => return rows.segments(page, &resolver),
         };
         rules.segments(page, self.document.document_text_flow()?, &resolver)
     }
+}
+
+// A font size and face reset can persist past the preceding text into
+// the next row header. Never interpret visibility overrides as defaults.
+fn section_default(
+    key: u8,
+    value: Option<rjtd_core::document_text::DocumentTextStyleTypedValue>,
+) -> bool {
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::U16;
+    matches!(
+        (key, value),
+        (_, None) | (2, Some(U16(0))) | (3, Some(U16(0xffff)))
+    )
 }
 
 impl SheetRules {
@@ -75,7 +89,15 @@ impl SheetRules {
         vertical: &mut Vec<u32>,
     ) -> Option<()> {
         let record = flow.record_at(row.start)?;
-        let prefix = if self.profile == RecordedRuleProfile::Tracked
+        let prefix = if self.profile == RecordedRuleProfile::Section {
+            // A section leader carries the style and top edge. Data
+            // rows carry left, interior and right legs plus bottom edges.
+            if record.table_row_header_fields(15).is_some() {
+                15
+            } else {
+                5
+            }
+        } else if self.profile == RecordedRuleProfile::Tracked
             && record.raw_words().get(4..7) == Some(&[0x24, 1, 1])
         {
             3
@@ -115,6 +137,18 @@ impl SheetRules {
             self.profile,
             |i, state, at, end| {
                 let source = row.start + prefix + 9 + i * 2;
+                if self.profile == RecordedRuleProfile::Section {
+                    // Only the default unstyled series is verified. Hidden
+                    // grids can have exactly the same 008f geometry.
+                    for key in [1, 2, 3, 4, 5, 6, 7, 8, 12, 15, 16, 17] {
+                        if !section_default(
+                            key,
+                            resolver.uniform_optional_value_in_range(source, source + 1, key)?,
+                        ) {
+                            return None;
+                        }
+                    }
+                }
                 if indexed {
                     if state & 1 != 0 {
                         up.push(at);
@@ -397,4 +431,16 @@ fn recorded_report_rules_check_terminal_blank_and_double_boundaries() {
     assert!(!accepts(60, &paired, &[(2, 14), (17, 58)]));
     assert!(!accepts(60, &paired, &[]));
     assert!(accepts(190, &[8, 175, 0, 12], &[]));
+}
+
+#[test]
+fn section_rules_require_neutral_styles() {
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::{U8, U16};
+    assert!(section_default(1, None));
+    assert!(section_default(2, Some(U16(0))));
+    assert!(section_default(3, Some(U16(0xffff))));
+    assert!(!section_default(2, Some(U16(370))));
+    assert!(!section_default(7, Some(U8(1))));
+    assert!(!section_default(4, Some(U8(1))));
+    assert!(!section_default(8, Some(U16(4))));
 }
