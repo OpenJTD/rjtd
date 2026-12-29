@@ -349,9 +349,11 @@ pub(crate) fn render_text_page_svg(
                             span,
                             &fragment.text,
                             &table_projection,
+                            unscaled_font_size,
                         )
                     })
                     .unwrap_or_default();
+                character_style.apply_row_metrics(metrics.runs.get(i).copied(), unscaled_font_size);
                 character_style.source_unit_start = fragment
                     .source_span
                     .as_ref()
@@ -370,7 +372,6 @@ pub(crate) fn render_text_page_svg(
                 // The PDF pass measures glyphs in the text node's local
                 // coordinates, before its enclosing scale. Fit those glyphs
                 // into the grid rather than moving the following run.
-                character_style.saved_run = metrics.runs.get(i).copied();
                 let (width, scale) = if let Some(run) = character_style.saved_run {
                     (run.width, 1.0)
                 } else if let Some(slot) = line.recorded_slot.filter(|s| s.has_grid_advance()) {
@@ -696,7 +697,12 @@ pub(crate) fn push_svg_text_run(
     }
     // Explicit origins prevent a backend's pair kerning from shifting
     // later cells away from the same positions returned by the layer API.
-    let origins = if let Some(spacing) = character_style.and_then(|s| s.saved_run?.spacing) {
+    let origins = if let Some(width) = character_style.and_then(|s| s.table_advance) {
+        style_attrs.push_str(&format!(
+            r#" textLength="{width:.3}" lengthAdjust="spacingAndGlyphs""#
+        ));
+        format!("{x:.3}")
+    } else if let Some(spacing) = character_style.and_then(|s| s.saved_run?.spacing) {
         style_attrs.push_str(r#" data-spacing-candidate="true" data-geometry-decoded="false""#);
         spacing.origins(text, x, font_size)
     } else if let Some(pitch) = character_style.and_then(|s| s.saved_run?.pitch) {

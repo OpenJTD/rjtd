@@ -136,6 +136,11 @@ pub(crate) fn push_page_layer_text_run_json(
     ));
     output.push_str(",\"text\":");
     output.push_str(&json_string(&fragment.text));
+    if let Some(width) = character_style.table_advance {
+        output.push_str(&format!(
+            r#","textLength":{width:.3},"lengthAdjust":"spacingAndGlyphs""#
+        ));
+    }
     if let Some(size) = source_font_size {
         let font_size = size.px;
         let basis = size.basis;

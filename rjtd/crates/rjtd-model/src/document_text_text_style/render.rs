@@ -37,6 +37,7 @@ pub(crate) fn document_text_font_size(
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DocumentTextCharacterStyle {
     pub(crate) table_indent: usize,
+    pub(crate) table_advance: Option<f32>,
     pub(crate) saved_run: Option<crate::SavedRun>,
     pub(crate) source_unit_start: Option<usize>,
     pub(crate) flags: Option<u32>,
@@ -49,6 +50,23 @@ pub(crate) struct DocumentTextCharacterStyle {
 }
 
 impl DocumentTextCharacterStyle {
+    pub(crate) fn apply_row_metrics(&mut self, run: Option<crate::SavedRun>, em: f32) {
+        self.saved_run = run;
+        if run.is_some() {
+            self.table_advance = None;
+        } else if let Some(width) = self.table_advance {
+            self.table_indent = 0;
+            self.saved_run = Some(crate::SavedRun {
+                advance: width,
+                width,
+                pitch: Some(em * 0.5),
+                spacing: None,
+                scale: 1.,
+                inset: 0.,
+            });
+        }
+    }
+
     pub(crate) fn font_scale(&self) -> f32 {
         if self.script.is_some() { 0.5 } else { 1.0 }
     }
@@ -232,6 +250,7 @@ impl crate::PageTextLine {
         span: &TextSourceSpan,
         text: &str,
         table: &crate::PageTableProjection<'_>,
+        em: f32,
     ) -> DocumentTextCharacterStyle {
         let mut style = character_style_for_run(
             document,
@@ -241,6 +260,12 @@ impl crate::PageTextLine {
             text,
             table.has_rule_layout(),
         );
+        // A substitute font can widen the visible part of an indented
+        // paragraph even when its leading spaces have the right pitch.
+        if style.table_indent > 0 && self.recorded_column.is_none() && self.compact_format.is_none()
+        {
+            style.table_advance = table_fixed_advance(document, resolver, span, text, em);
+        }
         // Empty table rows can also separate mixed Japanese paragraphs.
         // The leading ASCII padding retains its half-cell origins.
         if table.unpainted_rows
@@ -304,6 +329,7 @@ fn character_style_for_run(
         } else {
             0
         },
+        table_advance: None,
         saved_run: None,
         source_unit_start: Some(span.unit_start()),
         flags: source.flags,
@@ -359,6 +385,30 @@ fn packed_bgr_css_color(packed_bgr: u32) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_table_paragraph_includes_padding_once_and_defers_to_row_metrics() {
+        let mut style = DocumentTextCharacterStyle {
+            table_indent: 2,
+            table_advance: Some(24.),
+            ..Default::default()
+        };
+        let mut measured = style.clone();
+        style.apply_row_metrics(None, 12.);
+        let run = style.saved_run.unwrap();
+        assert_eq!(style.table_indent, 0);
+        assert_eq!(run.positions("  AB", 12.), [0., 6., 12., 18., 24.]);
+        assert_eq!(run.advance, run.width);
+        let original = crate::SavedRun {
+            advance: 32.,
+            width: 32.,
+            pitch: Some(8.),
+            ..run
+        };
+        measured.apply_row_metrics(Some(original), 12.);
+        assert_eq!(measured.table_advance, None);
+        assert_eq!(measured.saved_run, Some(original));
+    }
 
     #[test]
     fn table_origins_preserve_indentation_and_cursor_extent() {

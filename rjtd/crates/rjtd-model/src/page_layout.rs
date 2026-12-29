@@ -1158,9 +1158,11 @@ pub(super) fn page_layer_projection_json(
                             span,
                             &fragment.text,
                             &table_projection,
+                            unscaled_font_size,
                         )
                     })
                     .unwrap_or_default();
+                character_style.apply_row_metrics(metrics.runs.get(i).copied(), unscaled_font_size);
                 if core.writing_mode.is_vertical() {
                     character_style.script = None;
                     character_style.script_basis = None;
@@ -1176,7 +1178,6 @@ pub(super) fn page_layer_projection_json(
                 let font_scale = f64::from(
                     font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) / APP_FONT_SIZE_PX,
                 );
-                character_style.saved_run = metrics.runs.get(i).copied();
                 let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
                 let native_body_top = line
                     .native_line_top(&core.document, layout, page_num as usize + 1)
