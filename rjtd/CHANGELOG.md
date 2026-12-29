@@ -26,12 +26,15 @@ The workspace still uses package version `0.0.3`.
 
 ### Reading and export
 
-- Use saved line and page breaks for supported horizontal QLST documents
-  when the text ranges and layout records agree. During fallback wrapping,
-  move a ruby base to the next line if it fits there as a unit. For bases
-  wider than a line, estimate how to divide the reading across lines ([#34](https://github.com/OpenJTD/rjtd/issues/34),
-  [#35](https://github.com/OpenJTD/rjtd/issues/35)). The reported originals
-  remain unverified.
+- Keep checked horizontal lines in named and ordered QLST documents
+  even when PageMark is missing. Estimate page placement in that case
+  ([#34](https://github.com/OpenJTD/rjtd/issues/34)).
+- When lines must be recomputed, use source margins and type sizes for
+  supported horizontal bodies. Reserve space for both the ruby base and
+  its reading. Move a base intact if it fits a fresh line, and reset the
+  width at explicit page breaks. Dividing the reading of a base wider
+  than a line remains an estimate
+  ([#35](https://github.com/OpenJTD/rjtd/issues/35)).
 - Preserve interior blank paragraphs backed by literal text. Recover
   verified two-digit tatechuyoko in `cat` without adding paragraph endings.
   Warn on identified truncation and missing record terminators.
