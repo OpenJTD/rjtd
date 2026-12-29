@@ -148,12 +148,15 @@ fn substitute_families(document: &Document, name: &str, text: &str) -> Vec<Strin
 // Native tables use source ASCII spaces as half-cell indentation. Keep
 // the visible text and cursor on the same origin under font substitution.
 pub(crate) fn table_indent(text: &str) -> usize {
-    let n = text.bytes().take_while(|&c| c == b' ').count();
-    if n >= 2 && n < text.len() && text.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
-        n
-    } else {
-        0
+    if !text.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
+        return 0;
     }
+    leading_padding(text)
+}
+
+fn leading_padding(text: &str) -> usize {
+    let n = text.bytes().take_while(|&c| c == b' ').count();
+    if n >= 2 && n < text.len() { n } else { 0 }
 }
 pub(crate) fn indent_origins(x: f32, em: f32, n: usize) -> String {
     (0..=n)
@@ -228,9 +231,27 @@ impl crate::PageTextLine {
         resolver: &DocumentTextStyleResolver,
         span: &TextSourceSpan,
         text: &str,
-        table: bool,
+        table: &crate::PageTableProjection<'_>,
     ) -> DocumentTextCharacterStyle {
-        character_style_for_run(document, resolver, span, self.recorded_slot, text, table)
+        let mut style = character_style_for_run(
+            document,
+            resolver,
+            span,
+            self.recorded_slot,
+            text,
+            table.has_rule_layout(),
+        );
+        // Empty table rows can also separate mixed Japanese paragraphs.
+        // The leading ASCII padding retains its half-cell origins.
+        if table.unpainted_rows
+            && self.native_line_mark_index.is_some()
+            && style.script.is_none()
+            && !text.is_ascii()
+            && crate::native_rule_text_supported(text)
+        {
+            style.table_indent = leading_padding(text);
+        }
+        style
     }
 }
 

@@ -1157,7 +1157,7 @@ pub(super) fn page_layer_projection_json(
                             resolver,
                             span,
                             &fragment.text,
-                            table_projection.has_rule_layout(),
+                            &table_projection,
                         )
                     })
                     .unwrap_or_default();

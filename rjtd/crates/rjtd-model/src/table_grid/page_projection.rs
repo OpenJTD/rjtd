@@ -6,6 +6,7 @@ use crate::*;
 /// admitted native projections, border policy and fallback grids together.
 #[derive(Default)]
 pub(crate) struct PageTableProjection<'a> {
+    pub(crate) unpainted_rows: bool,
     pub(crate) tables: Vec<NativeControlTableTextProjection>,
     pub(crate) control_flow: Option<NativeControlFlowTextProjection>,
     pub(crate) rule_flow: Option<NativeControlFlowTextProjection>,
@@ -86,6 +87,10 @@ impl<'a> PageTableProjection<'a> {
             }
         }
         Self {
+            unpainted_rows: matches!(paint, Some(NativeRulePaint::Unverified))
+                && lines
+                    .iter()
+                    .any(|line| line.native_line_mark_index.is_some()),
             tables,
             control_flow,
             rule_flow,
@@ -113,7 +118,10 @@ impl<'a> PageTableProjection<'a> {
     }
 
     pub(crate) fn has_rule_layout(&self) -> bool {
-        self.rule_flow.is_some() || self.borders.is_some() || !self.tables.is_empty()
+        self.unpainted_rows
+            || self.rule_flow.is_some()
+            || self.borders.is_some()
+            || !self.tables.is_empty()
     }
 }
 

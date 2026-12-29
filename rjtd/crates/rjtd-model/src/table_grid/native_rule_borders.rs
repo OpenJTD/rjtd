@@ -48,10 +48,61 @@ pub(crate) fn native_rule_grid_admitted(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> bool {
-    matches!(
-        native_rule_paint(document, layout, None, writing_mode),
-        Some(NativeRulePaint::Projected(_))
-    )
+    match native_rule_paint(document, layout, None, writing_mode) {
+        Some(NativeRulePaint::Projected(_)) => true,
+        Some(NativeRulePaint::Unverified) => {
+            empty_grid_placement(document, layout, writing_mode).is_some()
+        }
+        None => false,
+    }
+}
+
+// An unrecognized paint preset must not collapse an empty grid and
+// move the following paragraphs up. Require independent row and cell
+// evidence before admitting line positions. This never admits paint.
+fn empty_grid_placement(
+    document: &Document,
+    layout: PageLayout,
+    writing_mode: WritingMode,
+) -> Option<()> {
+    let tables = document.editable_table_sources()?;
+    let [table] = tables.as_slice() else {
+        return None;
+    };
+    let bands = native_rule_bands(document, layout, writing_mode)?;
+    empty_bands(table, &bands)
+}
+
+fn empty_bands(table: &JtdTableSource, bands: &[NativeRuleBand]) -> Option<()> {
+    let (last, body) = bands.split_last()?;
+    let (pairs, tail) = body.as_chunks::<2>();
+    if !tail.is_empty()
+        || pairs.len() != table.rows.len()
+        || pairs.is_empty()
+        || table.units.start != bands.first()?.range.start
+        || table.footer != last.range.start
+        || table.units.end != last.range.end
+    {
+        return None;
+    }
+    for (row, [boundary, data]) in table.rows.iter().zip(pairs) {
+        if row.boundary != boundary.range.start
+            || row.data != data.range.start
+            || !row.extra_lines.is_empty()
+            || row.cells.is_empty()
+            || row.cells.len() + 1 != data.xs.len()
+            || row.cells.iter().any(|c| {
+                !data.range.contains(&c.units.start)
+                    || !c.units.is_empty()
+                    || !c.continuations.is_empty()
+                    || c.spec.rows != 1
+                    || c.spec.columns != 1
+            })
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 pub(crate) fn native_rule_paint(
@@ -501,6 +552,42 @@ pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpainted_grid_reserves_space_only_for_matching_empty_cells() {
+        let bands = [10, 20, 30].map(|start| NativeRuleBand {
+            range: start..start + 10,
+            offset: 0,
+            y: start as f32,
+            xs: vec![1., 10.],
+        });
+        let mut table = JtdTableSource {
+            units: 10..40,
+            footer: 30,
+            trailing_break: false,
+            rows: vec![JtdTableRowSource {
+                boundary: 10,
+                data: 20,
+                format: Default::default(),
+                geometry: 0,
+                extra_lines: vec![],
+                cells: vec![JtdTableCellSource {
+                    units: 25..25,
+                    continuations: vec![],
+                    spec: Default::default(),
+                }],
+            }],
+        };
+        assert!(empty_bands(&table, &bands).is_some());
+        assert!(empty_bands(&table, &bands[..2]).is_none());
+        table.rows[0].cells[0].units = 25..26;
+        assert!(empty_bands(&table, &bands).is_none());
+        table.rows[0].cells[0].units = 35..35;
+        assert!(empty_bands(&table, &bands).is_none());
+        table.rows[0].cells[0].units = 25..25;
+        table.rows[0].cells[0].spec.rows = 2;
+        assert!(empty_bands(&table, &bands).is_none());
+    }
 
     #[test]
     #[ignore = "requires private native column-count pairs"]

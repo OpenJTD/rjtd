@@ -348,7 +348,7 @@ pub(crate) fn render_text_page_svg(
                             resolver,
                             span,
                             &fragment.text,
-                            table_projection.has_rule_layout(),
+                            &table_projection,
                         )
                     })
                     .unwrap_or_default();
