@@ -18,7 +18,7 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 | --- | --- | --- | --- |
 | M1 | Container exploration | Observed JTD/JTT/JTTC CFB inventories and bounded malformed-FAT recovery | Not universal container or version coverage |
 | M2 | Text extraction | Named and embedded text, ruby base, observed LH5 inner document | General control/paragraph/style semantics remain incomplete |
-| M3 | Document model | Source flow/spans, immutable original CFB archives, retained raw/unknown evidence, source-only model and optional rendering/app facade | Experimental [JTD copies](../rjtd/docs/JTD-SAVE.md) for supported edits. Native reopen remains unverified |
+| M3 | Document model | Source flow/spans, immutable original CFB archives, retained raw/unknown evidence, source-only model and optional rendering/app facade | Experimental [JTD copies](../rjtd/docs/JTD-SAVE.md) for supported edits. Full Ichitaro editing and resaving remain unverified |
 | M4 | Exports | Text, Markdown, diagnostic JSON, basic HTML and native PDF | HTML is not full layout; PDF uses bounded source/fallback projections |
 | M5 | Format research | Shared RFCs in [OpenJTD/spec](https://github.com/OpenJTD/spec), with evidence and Rust behavior in the local research records | Claim-level evidence and independent review remain required |
 | M6 | WASM viewer | Browser-local selection/drop, page navigation, SVG and text | Not a full editor; runtime coverage and deployment availability are separate checks |
@@ -27,6 +27,9 @@ Method presence, a generated PDF, or a skipped local test is not fidelity proof.
 
 | Area | Behavior on `dev` | Limit |
 | --- | --- | --- |
+| Compact JTD copies | New files include the observed class, segment directory and a resolved default font when view settings are present. Supported edits can upgrade an early compact copy. | [Viewer checks](VALIDATION.md#saved-sheets-and-viewer-compatibility-2026-12-29) cover selected outputs. Other producers' directories are preserved. |
+| Paired sheets | Document info reports rendered sheets in `pageCount` and a separate `sheetLayoutCandidate` when saved rows and marks support two panels per sheet. | The candidate has `decoded:false` and is null without matching evidence. The saved logical page count alone cannot determine a layout. |
+| Embedded graphics | SVG and page layers can place supported poster paths and equation snapshots from linked frames. Drawing recognition no longer depends on a specific title. | Poster lettering remains graphical. Unsupported records, effects and equation layouts can still use the previous fallback. |
 | Saved horizontal text | Named TextV.01 and ordered QLST bodies share 0915 line and fixed84 page checks. With PageMark absent, the renderer can keep checked rows and estimate page placement. [`saved-pagination`](../rjtd/docs/CLI-DIAGNOSTICS.md#checking-saved-line-and-page-breaks) reports the decision. | Glyph positions remain estimates. Conflicting marks, stale edits, broken groups or unsupported styles can force reflow. |
 | Horizontal reflow | Supported bodies use the available width, source type sizes and the wider of each ruby base and its half-size reading. A base that fits a fresh line stays together. | Exact native glyph spacing, punctuation rules and the split of an oversized base remain unverified. |
 | Ruby and vertical text | Wrapped bases keep their readings. Supported vertical columns keep small kana and Japanese stops upright. `cat` recovers verified two-digit tatechuyoko. | Dividing a group reading is an estimate. Rotated text can disappear from a reader's layout view. |

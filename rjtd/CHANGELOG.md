@@ -9,6 +9,13 @@ The workspace still uses package version `0.0.3`.
 
 ### Experimental JTD copies
 
+- Open new compact files and supported edits of early compact files in
+  Ichitaro Viewer 32.0. The writer supplies the JTD class and segment
+  directory, resolves the default font and keeps headers and footers
+  when switching page numbers off and on.
+- Preserve the last panel of a supported vertical manuscript when earlier
+  text changes length. Reject changes that would require reflowing it.
+  Viewing a document alone leaves the bytes of an unchanged save intact.
 - Save variable-length Unicode changes with `rjtd save-jtd`, the model's
   `save_jtd` methods and the WebAssembly SDK's `saveJtd()`. Reopen copies
   in rjtd and check unrelated logical streams. The original stays intact.
@@ -26,6 +33,12 @@ The workspace still uses package version `0.0.3`.
 
 ### Reading and export
 
+- Report a supported two-panel sheet in `sheetLayoutCandidate` alongside
+  the rendered sheet count and the saved logical page count. Keep section
+  boundaries out of the body rows in supported ruled tables.
+- Show supported poster graphics and equation snapshots in SVG and page
+  layers. Preserve drawing placement when the title text changes. See
+  [viewer checks and limits](../docs/VALIDATION.md#saved-sheets-and-viewer-compatibility-2026-12-29).
 - Keep checked horizontal lines in named and ordered QLST documents
   even when PageMark is missing. Estimate page placement in that case
   ([#34](https://github.com/OpenJTD/rjtd/issues/34)).

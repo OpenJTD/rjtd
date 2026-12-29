@@ -191,6 +191,13 @@ fonts, floating objects and different print engines can change the result.
   within the available page slots. Long edits can leave stale wraps.
   Use the separate measured operation to grow the slot count. Linked fields,
   embedded previews and search caches can remain stale.
+- For a paired vertical manuscript with a verified `0x0909` line grid,
+  the last reset follows the declared rows. A length change before the
+  recovered panel can update that reset to the negative of the new
+  `TextV.01` payload length in UTF-16 units plus two, `-(units + 2)`.
+  The writer rechecks the column boundaries, breaks and available space.
+  It rejects an overfull column or a length change that alters the recovered
+  panel. Unrecognized tails retain their original bytes.
 - Require complete, disjoint CFB stream allocations. Resize in a private
   copy, including mini-stream transitions, and compare every unrelated
   logical stream. Reopen the result and verify the edited payload. New
