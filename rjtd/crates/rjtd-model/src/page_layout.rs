@@ -429,6 +429,12 @@ pub(super) fn page_layer_projection_json(
 ) -> String {
     let font_family = document_font_family_css(&core.document);
     let fields = core.document.text_field_candidates();
+    let poster = poster_projection(
+        &core.document,
+        layout,
+        page_num as usize + 1,
+        core.writing_mode,
+    );
     let native_figures = native_figure_projection(
         &core.document,
         layout,
@@ -458,6 +464,9 @@ pub(super) fn page_layer_projection_json(
     }
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
     core.push_recorded_figures_layer(&mut layers, page_num as usize + 1);
+    if let Some(projection) = &poster {
+        projection.push_layers(&mut layers);
+    }
     let page_frame_projection =
         rendered_page_frames(core, layout, page_num as usize + 1).filter(|_| {
             native_image.is_none() && native_figures.is_none() && native_equation.is_none()
@@ -794,8 +803,10 @@ pub(super) fn page_layer_projection_json(
             });
         }
     }
-    if let Some(slots) =
-        success_data_test_resolved_top_text_projection(&core.document, page_num as usize + 1)
+    let recorded_formulas = RecordedSlot::has_formula_labels(lines);
+    if !recorded_formulas
+        && let Some(slots) =
+            success_data_test_resolved_top_text_projection(&core.document, page_num as usize + 1)
     {
         let figure_label_line =
             success_data_test_top_text_projection(&core.document, page_num as usize + 1).and_then(
@@ -963,6 +974,7 @@ pub(super) fn page_layer_projection_json(
         && native_vertical.is_none()
         && native_image.is_none()
         && native_figures.is_none()
+        && poster.is_none()
         && native_equation.is_none()
         && native_tracking.is_none()
     {
@@ -973,11 +985,13 @@ pub(super) fn page_layer_projection_json(
             if line.text().is_empty() {
                 continue;
             }
-            if success_data_test_top_text_line_should_skip(
-                &core.document,
-                page_num as usize + 1,
-                line,
-            ) {
+            if !recorded_formulas
+                && success_data_test_top_text_line_should_skip(
+                    &core.document,
+                    page_num as usize + 1,
+                    line,
+                )
+            {
                 continue;
             }
 

@@ -185,9 +185,8 @@ pub(crate) fn source_document_layout_hint(
     if let Some(hint) = document.manuscript_layout_hint() {
         return Some(hint);
     }
-    if document_has_shanai_lan_fdm_command_evidence(document)
-        || document_has_shanai_lan_fdm_frame_evidence(document)
-    {
+    // Linked image frames alone do not establish the paper or orientation.
+    if document_has_shanai_lan_fdm_command_evidence(document) {
         return Some(SourceDocumentLayoutHint {
             basis: "shanai-lan-fdm-command-or-frame-evidence",
             fallback_layout: PageLayout::new(

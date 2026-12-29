@@ -10,12 +10,12 @@ pub(super) struct RowOffset {
     pub(super) font: Option<u16>,
 }
 
-struct Endpoint {
-    first_font: u16,
-    last_top: u32,
+pub(super) struct Endpoint {
+    pub(super) first_font: u16,
+    pub(super) last_top: u32,
 }
 
-fn endpoint(
+pub(super) fn endpoint(
     doc: &Document,
     sheet: &Sheet,
     marks: &[PageMarkRecordHeader],
@@ -321,7 +321,7 @@ pub(super) fn wrap_body(
         rects.sort_unstable();
         for line in &mut pages[page - 1] {
             let slot = &mut line.slot;
-            if slot.kind == SlotKind::Ruled {
+            if matches!(slot.kind, SlotKind::Ruled | SlotKind::FormulaLabel { .. }) {
                 continue;
             }
             let y = slot.top;

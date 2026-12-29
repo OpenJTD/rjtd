@@ -295,7 +295,7 @@ impl Document {
             }
         }
         let old_lines;
-        let new_lines;
+        let mut new_lines;
         if let Some(lines) = stream_id(&entries, "/LineMark")? {
             old_lines = read(source, lines, max_output_bytes)?;
             let pages = stream_id(&entries, rjtd_core::layout_mark::PAGE_MARK_PATH)?
@@ -306,6 +306,7 @@ impl Document {
                 pages.as_deref(),
                 max_output_bytes,
             )?;
+            crate::rebase_manuscript_tail(self, &original, &rewritten, &old_lines, &mut new_lines)?;
             if old_lines != new_lines {
                 changes.push(CfbStreamReplacement {
                     directory_id: lines,

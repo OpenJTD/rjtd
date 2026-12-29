@@ -117,13 +117,20 @@ fn document_core_projects_shanai_lan_fdm_frame_diagnostics() {
     frame_payload.extend_from_slice(&frame_record_fixture(33, 0x0024, (10985, 127, 1310, 618)));
 
     let bytes = cfb_with_streams(&[
-        ("/DocumentText", &document_text_fixture_for("社内LAN構成図")),
+        ("/DocumentText", &document_text_fixture_for("TEST")),
         ("/FigureData/main_data/FDMIndex", &index_payload),
         ("/FigureData/main_data/FDMVector", &vector_payload),
         ("/Frame", &frame_payload),
     ]);
     let mut core = DocumentCore::from_bytes(&bytes).unwrap();
-    core.set_file_name("ichitaro-20030315134715-success-001-success_data-shanai_lan.jtd");
+    core.set_file_name("drawing.jtd");
+    assert!(!document_has_shanai_lan_fdm_command_evidence(
+        core.document()
+    ));
+    assert_eq!(core.page_layout(), PageLayout::default());
+    // Measure these diagnostic bounds at the reference size explicitly.
+    // The two linked images by themselves must not select landscape paper.
+    core.page_layout = page_layout_from_size_mm100((29700, 21000));
 
     let layer_tree = core.get_page_layer_tree(0).unwrap();
     assert!(layer_tree.contains("\"type\":\"fdmFrameDiagnostic\""));
@@ -159,6 +166,14 @@ fn document_core_projects_shanai_lan_fdm_frame_diagnostics() {
     assert!(svg.contains("data-row-index=\"33\""));
     assert!(svg.contains("FDM row 23"));
     assert!(svg.contains("FDM row 33"));
+    let mut invalid = core.document().clone();
+    let directory = invalid
+        .raw_streams
+        .iter_mut()
+        .find(|s| s.name() == "/Frame")
+        .unwrap();
+    directory.bytes[1] ^= 1;
+    assert!(!document_has_shanai_lan_fdm_frame_evidence(&invalid));
 }
 
 #[test]

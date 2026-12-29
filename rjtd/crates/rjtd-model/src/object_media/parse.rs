@@ -158,8 +158,8 @@ pub(crate) fn embedding_frame_candidate_is_plausible(
 ) -> bool {
     frame.embedding_index() > 0
         && (frame.frame_ref() > 0
-            || (frame.class_name() == "JS.PictureCtrl.1"
-                && frame.row_index() == 0
+            || ((frame.class_name() == "JS.PictureCtrl.1" && frame.row_index() == 0
+                || frame.class_name() == "JS.GraphicText.1")
                 && frame.row_prefix().starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
                 && frame.frame_width() == u32::from(frame.primary_width())
                 && frame.frame_height() == u32::from(frame.primary_height()))

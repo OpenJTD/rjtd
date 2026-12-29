@@ -93,7 +93,10 @@ fn recorded_doc_with_streams(
     let bytes = |w: &[u16]| w.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>();
     let line = bytes(lines);
     let mark = bytes(page);
-    let paper = bytes(&[0, 3, 0, 12, 0, 2, 0, 0, if multi { 2 } else { 1 }, 16]);
+    let mut paper = bytes(&[0, 3, 0, 12, 0, 2, 0, 0, if multi { 2 } else { 1 }, 16]);
+    if columns == 2 {
+        extend_units(&mut paper, &[0, 2, 2, 16, 0, 4, 2, 0]);
+    }
     let mut streams = vec![
         ("/DocumentText", text.as_slice()),
         ("/LineMark", &line),
@@ -215,6 +218,24 @@ fn ruled_cells_share_rows_and_keep_source_positions() {
 }
 
 #[test]
+fn projected_sheet_is_not_a_layout_edit_when_saving() {
+    let doc = sheet(4, |_, _, _| {});
+    let source = doc.source_containers()[0].bytes().to_vec();
+    let mut core = DocumentCore::from_document(doc);
+    assert!(core.recorded_layout.is_some());
+    assert_eq!(core.save_jtd(source.len()).unwrap(), source);
+    assert!(core.save_jtd(source.len() - 1).is_err());
+    let projection = core.page_layout;
+    core.page_layout = projection.with_margin_px(11.0);
+    assert!(core.save_jtd(source.len()).is_err());
+    core.page_layout = projection;
+    core.set_writing_mode(WritingMode::VerticalRl);
+    assert!(core.save_jtd(source.len()).is_err());
+    core.set_writing_mode(WritingMode::Horizontal);
+    assert_eq!(core.save_jtd(source.len()).unwrap(), source);
+}
+
+#[test]
 fn ruled_sheets_require_consistent_ranges_cells_and_paper() {
     for doc in [
         sheet(1, |words, _, _| words[5] = 8),
@@ -266,6 +287,16 @@ fn logical_break_requires_paired_ranges_on_one_sheet() {
             legacy_pages(&doc, WritingMode::Horizontal).is_some(),
             accepted
         );
+        let core = DocumentCore::from_document(doc);
+        assert_eq!(
+            core.sheet_panels(),
+            accepted.then_some(("horizontal-ruled", 2))
+        );
+        assert_eq!(
+            core.get_document_info()
+                .contains(r#""renderedSheets":1,"panelsPerSheet":2,"panelCount":2"#),
+            accepted
+        );
     }
 }
 
@@ -289,6 +320,7 @@ fn empty_source_page_and_paired_panel_have_distinct_ownership() {
     let doc = recorded_doc(1, &[65, 10, 10, 10, 10], &lines, &page);
     let core = DocumentCore::from_document(doc.clone());
     assert_eq!(core.page_count(), 2);
+    assert_eq!(core.sheet_panels(), None);
     assert_eq!(core.page_text_lines(0).unwrap()[0].text(), "A");
     assert!(core.page_text_lines(1).unwrap().is_empty());
     assert!(matches!(
@@ -321,6 +353,14 @@ fn empty_source_page_and_paired_panel_have_distinct_ownership() {
     let core = DocumentCore::from_document(doc);
     assert_eq!(core.page_count(), 1);
     assert!(core.page_layout().landscape());
+    assert_eq!(
+        core.document()
+            .metadata()
+            .saved_logical_page_count_candidate(),
+        None
+    );
+    assert_eq!(core.sheet_panels(), Some(("horizontal-flow", 2)));
+    assert!(core.get_document_info().contains(r#""sheetLayoutCandidate":{"basis":"horizontal-flow","renderedSheets":1,"panelsPerSheet":2,"panelCount":2,"decoded":false}"#));
     let a = core.cursor_rect_for(0, 0).unwrap();
     let b = core.cursor_rect_for(1, 0).unwrap();
     assert!(a.x < b.x && a.y == b.y);
@@ -331,6 +371,41 @@ fn empty_source_page_and_paired_panel_have_distinct_ownership() {
         &page_headers(&[(0, 1, 0, 1), (1, 3, 2, 3)]),
     );
     assert!(legacy_pages(&doc, WritingMode::Horizontal).is_none());
+    assert_eq!(DocumentCore::from_document(doc).sheet_panels(), None);
+}
+
+#[test]
+fn flow_panels_require_consistent_markers_without_changing_rendering() {
+    let make = |checkpoint| {
+        let lines = [
+            0x909, 0, 1, 0, 5, 0, checkpoint, 0, 4, 2, 3, 1, 0x82, 2, 3, 1, 2, 0xfff9, 2,
+        ];
+        let page = page_headers(&[(0, 1, 0, 1), (0, 3, 2, 3)]);
+        DocumentCore::from_document(recorded_doc(2, &[65, 10, 12, 66, 10], &lines, &page))
+    };
+    let valid = make(2);
+    assert_eq!(valid.sheet_panels(), Some(("horizontal-flow", 2)));
+    assert_eq!(make(1).sheet_panels(), None);
+    // A conflicting PaperMark blocks the extra metadata, but it must
+    // not alter a row plan whose own LineMark and PageMark agree.
+    let mut conflict = valid.document().clone();
+    let mut entries = conflict.paper_marks()[0].entries().to_vec();
+    entries.swap(1, 2);
+    conflict.paper_marks[0] = DocumentPaperMark::new("/PaperMark", 3, 12, 2, entries);
+    let conflict = DocumentCore::from_document(conflict);
+    assert!(conflict.recorded_layout.is_some());
+    assert_eq!(conflict.sheet_panels(), None);
+    assert_eq!(
+        valid.render_page_svg(0).unwrap(),
+        conflict.render_page_svg(0).unwrap()
+    );
+    assert_eq!(
+        valid.get_page_layer_tree(0).unwrap(),
+        conflict.get_page_layer_tree(0).unwrap()
+    );
+    let mut no_paper = valid.document().clone();
+    no_paper.paper_marks.clear();
+    assert_eq!(DocumentCore::from_document(no_paper).sheet_panels(), None);
 }
 
 #[test]
