@@ -14,23 +14,30 @@ pub(super) fn fallback_advance_em(c: char) -> f64 {
     }
 }
 
-/// Keep the existing column limit and add a width guard for plain JTD
-/// body text. Preflight and pagination must break at identical offsets.
+/// A checked body can use measured advances alone. The generic fallback
+/// retains its display-column limit and optional proportional width guard.
 #[derive(Clone, Copy)]
 pub(crate) struct LineWrap {
     max_columns: usize,
-    max_em: Option<f64>,
+    max_width: Option<f64>,
     columns: usize,
-    em: f64,
+    width: f64,
 }
 
 impl LineWrap {
     pub(crate) fn grid(max_columns: usize) -> Self {
         Self {
             max_columns,
-            max_em: None,
+            max_width: None,
             columns: 0,
-            em: 0.0,
+            width: 0.0,
+        }
+    }
+
+    pub(crate) fn measured(width: f32) -> Self {
+        Self {
+            max_width: Some(f64::from(width)),
+            ..Self::grid(usize::MAX)
         }
     }
 
@@ -43,7 +50,7 @@ impl LineWrap {
             && !doc.raw_streams().iter().any(|s| s.name() == "/LineMark")
         {
             let font = document_default_font_size_px(doc).unwrap_or(APP_FONT_SIZE_PX);
-            wrap.max_em = Some(f64::from(layout.body_width_px() / font));
+            wrap.max_width = Some(f64::from(layout.body_width_px() / font));
         }
         wrap
     }
@@ -55,10 +62,10 @@ impl LineWrap {
         self.columns != 0 && !fits(*self) && fits(self.empty_line())
     }
 
-    fn empty_line(self) -> Self {
+    pub(crate) fn empty_line(self) -> Self {
         Self {
             columns: 0,
-            em: 0.0,
+            width: 0.0,
             ..self
         }
     }
@@ -84,9 +91,9 @@ impl LineWrap {
             })
             .enumerate()
             .map(move |(offset, (c, base))| {
-                // The explicit break is applied later by the page splitter.
-                // Start its base at column zero without adding a second break.
-                let hard = base.is_some() && page_breaks.binary_search(&offset).is_ok();
+                // The splitter emits the page break. Reset the measure even
+                // when the first character on the new page is ordinary text.
+                let hard = page_breaks.binary_search(&offset).is_ok();
                 let moved = !hard && base.is_some_and(|text| self.move_base(text));
                 if hard || moved {
                     self = self.empty_line();
@@ -98,16 +105,22 @@ impl LineWrap {
 
     fn break_before(&mut self, c: char) -> bool {
         let columns = display_column_width(c);
-        let em = self.max_em.map_or(0.0, |_| fallback_advance_em(c));
+        let em = self.max_width.map_or(0.0, |_| fallback_advance_em(c));
+        self.reserve(columns, em)
+    }
+
+    pub(crate) fn reserve(&mut self, columns: usize, advance: f64) -> bool {
         let wrap = self.columns > 0
             && (self.columns + columns > self.max_columns
-                || self.max_em.is_some_and(|limit| self.em + em > limit));
+                || self
+                    .max_width
+                    .is_some_and(|limit| advance > 0.0 && self.width + advance > limit + 0.0001));
         if wrap {
             self.columns = 0;
-            self.em = 0.0;
+            self.width = 0.0;
         }
         self.columns += columns;
-        self.em += em;
+        self.width += advance;
         wrap
     }
 }
@@ -119,6 +132,10 @@ pub(crate) fn paginate_document_text(
 ) -> Vec<Vec<PageTextLine>> {
     if let Some(plan) = native_page_line_plan(document, layout, writing_mode) {
         return native_pages_from_plan(document, &plan);
+    }
+    let mut reflow = Vec::new();
+    if horizontal_reflow(document, layout, writing_mode, Some(&mut reflow)).is_some() {
+        return reflow;
     }
     let wrap = LineWrap::for_document(document, layout, writing_mode);
     let lines_per_page = layout.lines_per_page(writing_mode);

@@ -179,10 +179,9 @@ fn saved_group_ruby_preserves_full_rows_and_rejects_a_split_pair() {
 
 #[test]
 fn wrapped_ruby_keeps_the_reading_once_and_the_saved_type_size() {
-    let control = document(&[], false);
-    let layout = page_layout_with_source_margins(&control, page_layout_from_document(&control));
-    let width = layout.wrap_columns(WritingMode::Horizontal) / 2;
-    for (prefix, line_index) in [(width - 2, 0), (width - 1, 1), (width, 1)] {
+    // The body is 150 mm wide at 3.70 mm per fullwidth character. A
+    // five-character reading needs 2.5 cells, even over a two-cell base.
+    for (prefix, line_index) in [(34, 0), (35, 0), (37, 0), (38, 1), (39, 1), (40, 1)] {
         let mut units = vec![0x3042; prefix];
         units.extend(ruby_pair("よみがなを"));
         let core = DocumentCore::from_document(saved_rows(units, false, &[(1, 3)], [0xff, 592]));
@@ -190,7 +189,7 @@ fn wrapped_ruby_keeps_the_reading_once_and_the_saved_type_size() {
         assert_eq!(lines.len(), line_index + 1);
         assert_eq!(
             lines[0].char_end(),
-            if line_index == 0 { width } else { prefix }
+            if line_index == 0 { prefix + 2 } else { prefix }
         );
         let last = &lines[line_index];
         assert!(last.text().ends_with("漢字"));
@@ -205,6 +204,8 @@ fn wrapped_ruby_keeps_the_reading_once_and_the_saved_type_size() {
         );
         let svg = core.render_page_svg(0).unwrap();
         let layer = core.get_page_layer_tree(0).unwrap();
+        assert!(layer.contains("horizontal-reflow-candidate"));
+        assert!(!layer.contains("lineMarkRecordIndex"));
         assert_eq!(svg.matches("class=\"rjtd-ruby\"").count(), 1);
         assert_eq!(svg.matches(">よみがなを</text>").count(), 1);
         assert_eq!(layer.matches("\"rubyText\":\"よみがなを\"").count(), 1);
@@ -424,6 +425,36 @@ fn a_forced_break_before_ruby_does_not_add_an_empty_page() {
     let core = DocumentCore::from_document(doc);
     assert_eq!(core.page_count(), 2);
     assert_eq!(core.page_text_lines(1).unwrap()[0].text(), "漢字");
+}
+
+#[test]
+fn a_page_break_resets_the_width_before_ordinary_text_and_following_ruby() {
+    for prefix in [34, 39, 40] {
+        let mut units = vec![0x3042; prefix];
+        units.extend([0x000c, 0x001f, 0x3044]);
+        units.extend(ruby_pair("かんじ"));
+        let doc = saved_rows(units, false, &[(1, 3)], [0xff, 592]);
+        let layout = page_layout_with_source_margins(&doc, page_layout_from_document(&doc));
+        let shape = page_construction_shape(&doc, layout, WritingMode::Horizontal).unwrap();
+        assert_eq!((shape.pages, shape.lines), (2, 2), "prefix {prefix}");
+        let core = DocumentCore::from_document(doc);
+        assert_eq!(core.page_count(), 2);
+        let second = core.page_text_lines(1).unwrap();
+        assert_eq!(second[0].text(), "い漢字");
+        assert_eq!(second[0].char_start(), prefix);
+        assert!(
+            core.get_page_layer_tree(1)
+                .unwrap()
+                .contains("horizontal-reflow-candidate")
+        );
+        assert_eq!(
+            core.render_page_svg(1)
+                .unwrap()
+                .matches(">かんじ</text>")
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

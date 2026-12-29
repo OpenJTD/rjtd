@@ -1,7 +1,7 @@
 // The storage layout must not change the meaning of a saved row.
 use super::*;
 
-fn named(units: &[u16]) -> Vec<u8> {
+pub(super) fn named(units: &[u16]) -> Vec<u8> {
     let mut bytes = vec![0; 32];
     bytes[..8].copy_from_slice(b"SsmgV.01");
     bytes[20..28].copy_from_slice(b"TextV.01");
@@ -13,7 +13,7 @@ fn named(units: &[u16]) -> Vec<u8> {
     bytes
 }
 
-fn group(base: u16, selector: u16, reading: &str) -> Vec<u16> {
+pub(super) fn group(base: u16, selector: u16, reading: &str) -> Vec<u16> {
     let mut words = vec![0x1c, 0, 12, 0, 5, 0, 517, 512, 12, 0, 0, 0x1f];
     let mut pair = super::super::native_plain_pitch::ruby_pair(reading);
     pair[5] = base;
@@ -22,7 +22,7 @@ fn group(base: u16, selector: u16, reading: &str) -> Vec<u16> {
     words
 }
 
-fn plan(doc: &Document) -> Option<Vec<NativePageLinePlan>> {
+pub(super) fn plan(doc: &Document) -> Option<Vec<NativePageLinePlan>> {
     let layout = page_layout_with_source_margins(doc, page_layout_from_document(doc));
     native_page_line_plan(doc, layout, WritingMode::Horizontal)
 }

@@ -452,13 +452,41 @@ pub(crate) struct FramedRuby<'a> {
     pub reading: &'a DocumentTextFlowEvent,
 }
 
+impl FramedRuby<'_> {
+    pub(crate) fn binds(&self, ruby: &RubyAnnotation) -> bool {
+        ruby.base_text() == self.base.text()
+            && ruby.annotation_text() == self.reading.text()
+            && Some(ruby.annotation_selector()) == self.reading.selector()
+            && ruby.base_source_span().map(TextSourceSpan::unit_start)
+                == Some(self.base.unit_start() + 1)
+    }
+}
+
 /// Check the wire pair independently of reading alignment and grid fitting.
 /// An opening frame by itself is never evidence of a complete group.
 pub(crate) fn framed_ruby_events(
     g: &[DocumentTextFlowEvent],
     part_end: usize,
 ) -> Option<FramedRuby<'_>> {
-    let [header, open, prefix, base, end, next, tag, reading, close] = g else {
+    if g.len() != 9 {
+        return None;
+    }
+    ruby_pair_events(g, part_end)
+}
+
+pub(crate) fn ruby_pair_events(
+    g: &[DocumentTextFlowEvent],
+    part_end: usize,
+) -> Option<FramedRuby<'_>> {
+    let pair = match g {
+        [header, rest @ ..]
+            if header.kind() == DocumentTextFlowKind::Record && header.is_reading_frame() =>
+        {
+            rest
+        }
+        _ => g,
+    };
+    let [open, prefix, base, end, next, tag, reading, close] = pair else {
         return None;
     };
     let (Some(b), Some(r)) = (base.selector(), reading.selector()) else {
@@ -470,9 +498,7 @@ pub(crate) fn framed_ruby_events(
     let footer = close
         .raw_words()
         .get(..footer_end.checked_sub(close.unit_start())?)?;
-    (header.kind() == DocumentTextFlowKind::Record
-        && header.is_reading_frame()
-        && g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
+    (g.windows(2).all(|p| p[0].unit_end() == p[1].unit_start())
         && open.kind() == DocumentTextFlowKind::Control
         && open.code() == Some(0x1c)
         && prefix.raw_words() == [1, 7, 0, 0, b]
@@ -492,7 +518,7 @@ pub(crate) fn framed_ruby_events(
             0x3041..=0x3096 | 0x309d..=0x309e | 0x30a1..=0x30fe)
         }))
     .then_some(FramedRuby {
-        start: header.unit_start(),
+        start: g[0].unit_start(),
         end: footer_end,
         base,
         reading,
@@ -536,14 +562,18 @@ pub(crate) fn plain_ruby_reading(
     resolver: &rjtd_core::document_text::DocumentTextStyleResolver,
     reading: &DocumentTextFlowEvent,
 ) -> bool {
-    reading.unit_end() - reading.unit_start() == reading.text().encode_utf16().count() + 2
-        && [2, 3, 4, 5].into_iter().all(|id| {
-            resolver.uniform_optional_value_in_range(
-                reading.unit_start() + 1,
-                reading.unit_end() - 1,
-                id,
-            ) == Some(None)
-        })
+    if reading.unit_end() - reading.unit_start() != reading.text().encode_utf16().count() + 2 {
+        return false;
+    }
+    let from = reading.unit_start() + 1;
+    let to = reading.unit_end() - 1;
+    let span = text_source_span_from_document_text_units(from, to);
+    // Property 2 can explicitly return to the default after a sized run.
+    crate::document_text_text_style::document_text_source_font_size(resolver, &span)
+        == Some(DocumentSourceFontSize::Default)
+        && [3, 4, 5]
+            .into_iter()
+            .all(|id| resolver.uniform_optional_value_in_range(from, to, id) == Some(None))
 }
 
 pub(crate) fn paragraph_by_index(

@@ -21,6 +21,12 @@ pub(crate) fn document_text_style_resolver(
     Some(DocumentTextStyleResolver::from_document_text_bytes(bytes))
 }
 
+// Only these two payloads have a corroborated 600 gap profile. Keep the
+// observed pitch association separate from the English justification switch.
+struct BodySpacing {
+    english_justification: bool,
+}
+
 impl Document {
     /// Controlled 60% spacing association; a general binary-unit formula is unproven.
     pub fn character_spacing_percent_candidate(&self) -> Option<u16> {
@@ -34,12 +40,23 @@ impl Document {
     /// Bounded western-style candidate; unknown records remain in unknown_styles.
     /// Absence of the optional off value is enabled only in this observed profile.
     pub fn english_justification_candidate(&self) -> Option<bool> {
-        let payload = document_view_style_payload(self, 0x100b)?;
-        match payload {
-            [2, 2, 0x58, 0, 4, 0, 0, 0, 8] => Some(true),
-            [2, 2, 0x58, 0x40, 0, 4, 0, 0, 0, 8] => Some(false),
-            _ => None,
-        }
+        Some(self.body_spacing_600()?.english_justification)
+    }
+
+    #[cfg(feature = "rendering")]
+    pub(crate) fn body_pitch_candidate_px(&self, font: f32) -> Option<f32> {
+        self.body_spacing_600().map(|_| font * 1.6)
+    }
+
+    fn body_spacing_600(&self) -> Option<BodySpacing> {
+        let english_justification = match document_view_style_payload(self, 0x100b)? {
+            [2, 2, 0x58, 0, 4, 0, 0, 0, 8] => true,
+            [2, 2, 0x58, 0x40, 0, 4, 0, 0, 0, 8] => false,
+            _ => return None,
+        };
+        Some(BodySpacing {
+            english_justification,
+        })
     }
 }
 
@@ -102,7 +119,7 @@ pub struct SourceCharacterStyle<'a> {
     pub(super) font: Option<(u16, &'a str)>,
 }
 
-pub(super) fn document_text_source_font_size(
+pub(crate) fn document_text_source_font_size(
     resolver: &DocumentTextStyleResolver,
     source_span: &TextSourceSpan,
 ) -> Option<SourceFontSize> {

@@ -272,6 +272,10 @@ pub(crate) fn hundredth_millimeters_to_css_px(mm100: u32) -> f32 {
     millimeters_to_css_px(mm100 as f32 / 100.0)
 }
 
+pub(crate) fn css_px_to_hundredth_millimeters(px: f32) -> u32 {
+    (px * 2540.0 / APP_DEFAULT_DPI as f32).round() as u32
+}
+
 pub(crate) fn millimeters_to_css_px(mm: f32) -> f32 {
     mm / 25.4 * APP_DEFAULT_DPI as f32
 }

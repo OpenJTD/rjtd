@@ -2,6 +2,24 @@
 //! replace estimated base advances with measured widths in local coordinates.
 use super::*;
 
+pub(crate) fn fullwidth_columns(layout: PageLayout, font: f32) -> usize {
+    // Restore the source unit before dividing. Rounding the page and its
+    // margins in CSS pixels can turn an exact 40-cell fit into 39.99999.
+    let width = css_px_to_hundredth_millimeters(layout.body_width_px());
+    let cell = css_px_to_hundredth_millimeters(font);
+    width.checked_div(cell).unwrap_or(0) as usize
+}
+
+// A reading occupies half an em per independent character. Neither the
+// base nor the reading can donate its unused space to the next group.
+pub(crate) fn ruby_width(base: f32, reading: &str, em: f32) -> f32 {
+    let units = reading
+        .chars()
+        .filter(|&c| !is_text_continuation(c))
+        .count();
+    base.max(units as f32 * em * 0.5)
+}
+
 #[derive(Default)]
 pub(crate) struct SavedRowMetrics {
     pub baseline_raise: f32,
@@ -62,11 +80,11 @@ impl FullwidthRow {
     ) -> Option<Self> {
         let wraps = line.fullwidth_row_continues?;
         let width = layout.body_width_px();
-        let cells = (width / font).floor();
-        if cells < 1.0 {
+        let cells = fullwidth_columns(layout, font);
+        if cells == 0 {
             return None;
         }
-        let cell = width / cells;
+        let cell = width / cells as f32;
         let mut used = 0.0;
         let mut groups = 0;
         for f in fragments {
@@ -99,7 +117,7 @@ impl FullwidthRow {
         fragment
             .ruby_annotation
             .as_ref()
-            .map_or(n, |r| n.max(r.text.chars().count() as f32 * 0.5))
+            .map_or(n, |r| ruby_width(n, &r.text, 1.0))
     }
 
     pub(crate) fn run(self, fragment: &PageLayerTextFragment) -> SavedRun {
@@ -130,10 +148,10 @@ impl FullwidthRow {
     }
 }
 
-fn advance_em(c: char) -> f32 {
+pub(crate) fn advance_em(c: char) -> f32 {
     match c {
-        '\u{ff61}'..='\u{ff9f}' => 0.5,
         _ if is_text_continuation(c) => 0.0,
+        '\u{ff61}'..='\u{ff9d}' => 0.5,
         _ => fallback_advance_em(c) as f32,
     }
 }
@@ -180,11 +198,10 @@ fn mixed_row_advances(
                     size.px * document_text_character_style(document, resolver, span).font_scale();
                 f.text.chars().map(|c| advance_em(c) * font).sum()
             });
-        let reading = f
+        let width = f
             .ruby_annotation
             .as_ref()
-            .map_or(0.0, |r| r.text.chars().count() as f32 * size.px * 0.5);
-        let width = base.max(reading);
+            .map_or(base, |r| ruby_width(base, &r.text, size.px));
         total += width;
         runs.push(SavedRun {
             width,

@@ -442,6 +442,9 @@ pub(crate) fn page_construction_shape(
     if let Some(plan) = native_page_line_plan(document, layout, writing_mode) {
         return Ok(native_page_output_shape(&plan));
     }
+    if let Some(shape) = horizontal_reflow(document, layout, writing_mode, None) {
+        return Ok(shape);
+    }
     let normal = page_output_shape(document, layout, writing_mode)?;
     if !writing_mode.is_vertical() {
         return Ok(normal);

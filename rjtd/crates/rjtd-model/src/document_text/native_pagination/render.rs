@@ -3,6 +3,8 @@ use super::source::*;
 use crate::*;
 mod horizontal;
 mod measured;
+mod reflow;
+pub(crate) use reflow::horizontal_reflow;
 
 /// Physical source lines retain paragraph/character addressing, not table rows.
 pub(crate) struct NativePageLinePlan {
@@ -49,6 +51,12 @@ impl DocumentCore {
                 let shape = native_page_output_shape(&plan);
                 let profile = match plan.first() {
                     Some(line) if line.compact_format.is_some() => "compact",
+                    Some(line)
+                        if line.indexed_top_mm100.is_some()
+                            && self.document.page_marks().is_empty() =>
+                    {
+                        "horizontal-0915-estimated-pages"
+                    }
                     Some(line) if line.indexed_top_mm100.is_some() => "horizontal-0915",
                     _ => "specialized",
                 };
