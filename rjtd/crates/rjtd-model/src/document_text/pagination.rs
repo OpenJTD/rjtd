@@ -55,6 +55,22 @@ impl LineWrap {
         wrap
     }
 
+    pub(crate) fn for_source_line(
+        self,
+        row: Option<(usize, RecordedSlot)>,
+        index: usize,
+        breaks: &[usize],
+    ) -> (Self, Option<RecordedSlot>) {
+        if let Some((source, slot)) = row
+            && source == index
+            && breaks.is_empty()
+        {
+            (Self::grid(usize::MAX), Some(slot))
+        } else {
+            (self, None)
+        }
+    }
+
     // Measure the base with the same column and font limits used for text.
     // A base wider than an empty line keeps the scalar wrapping path.
     fn move_base(&self, base: &str) -> bool {
@@ -138,6 +154,7 @@ pub(crate) fn paginate_document_text(
         return reflow;
     }
     let wrap = LineWrap::for_document(document, layout, writing_mode);
+    let saved = classic_paragraph(document, layout, writing_mode);
     let lines_per_page = layout.lines_per_page(writing_mode);
     let forced_breaks = projected_page_breaks(document);
     let mut pages = Vec::new();
@@ -151,6 +168,7 @@ pub(crate) fn paginate_document_text(
                     .get(&paragraph_index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
+                let (wrap, slot) = wrap.for_source_line(saved, paragraph_index, paragraph_breaks);
                 let wrapped = collect_lines(
                     wrap.paragraph_chars(paragraph, paragraph_breaks),
                     paragraph_index,
@@ -171,7 +189,8 @@ pub(crate) fn paginate_document_text(
                 } else {
                     for line in wrapped {
                         let segments = split_line_at_page_breaks(line, paragraph_breaks);
-                        for segment in segments {
+                        for mut segment in segments {
+                            segment.line.recorded_slot = slot;
                             push_paginated_line(
                                 &mut pages,
                                 &mut current_page,

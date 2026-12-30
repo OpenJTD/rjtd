@@ -4,12 +4,15 @@ use super::*;
 use rjtd_core::document_text::DocumentTextStyleTypedValue::{U16, U32};
 mod fixed;
 mod flow;
+mod labels;
 
 #[derive(Clone, Copy)]
 enum Decoration {
     Band(u32),
+    Oval,
+    Tracked,
     Panel { stroke: u32, gap: u32, fill: u32 },
-    Outline { radius: u32, stroke: u32 },
+    Outline { radius: u32, stroke: u32, gap: u32 },
     Label { stroke: u32 },
 }
 
@@ -26,6 +29,7 @@ impl Profile {
         tail: &[u8],
         columns: Option<u16>,
         lines: Option<(u8, u16)>,
+        font_style: &[u8],
     ) -> Option<Self> {
         if tail.len() != 100 || read_be32_at(tail, 4)? != 150 {
             return None;
@@ -34,6 +38,45 @@ impl Profile {
         let flags = tail.get(68..88)?;
         let (mode, lines) = lines?;
         let (shape, color) = match flags {
+            [
+                0,
+                1,
+                0,
+                0,
+                0,
+                15,
+                1,
+                0,
+                0,
+                15,
+                15,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                1,
+            ] if mode == 2
+                && read_be32_at(tail, 92)? == 1
+                && read_be32_at(tail, 24)? == read_be32_at(tail, 96)?
+                && font_style.len() == 73
+                && font_style[2] == 0xf7
+                && read_be32_at(font_style, 46)? == 0x00ffffff =>
+            {
+                (Decoration::Oval, read_be32_at(tail, 96)?)
+            }
+            [0, 0, 0, 0, 0, 15, 1, 0, 0, 1, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                if mode == 2
+                    && font_style.len() == 75
+                    && font_style[2] == 0xff
+                    && read_be16_at(font_style, 21)? == 0x187
+                    && read_be32_at(tail, 92)? == 0 =>
+            {
+                (Decoration::Tracked, 0)
+            }
             [0, 1, 0, 0, 0, 15, 1, 0, 0, 3, 15, 0, 0, 0, 0, 1, 0, 0, 0, 1]
                 if stroke > 0 && read_be32_at(tail, 92)? == 1 =>
             {
@@ -63,7 +106,11 @@ impl Profile {
             [0, 0, 0, 0, 1, 15, 1, 0, 0, 6, 15, 0, 0, 0, 0, 1, 0, 0, 0, 0] if stroke > 0 => {
                 let radius = read_be32_at(tail, 12)?.checked_add(read_be32_at(tail, 16)?)?;
                 (
-                    Decoration::Outline { radius, stroke },
+                    Decoration::Outline {
+                        radius,
+                        stroke,
+                        gap: read_be32_at(tail, 4)?,
+                    },
                     read_be32_at(tail, 24)?,
                 )
             }
@@ -91,7 +138,12 @@ impl Profile {
             ] if stroke > 0 => (Decoration::Label { stroke }, read_be32_at(tail, 24)?),
             _ => return None,
         };
-        if (mode == 2) != matches!(shape, Decoration::Panel { .. }) {
+        if (mode == 2)
+            != matches!(
+                shape,
+                Decoration::Panel { .. } | Decoration::Oval | Decoration::Tracked
+            )
+        {
             return None;
         }
         let columns = u32::from(columns?);
@@ -107,10 +159,15 @@ impl Profile {
     // always bounds both the fill and the outer edge of the stroke.
     fn rectangle(self, id: u16, [x, y, w, h]: [u32; 4]) -> Option<FrameRectangle> {
         let (height, radius, stroke) = match self.shape {
+            // SVG uses the same radius on both axes and clamps each
+            // one independently at half the corresponding box extent.
+            Decoration::Oval if w >= h => (h, w / 2, 0),
             Decoration::Panel { stroke, .. } => (h, 0, stroke.checked_mul(2)?),
             Decoration::Band(n) if n > 0 && n < h => (n, 0, 0),
             Decoration::Label { stroke } if h <= w => (h, h / 2, stroke),
-            Decoration::Outline { radius, stroke } if radius <= h.min(w) / 2 => (h, radius, stroke),
+            Decoration::Outline { radius, stroke, .. } if radius <= h.min(w) / 2 => {
+                (h, radius, stroke)
+            }
             _ => return None,
         };
         if stroke >= w.min(height) {
@@ -118,6 +175,7 @@ impl Profile {
         }
         let px = hundredth_millimeters_to_css_px;
         Some(FrameRectangle {
+            effect: FrameEffect::Solid,
             id,
             bounds: [
                 px(x) + px(stroke) / 2.0,
@@ -132,7 +190,7 @@ impl Profile {
     }
 }
 
-fn bgr(color: u32) -> String {
+pub(super) fn bgr(color: u32) -> String {
     let [r, g, b, _] = color.to_le_bytes();
     format!("#{r:02x}{g:02x}{b:02x}")
 }
@@ -150,6 +208,8 @@ struct Context<'a> {
     font: u32,
     pitch: u32,
     profile: Profile,
+    body_pitch: Option<u32>,
+    right_inset: u32,
     styles: &'a DocumentTextStyleResolver,
 }
 
@@ -270,11 +330,16 @@ pub(super) fn project(
     let height = h.checked_sub(top + bottom)?;
     if m.vertical
         || read_be16_at(source.frame.raw_bytes(), 54)? != 0x0180
-        || !matches!(profile.shape, Decoration::Label { .. }) && height / m.pitch != profile.lines
+        || !matches!(
+            profile.shape,
+            Decoration::Label { .. } | Decoration::Oval | Decoration::Tracked
+        ) && height / m.pitch != profile.lines
     {
         return None;
     }
     let context = Context {
+        body_pitch: flow::body_pitch(doc, flow, m, profile, width),
+        right_inset: right,
         start: source.start,
         width,
         height,
@@ -283,7 +348,14 @@ pub(super) fn project(
         profile,
         styles,
     };
-    let mut plan = if let Decoration::Panel { stroke, gap, fill } = profile.shape {
+    let mut plan = if matches!(profile.shape, Decoration::Oval | Decoration::Tracked) {
+        let rows = Rows::collect(flow, width, m, true)?;
+        match profile.shape {
+            Decoration::Oval => labels::oval(&context, rows)?,
+            Decoration::Tracked => labels::tracked(&context, rows)?,
+            _ => return None,
+        }
+    } else if let Decoration::Panel { stroke, gap, fill } = profile.shape {
         fixed::project(
             &context,
             Rows::collect(flow, width, m, true)?,
@@ -329,17 +401,32 @@ pub(super) fn project(
             || p.y + p.size > height as f32 + 0.1
             || p.advance? == 0
             || p.x + text_display_column_width(&p.text) as f32 * p.advance? as f32 * 0.5
-                > width as f32 + 0.1
+                > p.right_limit(width, right, plan.spaced_body) + 0.1
         {
             return None;
         }
         if p.color.as_deref() == Some("#ffffff")
+            && !matches!(profile.shape, Decoration::Oval)
             && !matches!(profile.shape, Decoration::Band(size) if top as f32 + p.y+p.size<=size as f32)
         {
             return None;
         }
     }
-    plan.decorations
-        .push(profile.rectangle(source.frame.object_id(), bounds)?);
+    if !matches!(profile.shape, Decoration::Tracked) {
+        let id = source.frame.object_id();
+        plan.decorations.push(profile.rectangle(id, bounds)?);
+        // In style 06 the secondary edge is inset by the 0401 interval.
+        // Only draw the inner dots when both strokes fit without touching.
+        if let Decoration::Outline { stroke, gap, .. } = profile.shape
+            && gap > stroke
+            && 2 * gap + stroke < w.min(h)
+        {
+            let [x, y, w, h] = bounds;
+            let mut inner = profile.rectangle(id, [x + gap, y + gap, w - 2 * gap, h - 2 * gap])?;
+            inner.radius = (inner.radius - hundredth_millimeters_to_css_px(gap)).max(0.);
+            inner.effect = FrameEffect::Dotted;
+            plan.decorations.push(inner);
+        }
+    }
     Some(plan)
 }

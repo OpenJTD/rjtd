@@ -145,6 +145,17 @@ pub(crate) fn default_font_id(document: &Document) -> Option<u16> {
     Some(u16::from_be_bytes([payload[5], payload[6]]))
 }
 
+impl Document {
+    pub(crate) fn source_font(&self, id: u16) -> Option<&crate::DocumentFont> {
+        let mut fonts = self
+            .fonts()
+            .iter()
+            .filter(|font| font.source_stream() == "/Font" && font.id() == id);
+        let font = fonts.next()?;
+        (fonts.next().is_none() && !font.name().trim().is_empty()).then_some(font)
+    }
+}
+
 pub(super) fn document_text_source_character_style<'a>(
     document: &'a Document,
     resolver: &DocumentTextStyleResolver,
@@ -155,14 +166,7 @@ pub(super) fn document_text_source_character_style<'a>(
         resolver,
         span,
         || default_font_id(document),
-        |id| {
-            let mut fonts = document
-                .fonts()
-                .iter()
-                .filter(|font| font.source_stream() == "/Font" && font.id() == id);
-            let font = fonts.next()?;
-            (fonts.next().is_none() && !font.name().trim().is_empty()).then_some(font.name())
-        },
+        |id| Some(document.source_font(id)?.name()),
     )
 }
 

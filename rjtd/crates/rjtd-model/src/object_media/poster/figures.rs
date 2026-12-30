@@ -4,6 +4,9 @@
 use super::*;
 use crate::document_text_text_style::document_view_style_payload;
 
+mod recorded;
+pub(crate) use recorded::{RecordedGradient, recorded_paths};
+
 struct Map {
     bounds: ObjectFdmIndexBbox,
     origin: [i32; 2],
@@ -42,6 +45,25 @@ impl Map {
         ))
     }
 
+    // A full turn is 0x5a00. The final word rotates the ellipse around
+    // its centre. Restrict tilted projections to a complete ellipse
+    // whose enclosing circle also fits inside this figure.
+    fn tilted_ellipse(&self, e: ObjectFdmVectorEllipse, angle: u16) -> Option<String> {
+        let c = e.center();
+        let r = e.radius_x().max(e.radius_y());
+        self.point(c.x().checked_sub(r)?, c.y().checked_sub(r)?, false)?;
+        self.point(c.x().checked_add(r)?, c.y().checked_add(r)?, false)?;
+        let [x, y] = self.point(c.x(), c.y(), false)?;
+        let rx = f64::from(e.radius_x()) * 96. / 1016.;
+        let ry = f64::from(e.radius_y()) * 96. / 1016.;
+        let degrees = -f64::from(angle) / 64.;
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (x0, y0, x1, y1) = (x - rx * cos, y - rx * sin, x + rx * cos, y + rx * sin);
+        Some(format!(
+            "M {x0:.3} {y0:.3} A {rx:.3} {ry:.3} {degrees:.3} 1 0 {x1:.3} {y1:.3} A {rx:.3} {ry:.3} {degrees:.3} 1 0 {x0:.3} {y0:.3} Z"
+        ))
+    }
+
     fn primitive(&self, p: &[u8], fill: Option<u32>, budget: &mut usize) -> Option<Path> {
         let marker: [u8; 4] = p.get(..4)?.try_into().ok()?;
         let [255, 0, kind, 0x60] = marker else {
@@ -62,12 +84,31 @@ impl Map {
         } else {
             Some((color(p, 10)?, millimeters_to_css_px(f32::from(units) / 40.)))
         };
+        let d = self.geometry(p, marker, budget, false)?;
+        Some(Path { d, fill, stroke })
+    }
+
+    fn geometry(
+        &self,
+        p: &[u8],
+        marker: [u8; 4],
+        budget: &mut usize,
+        recorded: bool,
+    ) -> Option<String> {
+        let kind = marker[2];
         let d = if kind == 4 {
-            if !matches!(p.len(), 34 | 40) || p.get(28..34)? != [0, 0, 0x5a, 0, 0, 0] {
+            if !matches!(p.len(), 34 | 40) || p.get(28..32)? != [0, 0, 0x5a, 0] {
                 return None;
             }
             *budget = budget.checked_sub(4)?;
-            self.ellipse(fdm_vector_command_ellipse(p, marker)?)?
+            let ellipse = fdm_vector_command_ellipse(p, marker)?;
+            match read_be16_at(p, 32)? {
+                0 => self.ellipse(ellipse)?,
+                angle @ 1..0x5a00 if recorded && p.len() == 34 => {
+                    self.tilted_ellipse(ellipse, angle)?
+                }
+                _ => return None,
+            }
         } else {
             let points = fdm_vector_command_path_points(p, marker);
             let curves = fdm_vector_command_curve_segments(p, marker, &points);
@@ -83,7 +124,17 @@ impl Map {
                 _ => return None,
             };
             let tail = p.get(end..)?;
-            if !tail.is_empty() {
+            if recorded && !tail.is_empty() {
+                if !matches!(kind, 6 | 9)
+                    || tail.len() != n.next_multiple_of(2)
+                    || (n % 2 == 1 && tail.get(n) != Some(&0))
+                    || !tail[..n]
+                        .iter()
+                        .all(|b| matches!(b, 0 | 1 | 2 | 0x30 | 0x31 | 0x62))
+                {
+                    return None;
+                }
+            } else if !tail.is_empty() {
                 let flags = tail.get(..n)?;
                 if kind == 1
                     || !flags.iter().all(|b| matches!(b, 1 | 0x30 | 0x31))
@@ -112,7 +163,7 @@ impl Map {
             }
             d
         };
-        Some(Path { d, fill, stroke })
+        Some(d)
     }
 }
 

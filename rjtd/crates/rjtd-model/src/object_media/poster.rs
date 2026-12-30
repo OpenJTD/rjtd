@@ -7,10 +7,12 @@ use std::fmt::Write;
 mod emf;
 mod figures;
 
-struct Path {
-    d: String,
-    fill: Option<u32>,
-    stroke: Option<(u32, f32)>,
+pub(crate) use figures::{RecordedGradient, recorded_paths};
+
+pub(crate) struct Path {
+    pub(crate) d: String,
+    pub(crate) fill: Option<u32>,
+    pub(crate) stroke: Option<(u32, f32)>,
 }
 
 struct Drawing {

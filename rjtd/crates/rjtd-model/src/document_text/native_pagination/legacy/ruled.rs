@@ -1,4 +1,5 @@
 //! Whole-sheet grids have one physical row for several logical paragraphs.
+mod tracked;
 use super::*;
 
 impl Sheet {
@@ -41,17 +42,24 @@ impl Sheet {
     }
 }
 
-pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
+pub(super) fn project(doc: &Document, mut source: Sheet) -> Option<RecordedPages> {
     let flow = doc.document_text_flow()?;
     let intervals = native_page_source_intervals(doc)?;
-    let starts = column_starts(
-        doc,
-        &intervals,
-        flow.source_span().unit_end(),
-        sheet.columns,
-    )?;
     let events = flow.events();
     let grid = events.iter().find_map(|e| e.table_row_header_fields(0))?[0];
+    let tracked = tracked::Grid::read(doc, &source, &intervals, grid);
+    let starts = if tracked.is_some() {
+        source.view_grid = Some(grid);
+        vec![0]
+    } else {
+        column_starts(
+            doc,
+            &intervals,
+            flow.source_span().unit_end(),
+            source.columns,
+        )?
+    };
+    let sheet = &source;
     let runs = native_page_source_runs(doc)?;
     // A local edit can leave perfectly valid but stale layout records.
     // Require complete agreement with every non-newline source character.
@@ -66,7 +74,9 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let styles = spacing::PanelStyles::read(doc, sheet);
     let mut rules = (sheet.columns == 1 || styles.is_some()).then(|| borders::SheetRules {
         rows: Vec::new(),
-        profile: if sheet.columns == 1 {
+        profile: if tracked.is_some() {
+            borders::RecordedRuleProfile::Tracked
+        } else if sheet.columns == 1 {
             borders::RecordedRuleProfile::Compact
         } else {
             borders::RecordedRuleProfile::Landscape
@@ -87,7 +97,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         }
         let count = events[e..].partition_point(|event| event.unit_start() < interval.unit_end);
         let row_events = &events[e..e + count];
-        let in_table = check_row(row_events, interval, grid, &starts)?;
+        let in_table = check_row(row_events, interval, grid, &starts, tracked.is_some())?;
         let header = row_events.first();
         if interval.flag_word & 2 != 0 || in_table {
             style = match header.and_then(|e| e.verified_row_words()) {
@@ -104,13 +114,23 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         if interval.flag_word == 11 && header.is_some_and(|e| e.record_class() == Some(0x20)) {
             advance = 0;
         }
+        let height = if let Some(t) = &tracked {
+            let h = t.height(row_events, sheet.font)?;
+            if top.checked_add(u32::from(h))? > sheet.body_height {
+                return None;
+            }
+            advance = advance.checked_add(u32::from(h - sheet.font))?;
+            h
+        } else {
+            sheet.font
+        };
         e += count;
         ruled[column] |= in_table;
         if in_table && let Some(rules) = &mut rules {
             let width = sheet.column_width()?;
             rules.rows.push(borders::RuleRow {
                 page: 1,
-                height: sheet.font,
+                height,
                 start: interval.unit_start,
                 end: interval.unit_end,
                 left: sheet.left + column as u32 * (width + sheet.gap),
@@ -129,7 +149,7 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             if !in_table && slices.len() != slice_start {
                 return None;
             }
-            let (left, right) = if in_table {
+            let (left, right, align) = if in_table {
                 // A visible table run must immediately follow its own 12-word cell.
                 let header = flow.record_at(from.checked_sub(12)?)?;
                 if header.record_class() != Some(0x30)
@@ -138,9 +158,14 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                 {
                     return None;
                 }
-                (header.raw_words()[4], header.raw_words()[5])
+                let mut align = header.raw_words()[6];
+                if align == 255 && row_events.first()?.raw_words().get(4..7) == Some(&[0x24, 1, 1])
+                {
+                    align = 1;
+                }
+                (header.raw_words()[4], header.raw_words()[5], align)
             } else {
-                (0, grid)
+                (0, grid, 255)
             };
             let start = offset + char_offset_at_utf16_unit(text, from - span.unit_start())?;
             let end = offset + char_offset_at_utf16_unit(text, to - span.unit_start())?;
@@ -149,14 +174,24 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             if top.checked_add(u32::from(font))? > sheet.body_height {
                 return None;
             }
-            slices.push(Slice {
+            let line = Slice {
                 paragraph: *para,
                 start,
                 end,
                 slot,
-            });
+            };
+            if let Some(t) = &tracked {
+                slices.extend(t.place(doc, &line, height, align)?);
+            } else {
+                slices.push(line);
+            }
         }
         top = top.checked_add(advance)?;
+    }
+    if let Some(t) = &tracked {
+        // A tracked text grid must also agree with the independently
+        // encoded openings and every vertical join before it is used.
+        rules.as_ref()?.segments(1, flow, &t.resolver)?;
     }
     (e == events.len() && !slices.is_empty() && ruled.iter().all(|r| *r)).then_some(RecordedPages {
         layout: sheet.layout,
@@ -256,6 +291,7 @@ fn check_row(
     interval: &ShanaiLanLineMarkInterval,
     grid: u16,
     starts: &[usize],
+    tracked: bool,
 ) -> Option<bool> {
     let i = interval.record_index;
     let mut in_table = false;
@@ -270,11 +306,20 @@ fn check_row(
         match event.kind() {
             DocumentTextFlowKind::Record => match event.record_class()? {
                 0x10 if event.unit_start() == interval.unit_start => {
-                    if let Some(fields) = event.table_row_header_fields(0) {
+                    let prefix = if tracked && event.raw_words().get(4..7) == Some(&[0x24, 1, 1]) {
+                        3
+                    } else {
+                        0
+                    };
+                    if let Some(fields) = event.table_row_header_fields(prefix) {
                         if fields[0] != grid {
                             return None;
                         }
                         in_table = true;
+                    } else if tracked {
+                        if !event.empty_row_header() {
+                            return None;
+                        }
                     } else if starts.len() == 1
                         || !(matches!(
                             event.verified_row_words(),
@@ -293,11 +338,15 @@ fn check_row(
                         || (i + 2 == starts[2]
                             && event.raw_words()[4..] == [1, 0, 0, 0, 12, 0, 32, 31])) => {}
                 0x30 if in_table => {
-                    let [_, _, _, _, left, right, 255, 0 | 2, _, _, _, _] = event.raw_words()
+                    let [_, _, _, _, left, right, align, 0 | 2, _, _, _, _] = event.raw_words()
                     else {
                         return None;
                     };
-                    if *left < prev_end || left >= right || *right > grid {
+                    if !(*align == 255 || tracked && matches!(*align, 1 | 2))
+                        || *left < prev_end
+                        || left >= right
+                        || *right > grid
+                    {
                         return None;
                     }
 

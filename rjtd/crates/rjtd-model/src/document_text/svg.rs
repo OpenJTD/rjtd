@@ -52,13 +52,14 @@ pub(crate) fn render_text_page_svg(
     let native_equation =
         native_equation_projection(document, layout, page_number, writing_mode, lines);
     let box_text = core.page_box_text(layout, page_number);
+    core.push_recorded_figures_svg(&mut svg, page_number, true);
     if let Some(projection) = &box_text {
         for decoration in &projection.decorations {
             decoration.push_svg(&mut svg);
         }
     }
     core.push_recorded_pictures_svg(&mut svg, page_number);
-    core.push_recorded_figures_svg(&mut svg, page_number);
+    core.push_recorded_figures_svg(&mut svg, page_number, false);
     if let Some(segments) = &table_projection.borders {
         push_native_rule_borders_svg(&mut svg, segments);
     }
@@ -69,7 +70,7 @@ pub(crate) fn render_text_page_svg(
         push_page_mark_section_separator_svg(&mut svg, layout, document, page_number);
     }
     push_shanai_lan_sparse_table_borders_svg(&mut svg, layout, document, page_number);
-    if !core.has_paired_grid() {
+    if core.show_visual_list() {
         push_visual_list_diagnostic_svg(&mut svg, layout, document, page_number);
     }
     if native_equation.is_none() {
@@ -332,7 +333,9 @@ pub(crate) fn render_text_page_svg(
                 let mut character_style = style_resolver
                     .as_ref()
                     .zip(paint_span.as_ref())
-                    .map(|(resolver, span)| document_text_character_style(document, resolver, span))
+                    .map(|(resolver, span)| {
+                        line.paint_character_style(document, resolver, span, &fragment.text)
+                    })
                     .unwrap_or_default();
                 character_style.source_unit_start = fragment
                     .source_span
@@ -404,6 +407,11 @@ pub(crate) fn render_text_page_svg(
                 let fill_color = source_color
                     .as_deref()
                     .unwrap_or(fallback_text_fill_color());
+                if let Some(shading) = line.recorded_slot.and_then(|slot| {
+                    slot.shading(style_resolver.as_ref(), &fragment, x, line_font_size)
+                }) {
+                    shading.push_svg(&mut svg, page_number);
+                }
                 if let Some(run) = character_style.saved_run.filter(|run| run.scale < 1.0) {
                     svg.push_str(&format!(r#"<g transform="matrix({:.6} 0 0 1 {:.6} 0)" data-saved-width-candidate="true" data-geometry-decoded="false">"#,run.scale, x * (1.0 - run.scale)));
                 }
@@ -517,26 +525,42 @@ pub(crate) fn push_layout_box_text_projection_svg(
         projection.layout_record_count,
         projection.position_table_present
     ));
-    let font_family = escape_xml(font_family);
     for slot in &projection.slots {
+        let font_family = escape_xml(slot.family(font_family));
         let (fill, advance) = slot.frame_ink();
+        let decoration = if slot.frame_source.as_ref().is_some_and(|f| f.underline) {
+            r#" text-decoration="underline""#
+        } else {
+            ""
+        };
         let scale = advance / slot.font_size;
         if advance != slot.font_size {
             svg.push_str(&format!(r#"<g transform="matrix({scale:.6} 0 0 1 {:.6} 0)" data-frame-scale-candidate="true">"#,slot.x*(1.0-scale)));
         }
+        let mut detail = String::new();
+        if let Some((id, _)) = slot.font.as_ref() {
+            detail.push_str(&format!(
+                r#" data-font-id-candidate="{id}" data-font-decoded="false""#
+            ));
+        }
+        let origins = if let Some(spacing) = slot.spacing {
+            detail.push_str(r#" data-spacing-candidate="true" data-geometry-decoded="false""#);
+            spacing.origins(&slot.text, slot.x, slot.font_size)
+        } else {
+            format!("{:.1}", slot.x)
+        };
         let record_index = slot
             .layout_record_index
             .map(|index| index.to_string())
             .unwrap_or_else(|| "-".to_string());
         svg.push_str(&format!(
-            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\" x=\"{:.1}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{fill}\" letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
+            "<text class=\"rjtd-text rjtd-layout-box-text\" data-source=\"{}\" data-role=\"{}\" data-block-index=\"{}\" data-layout-record-index=\"{}\" data-placement-basis=\"{}\"{detail} x=\"{origins}\" y=\"{:.1}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{fill}\"{decoration} letter-spacing=\"0\" xml:space=\"preserve\">{}</text>",
             escape_xml(projection.source),
             escape_xml(slot.role),
             slot.block_index,
             escape_xml(&record_index),
             escape_xml(slot.placement_basis),
-            slot.x,
-            slot.y + slot.font_size,
+            slot.baseline(),
             font_family,
             slot.font_size,
             escape_xml(&svg_visual_text(&slot.text))
@@ -657,7 +681,10 @@ pub(crate) fn push_svg_text_run(
     }
     // Explicit origins prevent a backend's pair kerning from shifting
     // later cells away from the same positions returned by the layer API.
-    let origins = if let Some(pitch) = character_style.and_then(|s| s.saved_run?.pitch) {
+    let origins = if let Some(spacing) = character_style.and_then(|s| s.saved_run?.spacing) {
+        style_attrs.push_str(r#" data-spacing-candidate="true" data-geometry-decoded="false""#);
+        spacing.origins(text, x, font_size)
+    } else if let Some(pitch) = character_style.and_then(|s| s.saved_run?.pitch) {
         style_attrs
             .push_str(" data-fullwidth-row-candidate=\"true\" data-geometry-decoded=\"false\"");
         text.chars()

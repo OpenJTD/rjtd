@@ -100,6 +100,42 @@ pub(super) fn place_named(
     place(cell, row, grid, parts)
 }
 
+// For the stacked 0187 profile, the em increment in 1/1024 units
+// predicts the paragraph indent and the visible grid independently.
+pub(super) fn tracked(
+    doc: &Document,
+    resolver: &DocumentTextStyleResolver,
+    line: &Slice,
+    height: u16,
+    tracking: u16,
+) -> Option<Vec<Slice>> {
+    let parts = runs(doc, line, resolver, None)?;
+    let mut at = 0u32;
+    let mut out = Vec::new();
+    let baseline = line.slot.top.checked_add(u32::from(height) * 7 / 8)?;
+    for part in parts {
+        let mut slot = line.slot;
+        let step = (u32::from(part.size.width) * (1024 + u32::from(tracking)) + 512) / 1024;
+        slot.kind = SlotKind::Tracked;
+        slot.font = part.size.height;
+        slot.advance = Some(u16::try_from(step).ok()?);
+        slot.x = slot.x.checked_add(at / 2)?;
+        slot.top = baseline.checked_sub(u32::from(slot.font))?;
+        at = at.checked_add(u32::try_from(part.columns).ok()?.checked_mul(step)?)?;
+        if at > 2 * line.slot.width {
+            return None;
+        }
+        slot.width = (line.slot.x + at.div_ceil(2)).checked_sub(slot.x)?;
+        out.push(Slice {
+            paragraph: line.paragraph,
+            start: part.start,
+            end: part.end,
+            slot,
+        });
+    }
+    Some(out)
+}
+
 fn place(cell: &Slice, row: &borders::RuleRow, grid: u16, parts: Vec<Run>) -> Option<Vec<Slice>> {
     let nominal: u64 = parts
         .iter()

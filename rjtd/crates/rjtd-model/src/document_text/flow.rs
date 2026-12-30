@@ -298,6 +298,14 @@ impl DocumentTextFlowEvent {
             .then_some(self.raw_words())
     }
 
+    /// The minimum framed paragraph has a terminator but no item list.
+    /// It can occupy a line without supplying a verified property.
+    #[cfg(feature = "rendering")]
+    pub(crate) fn empty_row_header(&self) -> bool {
+        self.record_class() == Some(16)
+            && self.raw_words() == [28, 16, 10, 0, 65535, 0, 10, 0, 16, 31]
+    }
+
     /// The 008f profile has three fixed value words before any run pairs.
     pub(crate) fn table_row_header_fields(&self, prefix_words: usize) -> Option<&[u16]> {
         let words = self.verified_row_words()?;

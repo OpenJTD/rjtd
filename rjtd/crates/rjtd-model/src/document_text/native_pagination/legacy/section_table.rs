@@ -1,11 +1,17 @@
-//! Named horizontal body with one applied page style, an explicit page
+//! Named horizontal body with one applied page style, an optional page
 //! break and a trailing borderless grid. The terminating section row and
 //! the virtual line are not text. Never use the summary count to paginate.
 use super::*;
+mod single;
 
 type Row = ShanaiLanLineMarkInterval;
 
-fn sheet(doc: &Document, style: u16, rows: usize, split: usize) -> Option<Sheet> {
+fn sheet(
+    doc: &Document,
+    style: u16,
+    rows: usize,
+    split: usize,
+) -> Option<(Sheet, Option<single::Rhythm>)> {
     let styles = spacing::style_records(doc, PAGE_LAYOUT_STYLE_PATH)?;
     let record = styles.get(&style)?;
     let unique = |code| {
@@ -33,51 +39,69 @@ fn sheet(doc: &Document, style: u16, rows: usize, split: usize) -> Option<Sheet>
     let [a, b, next, ..] = marks.as_slice() else {
         return None;
     };
-    // Both saved endpoints must independently agree with the line step
-    // on the second page. The opening style does not consume a line.
+    // The next saved pitch also covers an empty paragraph on a single
+    // page. The opening style itself does not consume a line.
     let pitch = u32::from(read_be16_at(mark, b.offset + 20)?);
     if styles.len() != 1
         || doc.page_size_mm100_candidate()? != (width, height)
         || font == 0
         || pitch < u32::from(font)
         || pitch > 2 * u32::from(font)
-        || (a.offset, a.index, a.flags, a.line_start) != (12, 0, 0x10100, 0)
-        || (b.offset, b.index, b.flags) != (96, 1, 0x50100)
-        || (next.offset, next.index, next.flags) != (180, 2, 0x10000)
-        || a.line_end.checked_add(1)? as usize != split
-        || b.line_start as usize != split
-        || b.line_end.checked_add(1)? as usize != rows
-        || next.line_start as usize != rows
     {
         return None;
     }
-    for (m, steps) in [
-        (a, split.checked_sub(2)?),
-        (b, rows.checked_sub(split + 1)?),
-    ] {
-        let last = pitch.checked_mul(steps.try_into().ok()?)?;
-        if read_be16_at(mark, m.offset + 38)? != font
-            || read_be32_at(mark, m.offset + 50)? != last
-            || last > body_height
+    let rhythm = if rows == split {
+        Some(single::Rhythm::read(
+            mark,
+            &marks,
+            rows,
+            font,
+            unique(0x400a)?,
+        )?)
+    } else {
+        if (a.offset, a.index, a.flags, a.line_start) != (12, 0, 0x10100, 0)
+            || (b.offset, b.index, b.flags) != (96, 1, 0x50100)
+            || (next.offset, next.index, next.flags) != (180, 2, 0x10000)
+            || a.line_end.checked_add(1)? as usize != split
+            || b.line_start as usize != split
+            || b.line_end.checked_add(1)? as usize != rows
+            || next.line_start as usize != rows
         {
             return None;
         }
-    }
+        for (m, steps) in [
+            (a, split.checked_sub(2)?),
+            (b, rows.checked_sub(split + 1)?),
+        ] {
+            let last = pitch.checked_mul(steps.try_into().ok()?)?;
+            if read_be16_at(mark, m.offset + 38)? != font
+                || read_be32_at(mark, m.offset + 50)? != last
+                || last > body_height
+            {
+                return None;
+            }
+        }
+        None
+    };
     let mut layout = page_layout_from_size_mm100((width, height));
     layout.source_margins = Some(edges.map(|v| hundredth_millimeters_to_css_px(u32::from(v))));
-    Some(Sheet {
-        paper_width: width,
-        layout,
-        columns: 1,
-        left,
-        top,
-        body_width: width.checked_sub(left + right)?,
-        body_height,
-        gap: 0,
-        font,
-        pitch,
-        view_grid: None,
-    })
+    Some((
+        Sheet {
+            paper_width: width,
+            layout,
+            middle: None,
+            columns: 1,
+            left,
+            top,
+            body_width: width.checked_sub(left + right)?,
+            body_height,
+            gap: 0,
+            font,
+            pitch,
+            view_grid: None,
+        },
+        rhythm,
+    ))
 }
 
 fn plain(header: &DocumentTextFlowEvent) -> bool {
@@ -125,14 +149,77 @@ fn events(flow: &DocumentTextFlow, row: Row) -> Option<&[DocumentTextFlowEvent]>
         .then_some(part)
 }
 
+pub(super) fn leading_blank(flow: &DocumentTextFlow, rows: &[Row], missing: usize) -> bool {
+    let [apply, blank, ..] = rows else {
+        return false;
+    };
+    apply.flag_word == 11
+        && blank.flag_word == 2
+        && blank.delta() == missing
+        && matches!(events(flow, *blank), Some([header, lf]) if plain(header) && lf.text()=="\n")
+}
+
+fn grid_row(
+    rest: &[DocumentTextFlowEvent],
+    fields: &[u16],
+    lead: bool,
+    mut emit: impl FnMut(&DocumentTextFlowEvent, u16, u16) -> Option<()>,
+) -> Option<()> {
+    let extent = fields[0];
+    let [cells @ .., tail] = rest else {
+        return None;
+    };
+    if tail.kind() != DocumentTextFlowKind::Control || tail.code() != Some(14) {
+        return None;
+    }
+    // Reuse the ruled grid walk to check every opening against
+    // a 0030 cell, including the trailing unoccupied one. Only
+    // the observed row states are admitted for text placement here.
+    let spans = cells.iter().filter_map(|e| match e.raw_words() {
+        [28, 48, 12, 0, a, b, _, 0, 12, 0, 48, 31] => Some((*a, *b)),
+        _ => None,
+    });
+    borders::walk(
+        extent,
+        0,
+        &fields[3..],
+        spans,
+        borders::RecordedRuleProfile::Compact,
+        |_, state, _, _| matches!(state, 0 | 8 | 0x13 | 0x1b).then_some(()),
+    )?;
+    let mut cells = cells.iter();
+    loop {
+        let h = cells.next()?;
+        let [28, 48, 12, 0, a, b, kind, 0, 12, 0, 48, 31] = h.raw_words() else {
+            return None;
+        };
+        if *kind == 255 && *b == extent && cells.len() == usize::from(lead) {
+            if !lead {
+                break;
+            }
+        } else if *kind != 0 || lead {
+            return None;
+        }
+        // A cell may be structurally present with no intervening text.
+        // Its opening was checked by the same walk as the occupied ones.
+        if !lead && cells.as_slice().first()?.record_class() == Some(0x30) {
+            continue;
+        }
+        emit(cells.next()?, *a, *b)?;
+        if lead {
+            break;
+        }
+    }
+    Some(())
+}
+
 pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
     let flow = doc.document_text_flow()?;
     let line = raw_stream_bytes(doc, "/LineMark")?;
     let (rows, split) = paired::marked_rows(line, flow)?;
     if split < 3
-        || rows.len() < split + 3
+        || (split != rows.len() && (rows.len() < split + 3 || rows[split - 1].flag_word != 0x82))
         || rows[0].flag_word != 11
-        || rows[split - 1].flag_word != 0x82
         || rows.last()?.flag_word != 10
     {
         return None;
@@ -143,21 +230,27 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
     let [reset, end] = events(flow, *rows.last()?)? else {
         return None;
     };
-    let [before, hard] = events(flow, rows[split - 1])? else {
-        return None;
-    };
     let style = section_style_number(apply)?;
     if style == 0
         || lf.text() != "\n"
         || end.text() != "\n"
         || reset.raw_words() != [28, 32, 12, 0, 16, 0, 0, 0, 12, 0, 32, 31]
-        || !plain(before)
+    {
+        return None;
+    }
+    let (sheet, rhythm) = sheet(doc, style, rows.len(), split)?;
+    if let Some(rhythm) = rhythm {
+        return rhythm.project(doc, &sheet, &rows[1..rows.len() - 1]);
+    }
+    let [before, hard] = events(flow, rows[split - 1])? else {
+        return None;
+    };
+    if !plain(before)
         || hard.kind() != DocumentTextFlowKind::Control
         || hard.code() != Some(DOCUMENT_TEXT_PAGE_BREAK_CONTROL)
     {
         return None;
     }
-    let sheet = sheet(doc, style, rows.len(), split)?;
     let runs = native_page_source_runs(doc)?;
     let mut runs = runs.iter();
     let mut pages = vec![Vec::new(), Vec::new()];
@@ -202,50 +295,13 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
             {
                 return None;
             }
-            let [cells @ .., tail] = rest else {
-                return None;
-            };
-            if tail.kind() != DocumentTextFlowKind::Control || tail.code() != Some(14) {
-                return None;
-            }
-            // Reuse the ruled grid walk to check every opening against
-            // a 0030 cell, including the trailing unoccupied one. Only
-            // the observed unpainted row states are admitted here.
-            let spans = cells.iter().filter_map(|e| match e.raw_words() {
-                [28, 48, 12, 0, a, b, _, 0, 12, 0, 48, 31] => Some((*a, *b)),
-                _ => None,
-            });
-            borders::walk(
-                extent,
-                0,
-                &fields[3..],
-                spans,
-                borders::RecordedRuleProfile::Compact,
-                |_, state, _, _| matches!(state, 0 | 8 | 0x13 | 0x1b).then_some(()),
-            )?;
-            let mut cells = cells.iter();
-            loop {
-                let h = cells.next()?;
-                let [28, 48, 12, 0, a, b, kind, 0, 12, 0, 48, 31] = h.raw_words() else {
-                    return None;
-                };
-                if *kind == 255 && *b == extent && cells.len() == usize::from(lead) {
-                    if !lead {
-                        break;
-                    }
-                } else if *kind != 0 || lead {
-                    return None;
-                }
-                place(
-                    out,
-                    &mut runs,
-                    cells.next()?,
-                    sheet.slot(0, y, extent, *a, *b)?,
-                )?;
-                if lead {
-                    break;
-                }
-            }
+            grid_row(rest, fields, lead, |event, a, b| {
+                // Applied sections already supply the line top and em.
+                // The legacy ruled-sheet descender estimate does not apply.
+                let mut slot = sheet.slot(0, y, extent, a, b)?;
+                slot.kind = SlotKind::SectionRow;
+                place(out, &mut runs, event, slot)
+            })?;
             data_rows += usize::from(!lead);
         }
     }

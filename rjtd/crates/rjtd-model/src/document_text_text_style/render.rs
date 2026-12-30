@@ -72,7 +72,16 @@ pub(crate) fn table_run_font(
     span: &TextSourceSpan,
 ) -> Option<String> {
     let (_, name) = document_text_source_character_style(document, resolver, span).font?;
-    Some(crate::css_font_family_name(name))
+    let mut names = Vec::new();
+    crate::push_font_family_with_aliases(&mut names, name);
+    names.dedup();
+    Some(
+        names
+            .iter()
+            .map(|n| crate::css_font_family_name(n))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
 pub(crate) fn table_font_stack<'a>(
@@ -90,19 +99,60 @@ pub(crate) fn document_text_character_style(
     resolver: &DocumentTextStyleResolver,
     span: &TextSourceSpan,
 ) -> DocumentTextCharacterStyle {
-    let source = document_text_source_character_style(document, resolver, span);
-    let font = source.font.map(|(id, name)| {
-        let mut names = Vec::new();
-        crate::push_font_family_with_aliases(&mut names, name);
-        let family = names
-            .iter()
-            .map(|name| crate::css_font_family_name(name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        (
-            id,
-            format!("{family}, {}", crate::document_font_family_css(document)),
+    character_style_for_run(document, resolver, span, None)
+}
+
+impl crate::PageTextLine {
+    pub(crate) fn paint_character_style(
+        &self,
+        document: &Document,
+        resolver: &DocumentTextStyleResolver,
+        span: &TextSourceSpan,
+        text: &str,
+    ) -> DocumentTextCharacterStyle {
+        character_style_for_run(
+            document,
+            resolver,
+            span,
+            self.recorded_slot.map(|s| (s, text)),
         )
+    }
+}
+
+fn character_style_for_run(
+    document: &Document,
+    resolver: &DocumentTextStyleResolver,
+    span: &TextSourceSpan,
+    run: Option<(crate::RecordedSlot, &str)>,
+) -> DocumentTextCharacterStyle {
+    let source = document_text_source_character_style(document, resolver, span);
+    let inherited = run
+        .and_then(|(s, _)| s.inherited_face())
+        .and_then(|id| Some((id, document.source_font(id)?.name())));
+    let font = inherited.or(source.font).map(|(id, name)| {
+        let mut names = Vec::new();
+        if let Some(face) = document
+            .source_font(id)
+            .and_then(crate::DocumentFont::japanese_face)
+        {
+            face.push_families(&mut names, name);
+            // Keep the actual saved face first. The extra-bold substitute
+            // has proportional digits. Use it only for full-cell runs, so
+            // a wider glyph cannot cover the following half-cell origin.
+            if face == crate::JapaneseFace::Gothic
+                && name.contains("特太ゴシック")
+                && let Some((_, text)) = run
+                && crate::JapaneseSpacing::supports(text)
+                && text
+                    .chars()
+                    .all(|c| crate::JapaneseSpacing::half_cells(c) == 2)
+            {
+                names.insert(1, "Hiragino Kaku Gothic StdN".into());
+            }
+        } else {
+            crate::push_font_family_with_aliases(&mut names, name);
+        }
+        (id, crate::font_family_css_with_preferred(document, names))
     });
     DocumentTextCharacterStyle {
         saved_run: None,

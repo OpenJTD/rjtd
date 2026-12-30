@@ -4,16 +4,16 @@ use crate::*;
 #[derive(Default)]
 pub(crate) struct EmbeddingInfo {
     pub(crate) named: Vec<ObjectEmbeddingFrameCandidate>,
-    late_zero: Option<ObjectEmbeddingFrameCandidate>,
+    pending_zero: Option<ObjectEmbeddingFrameCandidate>,
     pub(crate) snapshots: BTreeMap<String, Option<ObjectEmbeddingFrameCandidate>>,
 }
 
 impl EmbeddingInfo {
-    // Some early paired sheets reference frame zero in the final directory
-    // entry. Require a complete bijection with the embedded picture frames
+    // A zero reference can also be a resized picture in the middle of
+    // the directory. Require a complete bijection with the embedded picture frames
     // and their displayed dimensions before exposing that candidate.
     pub(crate) fn resolve_zero_picture(&mut self, records: &[ObjectFrameRecordCandidate]) {
-        let Some(zero) = self.late_zero.take() else {
+        let Some(zero) = self.pending_zero.take() else {
             return;
         };
         let mut frames = BTreeMap::new();
@@ -34,9 +34,17 @@ impl EmbeddingInfo {
                 return;
             }
         }
-        for (i, f) in self.named.iter().chain([&zero]).enumerate() {
+        let at = zero.row_index();
+        if at > self.named.len() || self.named.len() + 1 != frames.len() {
+            return;
+        }
+        let (before, after) = self.named.split_at(at);
+        let mut ids = BTreeSet::new();
+        for (i, f) in before.iter().chain([&zero]).chain(after).enumerate() {
             if f.row_index() != i
-                || f.embedding_index() != i + 1
+                || f.embedding_index() == 0
+                || !ids.insert(f.embedding_index())
+                || (after.is_empty() && f.embedding_index() != i + 1)
                 || f.class_name() != "JS.PictureCtrl.1"
                 || !f.row_prefix().starts_with(&[0, 1, 0, 0, 2, 0, 0, 0])
                 || frames.remove(&f.frame_ref()) != Some((f.frame_width(), f.frame_height()))
@@ -45,7 +53,7 @@ impl EmbeddingInfo {
             }
         }
         if frames.is_empty() {
-            self.named.push(zero);
+            self.named.insert(at, zero);
         }
     }
 
@@ -126,14 +134,14 @@ pub(crate) fn object_embedding_frames_from_stream(
             frames.named.push(frame);
         } else if frame.frame_ref() == 0
             && row_index > 0
-            && row_index + 1 == declared_count
             && frame.class_name() == "JS.PictureCtrl.1"
             && frame.primary_width() > 0
             && frame.primary_height() > 0
-            && frame.frame_width() == u32::from(frame.primary_width())
-            && frame.frame_height() == u32::from(frame.primary_height())
+            && (row_index + 1 < declared_count
+                || (frame.frame_width() == u32::from(frame.primary_width())
+                    && frame.frame_height() == u32::from(frame.primary_height())))
         {
-            frames.late_zero = Some(frame);
+            frames.pending_zero = Some(frame);
         } else if frame.embedding_index() > 0
             && frame.frame_ref() == 0
             && frame.class_name() == "JSFart.Art.2"
@@ -148,7 +156,7 @@ pub(crate) fn object_embedding_frames_from_stream(
 
     if cursor != stream.len() || rows != declared_count {
         frames.snapshots.clear();
-        frames.late_zero = None;
+        frames.pending_zero = None;
     }
     Ok(frames)
 }

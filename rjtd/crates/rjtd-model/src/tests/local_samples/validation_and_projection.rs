@@ -157,6 +157,51 @@ fn recorded_pictures_follow_source_pages_when_available() {
                 count,
                 "{name}, {page}"
             );
+            if name.ends_with("-natsu.jtd") {
+                assert_eq!(
+                    svg.matches("rjtd-recorded-metafile").count(),
+                    if page == 0 { 680 } else { 0 }
+                );
+                assert_eq!(
+                    ops.matches("recordedMetafile").count(),
+                    if page == 0 { 680 } else { 0 }
+                );
+                if page == 0 {
+                    for (id, count) in [(1, 29), (2, 515), (3, 136)] {
+                        let key = format!(r#"class="rjtd-recorded-metafile" data-frame-id="{id}""#);
+                        assert_eq!(svg.matches(&key).count(), count);
+                    }
+                    assert!(
+                        svg.find("rjtd-recorded-metafile").unwrap()
+                            < svg.find("rjtd-recorded-art").unwrap()
+                    );
+                    assert_eq!(
+                        svg.matches(r#"class="rjtd-recorded-outline" data-frame-id="28""#)
+                            .count(),
+                        102
+                    );
+                    assert!(ops.contains(r#""fillRule":"evenodd","strokeColor":null"#));
+                }
+            }
+            if name.ends_with("-fujimoto_file.jtd") && page == 0 {
+                assert!(svg.contains(r#"class="rjtd-recorded-frame" data-frame-id="6""#));
+                let frame = svg
+                    .split_once(r#"class="rjtd-recorded-frame" data-frame-id="2""#)
+                    .unwrap()
+                    .1
+                    .split_once('>')
+                    .unwrap()
+                    .0;
+                assert!(frame.contains("rx=") && frame.contains(r##"fill="#ff0000""##));
+                let label = svg
+                    .split_once(">参加者募集中</text>")
+                    .unwrap()
+                    .0
+                    .rsplit_once("<text ")
+                    .unwrap()
+                    .1;
+                assert!(label.contains(r##"fill="#ffffff""##));
+            }
             if name.ends_with("-iwata_file.jtd") && page == 10 {
                 assert!(ops.contains(r#""source":"DocumentText+Frame+EmbeddingInfo+EmbeddedPress+DIB","frameId":8,"embeddingIndex":12"#));
                 assert!(svg.contains("data:image/png;base64,"));
@@ -213,15 +258,20 @@ fn recorded_styled_frames_keep_their_paint_and_picture_clearance_when_available(
     }
     let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
     let page = core.page_box_text(core.page_layout(), 1).unwrap();
-    assert_eq!(page.decorations.len(), 6);
+    assert_eq!(page.decorations.len(), 8);
     let svg = core.render_page_svg(0).unwrap();
     let layers = core.get_page_layer_tree(0).unwrap();
-    assert_eq!(svg.matches(r#"class="rjtd-recorded-frame""#).count(), 6);
+    assert_eq!(svg.matches(r#"class="rjtd-recorded-frame""#).count(), 8);
+    assert_eq!(svg.matches(r#"stroke-dasharray="1.512 1.512""#).count(), 2);
+    assert_eq!(
+        layers.matches(r#""strokeDashArray":[1.512,1.512]"#).count(),
+        2
+    );
     assert_eq!(
         layers
             .matches(r#""projectionKind":"recordedFrameDecoration""#)
             .count(),
-        6
+        8
     );
     for (id, color, outline) in [
         (4, "#ff9933", false),
@@ -235,6 +285,22 @@ fn recorded_styled_frames_keep_their_paint_and_picture_clearance_when_available(
         assert_eq!(shape.color, color);
         assert_eq!(shape.stroke.is_some(), outline);
     }
+    // Compare the source byte boundaries at a change of picture opening.
+    // No text is inserted to supply the gaps around Latin letters.
+    let at = |start| {
+        page.slots
+            .iter()
+            .find(|slot| slot.source_span.byte_start() == start)
+            .unwrap()
+    };
+    for (before, after) in [(6334, 6366), (6390, 6394), (8202, 8204)] {
+        assert_eq!(at(before).source_span.byte_end(), after);
+        assert!(at(after).baseline() > at(before).baseline());
+        assert!(at(before).spacing.is_some());
+        assert_eq!(at(before).frame_ink().1, at(before).font_size);
+    }
+    assert!((at(8176).baseline() - at(8202).baseline()).abs() < 0.01);
+    assert!(at(6332).x > at(6322).x + at(6322).font_size * 5.5);
     let mut checked = 0;
     let mut headings = 0;
     for slot in &page.slots {
@@ -361,8 +427,37 @@ fn recorded_figure_lines_follow_their_own_frame_storages_when_available() {
             )));
         }
         if name.ends_with("-kazoku_ryoko.jtd") {
-            assert_eq!(svg.matches("rjtd-recorded-outline").count(), 3);
-            assert_eq!(layer.matches("recordedFrameOutline").count(), 3);
+            // The three nested outlines and the twelve main illustrations
+            // address different FigureData storages.
+            let paths = [
+                (1, 1),
+                (6, 1),
+                (7, 1),
+                (9, 6),
+                (10, 6),
+                (11, 8),
+                (12, 5),
+                (13, 4),
+                (14, 7),
+                (15, 18),
+                (16, 11),
+                (17, 21),
+                (18, 21),
+                (19, 21),
+                (20, 37),
+            ];
+            let total = paths.iter().map(|&(_, n)| n).sum::<usize>();
+            assert_eq!(svg.matches("rjtd-recorded-outline").count(), total);
+            assert_eq!(layer.matches("recordedFrameOutline").count(), total);
+            for (frame, count) in paths {
+                let key = format!(r#"class="rjtd-recorded-outline" data-frame-id="{frame}""#);
+                assert_eq!(svg.matches(&key).count(), count, "frame {frame}");
+            }
+            assert_eq!(svg.matches("rjtd-recorded-shading").count(), 6);
+            assert_eq!(layer.matches("recordedRunShading").count(), 6);
+            assert_eq!(layer.matches(r#""pattern":"staggered-dots""#).count(), 4);
+            assert!(svg.contains(r##"fill="#9966ff""##));
+            assert!(svg.contains("<radialGradient "));
             for id in [6, 7] {
                 let key = format!(r#"class="rjtd-recorded-outline" data-frame-id="{id}""#);
                 let tag = svg.split_once(&key).unwrap().1.split_once('>').unwrap().0;
@@ -1229,4 +1324,435 @@ fn recorded_paired_grid_uses_one_sheet_for_both_panels_when_available() {
         assert!(core.recorded_picture_frame(id));
         assert!(layers.contains(&format!(r#""frameId":{id},"embeddingIndex":{}"#, n + 1)));
     }
+}
+
+#[test]
+fn recorded_grouped_mixed_frame_flags_keep_the_original_outline_when_available() {
+    for name in [
+        "justsystems-20120223023553-jp-just-finance-j200103.jtd",
+        "justsystems-20120223023600-jp-just-finance-j200203c.jtd",
+        "justsystems-20120223023906-jp-just-finance-j200003c.jtd",
+        "justsystems-20120223023912-jp-just-finance-j200103c.jtd",
+        "justsystems-20120223023916-jp-just-finance-j200203.jtd",
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        let svg = core.render_page_svg(0).unwrap();
+        assert_eq!(svg.matches("rjtd-recorded-outline").count(), 1, "{name}");
+        assert!(!svg.contains("rjtd-title-rounded-frame"), "{name}");
+        assert_eq!(
+            core.get_page_layer_tree(0)
+                .unwrap()
+                .matches("recordedFrameOutline")
+                .count(),
+            1,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn recorded_grouped_drawings_keep_arrow_heads_and_colored_paths_when_available() {
+    for (name, pages, outlines) in [
+        (
+            "ichitaro-20030316045013-success-002-success_data-resume.jtd",
+            &[2][..],
+            2,
+        ),
+        (
+            "ichitaro-20030316043238-success-001-success_data-iwata_file.jtd",
+            &[1, 3, 12][..],
+            28,
+        ),
+    ] {
+        let path = local_samples_dir().join(name);
+        if !path.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        for &page in pages {
+            let svg = core.render_page_svg(page).unwrap();
+            let layer = core.get_page_layer_tree(page).unwrap();
+            assert_eq!(svg.matches("rjtd-recorded-outline").count(), outlines);
+            assert_eq!(layer.matches("recordedFrameOutline").count(), outlines);
+            if outlines == 2 {
+                assert_eq!(svg.matches("rjtd-recorded-connector").count(), 3);
+                assert_eq!(layer.matches("recordedFrameConnector").count(), 3);
+            } else {
+                assert!(svg.contains(r##"stroke="#660000""##));
+                assert!(svg.contains(r##"fill="#996633""##));
+                assert_eq!(svg.matches("<linearGradient ").count(), 1);
+                assert!(layer.contains(r##""verticalGradientEnd":"#ccffff""##));
+                assert!(layer.contains(r##""strokeColor":"#660000""##));
+            }
+        }
+        let first = core.render_page_svg(0).unwrap();
+        assert!(!first.contains("rjtd-recorded-outline"));
+    }
+}
+
+#[cfg(feature = "bitmap-images")]
+#[test]
+fn recorded_stacked_sheet_uses_both_faces_and_the_correct_picture_payloads_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030706233629-success-003-success_data-dousoukai.jtd");
+    if !path.exists() {
+        return;
+    }
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(core.page_count(), 1);
+    assert_eq!(core.sheet_panels(), Some(("stacked-flow", 2)));
+    let svg = core.render_page_svg(0).unwrap();
+    let ops = core.get_page_layer_tree(0).unwrap();
+    assert_eq!(svg.matches("rjtd-recorded-picture").count(), 6);
+    assert_eq!(ops.matches("EmbeddedPress+GCI").count(), 1);
+    assert_eq!(ops.matches(r#""transform":[-1,0,0,-1,"#).count(), 2);
+    assert_eq!(ops.matches(r#""transform":[1,0,0,-1,"#).count(), 1);
+    assert!(ops.contains(r#"Contents","frameId":0,"embeddingIndex":2"#));
+    assert!(!svg.contains("rjtd-visual-list-raster-diagnostic"));
+    assert!(svg.contains(r##"fill="#ffff00" stroke="#ff0000""##));
+    assert_eq!(ops.matches("recordedFrameOutline").count(), 1);
+    // Do not infer a two-face sheet from the page count alone.
+    let mut doc = core.document.clone();
+    doc.raw_streams.retain(|s| s.name() != "/PaperMark");
+    assert_ne!(
+        DocumentCore::from_document(doc).sheet_panels(),
+        Some(("stacked-flow", 2))
+    );
+}
+
+#[test]
+fn recorded_illustrations_follow_flat_slots_and_preserve_foreground_when_available() {
+    for (name, paths) in [
+        (
+            "ichitaro-20030422200204-success-002-success_data-kafun.jtd",
+            &[(6, 158), (15, 114), (16, 114)][..],
+        ),
+        (
+            "ichitaro-20030326021145-success-002-success_data-tounyou.jtd",
+            &[
+                (17, 10),
+                (3, 82),
+                (4, 109),
+                (5, 25),
+                (10, 42),
+                (11, 75),
+                (16, 2),
+                (20, 41),
+            ][..],
+        ),
+    ] {
+        let file = local_samples_dir().join(name);
+        if !file.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(file).unwrap()).unwrap();
+        let svg = core.render_page_svg(0).unwrap();
+        let layer = core.get_page_layer_tree(0).unwrap();
+        let n = paths.iter().map(|&(_, n)| n).sum::<usize>();
+        assert_eq!(svg.matches("rjtd-recorded-outline").count(), n);
+        assert_eq!(layer.matches("recordedFrameOutline").count(), n);
+        let mut last = 0;
+        for &(id, count) in paths {
+            let key = format!(r#"class="rjtd-recorded-outline" data-frame-id="{id}""#);
+            assert_eq!(svg.matches(&key).count(), count);
+            let pos = svg.find(&key).unwrap();
+            assert!(pos > last);
+            last = pos;
+        }
+        if name.ends_with("-kafun.jtd") {
+            assert!(
+                svg.find("rjtd-recorded-outline").unwrap()
+                    < svg.find("rjtd-recorded-frame").unwrap()
+            );
+            assert!(
+                svg.find("rjtd-recorded-frame").unwrap()
+                    < svg.find("rjtd-recorded-picture").unwrap()
+            );
+            assert_eq!(layer.matches(r#""gradient":{"kind":"linear""#).count(), 84);
+        } else {
+            assert_eq!(
+                layer
+                    .matches(r#""gradient":{"kind":"radial","units":"userSpaceOnUse""#)
+                    .count(),
+                30
+            );
+            assert!(layer.contains(
+                r##""gradient":{"kind":"radial","center":[1,1],"radius":1,"endColor":"#ffffff""##
+            ));
+            assert_eq!(
+                svg.matches(r##"fill="#0000ff" text-decoration="underline""##)
+                    .count(),
+                3
+            );
+            assert_eq!(layer.matches(r#""underline":true"#).count(), 3);
+            assert!(svg.contains(r##"<stop offset="0%" stop-color="#00cc00"/><stop offset="50%" stop-color="#ff0000"/><stop offset="100%" stop-color="#00cc00"/>"##));
+        }
+        assert!(
+            layer.contains(r#""decoded":false,"geometryDecoded":false,"placementProven":false"#)
+        );
+    }
+}
+
+#[test]
+fn mixed_size_heading_and_spacing_keep_the_source_and_caret_when_available() {
+    let path =
+        local_samples_dir().join("ichitaro-20030316045013-success-002-success_data-resume.jtd");
+    if !path.exists() {
+        return;
+    }
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(core.page_count(), 3);
+    let lines = &core.pages[0];
+    let mut previous = None;
+    for (i, line) in lines.iter().take(3).enumerate() {
+        let slot = line.recorded_slot.unwrap();
+        assert_eq!(slot.basis(), "mixed-size-heading-reflow-candidate");
+        assert_eq!(line.paragraph_index(), lines[0].paragraph_index());
+        if i > 0 {
+            assert_eq!(line.char_start(), lines[i - 1].char_end());
+        }
+        let baseline = slot.placement().y + 0.875 * f64::from(slot.font_size(line.text()).px);
+        if let Some(y) = previous.replace(baseline) {
+            assert!((baseline - y).abs() < 0.05);
+        }
+    }
+    assert_ne!(lines[3].paragraph_index(), lines[0].paragraph_index());
+    let rendered = core
+        .pages
+        .iter()
+        .flatten()
+        .map(PageTextLine::text)
+        .collect::<String>();
+    assert!(
+        rendered
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(core.plain_text().chars().filter(|c| !c.is_whitespace()))
+    );
+    for (i, line) in lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.recorded_slot.and_then(RecordedSlot::spacing).is_some())
+    {
+        for offset in line.char_start()..=line.char_end() {
+            let cursor = cursor_rect_from_line(core.page_layout, 0, i, line, offset);
+            assert_eq!(char_offset_for_x(core.page_layout, line, cursor.x), offset);
+        }
+    }
+    let svg = core.render_page_svg(0).unwrap();
+    let layers = core.get_page_layer_tree(0).unwrap();
+    let count = svg.matches(r#"data-spacing-candidate="true""#).count();
+    assert!(count >= 3);
+    assert_eq!(count, layers.matches(r#""spacingCandidate":true"#).count());
+}
+
+#[test]
+fn fixed_frame_wraps_and_tracked_cell_openings_match_the_source_when_available() {
+    let path = local_samples_dir().join("ichitaro-20030228202852-0007-sp-dat-tmogi1_1.jtd");
+    if path.exists() {
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        let boxes = core.page_box_text(core.page_layout(), 1).unwrap();
+        let bytes = raw_stream_bytes(core.document(), LAYOUT_BOX_TEXT_PATH).unwrap();
+        let rows = boxes
+            .slots
+            .iter()
+            .filter(|s| s.placement_basis == "frame-line-mark-grid-candidate")
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 21);
+        assert!(rows.windows(2).all(
+            |p| p[0].y < p[1].y && p[0].source_span.unit_end() <= p[1].source_span.unit_start()
+        ));
+        for row in rows {
+            let span = &row.source_span;
+            assert!(
+                bytes[span.byte_start()..span.byte_end()]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|u| u16::from_be_bytes(*u))
+                    .eq(row.text.encode_utf16())
+            );
+            assert!(
+                row.text
+                    .chars()
+                    .map(JapaneseSpacing::half_cells)
+                    .sum::<u32>()
+                    <= 61
+            );
+        }
+    }
+    let path = local_samples_dir().join("ichitaro-20030829031540-success-004-success_data-hyo.jtd");
+    if path.exists() {
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(core.page_count(), 1);
+        let lines = &core.pages[0];
+        assert!(lines.iter().all(|l| {
+            l.recorded_slot
+                .is_some_and(|s| s.basis() == "tracked-cell-pitch-candidate")
+        }));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|l| l.text().chars())
+                .eq(core.plain_text().chars().filter(|c| *c != '\n'))
+        );
+        let borders = core.recorded_rule_borders(1).unwrap();
+        assert!(borders.iter().any(|s| s.visible && s.reference_backed));
+        assert!(
+            core.render_page_svg(0)
+                .unwrap()
+                .contains("rjtd-native-rule-borders")
+        );
+    }
+}
+
+#[test]
+fn named_paragraphs_place_the_label_and_value_on_one_baseline_when_available() {
+    let path = local_samples_dir()
+        .join("ichitaro-20030415170937-success-001-success_data-fujimoto_file.jtd");
+    if !path.exists() {
+        return;
+    }
+    let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let named = core.pages[0]
+        .iter()
+        .filter(|l| {
+            l.recorded_slot
+                .is_some_and(|s| s.basis() == "named-paragraph-spacing-candidate")
+        })
+        .collect::<Vec<_>>();
+    // Unset and reset faces inherit the paragraph face. Explicit
+    // half-width numerals and smaller body text keep their own IDs.
+    let svg = core.render_page_svg(0).unwrap();
+    let tag = |start: usize| {
+        let marker = format!(r#"data-source-unit-start="{start}""#);
+        svg.split("<text ")
+            .filter_map(|s| s.split_once('>'))
+            .map(|(s, _)| s)
+            .find(|s| s.contains(&marker))
+            .unwrap()
+    };
+    for start in [403, 494, 499] {
+        assert!(tag(start).contains(r#"data-font-id-candidate="2""#));
+        assert!(tag(start).contains("Hiragino Kaku Gothic StdN"));
+    }
+    for start in [490, 497] {
+        assert!(tag(start).contains(r#"data-font-id-candidate="4""#));
+        assert!(tag(start).contains(&escape_xml("'ＤＦ特太ゴシック体', 'MS Gothic'")));
+        assert!(!tag(start).contains("Hiragino Kaku Gothic StdN"));
+    }
+    assert!(tag(593).contains(r#"data-font-id-candidate="3""#));
+    let first = named[0].recorded_slot.unwrap().placement();
+    let second = named[1].recorded_slot.unwrap().placement();
+    assert_eq!(named[0].paragraph_index(), named[1].paragraph_index());
+    assert_eq!(named[0].char_end(), named[1].char_start());
+    assert_eq!(first.y, second.y);
+    assert!(
+        (first.x
+            - f64::from(core.page_layout.margin_left_px())
+            - f64::from(hundredth_millimeters_to_css_px(1410)))
+        .abs()
+            < 0.01
+    );
+    assert!(
+        (second.x - first.x - f64::from(hundredth_millimeters_to_css_px(2820 - 635))).abs() < 0.01
+    );
+    let mut baseline = None;
+    for l in named
+        .iter()
+        .take_while(|l| l.paragraph_index() == named[0].paragraph_index())
+    {
+        let s = l.recorded_slot.unwrap();
+        let y = s.placement().y + 0.875 * f64::from(s.font_size(l.text()).px);
+        if let Some(last) = baseline.replace(y) {
+            assert!((last - y).abs() < 0.05);
+        }
+    }
+}
+
+#[test]
+fn applied_sections_preserve_blank_lines_and_empty_cells_when_available() {
+    let folder = local_samples_dir().join("ichitaro-source-y-probe/corpus/baseline-sweep");
+    for (name, count, first, step) in [
+        ("081_plain_paragraph_line_spacing_plus", 12, 27, 637),
+        ("082_plain_paragraph_font_size_plus", 12, 640, 568),
+        ("066_empty_cells", 6, 0, 425),
+    ] {
+        let f = folder.join(format!("{name}.jtd"));
+        if !f.exists() {
+            continue;
+        }
+        let core = DocumentCore::from_bytes(&fs::read(f).unwrap()).unwrap();
+        assert_eq!(core.page_count(), 1);
+        let lines = &core.pages[0];
+        assert_eq!(lines.len(), count);
+        let top = |i: usize| lines[i].recorded_slot.unwrap().placement().y;
+        assert!((top(0) - f64::from(hundredth_millimeters_to_css_px(2469 + first))).abs() < 0.01);
+        assert!((top(1) - top(0) - f64::from(hundredth_millimeters_to_css_px(step))).abs() < 0.01);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.recorded_slot.unwrap().basis() == "section-line-height-candidate")
+        );
+        assert_eq!(
+            core.render_page_svg(0).unwrap().matches("<text ").count(),
+            count
+        );
+        if name.starts_with("066") {
+            assert_eq!(top(1), top(2));
+            assert!(top(2) < top(3) && top(3) < top(4));
+        }
+    }
+    let path = folder.join("074b_table_near_page_bottom_no_split.jtd");
+    if path.exists() {
+        let core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(core.page_count(), 2);
+        let tail = core.pages[1].last().unwrap().recorded_slot.unwrap();
+        assert!(!tail.uses_cell_baseline());
+    }
+}
+
+#[test]
+fn classic_source_line_requires_unedited_text_and_no_forced_breaks_when_available() {
+    let path = local_samples_dir().join("ichitaro-20030228202852-0007-sp-dat-tmogi1_1.jtd");
+    if !path.exists() {
+        return;
+    }
+    let mut core = DocumentCore::from_bytes(&fs::read(path).unwrap()).unwrap();
+    let layout = core.page_layout();
+    let mode = core.writing_mode();
+    let saved = classic_paragraph(&core.document, layout, mode);
+    let (index, slot) = saved.unwrap();
+    let lines = core.pages[0]
+        .iter()
+        .filter(|l| l.paragraph_index() == Some(index))
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text().chars().count(), 44);
+    assert_eq!(lines[0].recorded_slot, Some(slot));
+    let wrap = LineWrap::for_document(&core.document, layout, mode);
+    assert!(wrap.for_source_line(saved, index, &[10]).1.is_none());
+    assert!(wrap.for_source_line(saved, index + 1, &[]).1.is_none());
+    let check_shape = |core: &DocumentCore| {
+        let shape = page_construction_shape(&core.document, layout, mode).unwrap();
+        assert_eq!(shape.pages, core.pages.len());
+        assert_eq!(shape.lines, core.pages.iter().map(Vec::len).sum::<usize>());
+    };
+    check_shape(&core);
+    core.set_paragraph_text(index, "甲".repeat(44)).unwrap();
+    core.refresh_pages();
+    assert!(classic_paragraph(&core.document, layout, mode).is_none());
+    assert!(
+        core.pages
+            .iter()
+            .flatten()
+            .filter(|l| l.paragraph_index() == Some(index))
+            .count()
+            > 1
+    );
+    check_shape(&core);
 }

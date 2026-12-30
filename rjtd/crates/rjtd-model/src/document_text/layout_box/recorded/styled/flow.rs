@@ -12,6 +12,48 @@ struct Picture {
 #[derive(Default)]
 pub(super) struct Pictures(BTreeMap<(u32, u16), Picture>);
 
+fn wrapping_picture(f: &ObjectFrameRecordCandidate) -> bool {
+    read_be16_at(f.raw_bytes(), 8) == Some(1)
+        && read_be16_at(f.raw_bytes(), 46) == Some(1)
+        && read_be16_at(f.raw_bytes(), 54) == Some(0x104)
+}
+
+// Check two independent pitch candidates before placing reduced-size
+// mixed text around a picture. A missing or conflicting field leaves the
+// ordinary grid and the validated picture clearances in force.
+pub(super) fn body_pitch(
+    doc: &Document,
+    flow: &DocumentTextFlow,
+    m: Metrics,
+    profile: Profile,
+    width: u32,
+) -> Option<u32> {
+    let (id, tracking) = m.face?;
+    let face = doc.source_font(id)?.japanese_face()?;
+    if tracking > 128
+        || !matches!(face, JapaneseFace::Gothic | JapaneseFace::Mincho)
+        || !matches!(
+            profile.shape,
+            Decoration::Band(_) | Decoration::Outline { .. }
+        )
+    {
+        return None;
+    }
+    let pitch = width.checked_mul(2)?.checked_div(profile.columns)?;
+    let stored = m.font.checked_mul(1024 + u32::from(tracking))? / 1024;
+    if stored.abs_diff(pitch) > m.font / 128 {
+        return None;
+    }
+    let mut frames = flow.events().iter().filter_map(|e| e.frame_anchor_id());
+    frames
+        .any(|id| {
+            doc.object_frame_records()
+                .get(usize::from(id))
+                .is_some_and(wrapping_picture)
+        })
+        .then_some(stored)
+}
+
 impl Pictures {
     pub(super) fn reserve(
         &mut self,
@@ -31,9 +73,7 @@ impl Pictures {
             return None;
         }
         match read_be16_at(f.raw_bytes(), 8)? {
-            1 if read_be16_at(f.raw_bytes(), 46)? == 1
-                && read_be16_at(f.raw_bytes(), 54)? == 0x104 =>
-            {
+            1 if wrapping_picture(f) => {
                 let x = u32::from(f.x());
                 let top = y.checked_add(u32::from(f.y()))?;
                 let margin = u32::from(f.corner_radius());
@@ -94,6 +134,21 @@ impl Pictures {
     }
 }
 
+// In a reduced-size Japanese body beside an embedded picture, ordinary
+// Latin words take a half-em on either side. Punctuation does not. A
+// Japanese comma and an opening quote can share a cell. Offsets here are
+// in half units and never modify the underlying text or its source span.
+fn boundary_adjustment(left: char, right: char, em: u32) -> i32 {
+    let jp = |c: char| matches!(c as u32, 0x3041..=0x30fa | 0x3400..=0x9fff);
+    if jp(left) && right.is_ascii_alphanumeric() || left.is_ascii_alphanumeric() && jp(right) {
+        em as i32
+    } else if left == '、' && right == '「' {
+        -2 * em as i32
+    } else {
+        0
+    }
+}
+
 struct Composer<'a> {
     metrics: &'a Context<'a>,
     plan: PlacedRows,
@@ -121,6 +176,22 @@ impl Composer<'_> {
         } else {
             self.y4.checked_add(self.metrics.pitch * self.quarters)? / 4
         };
+        // Nonwrapping drawings can share the final occupied line. Keep
+        // this projection only when the next baseline would cross the
+        // text inset and the current row has sufficient horizontal room.
+        let f = doc.object_frame_records().get(usize::from(id))?;
+        let y = if self.used2 > 0
+            && read_be16_at(f.raw_bytes(), 8)? == 4
+            && read_be16_at(f.raw_bytes(), 54)? == 0
+            && u32::from(f.x()) * 2 >= self.used2
+            && u32::from(f.x()) + u32::from(f.width()) <= self.metrics.width
+            && y + u32::from(f.y()) + u32::from(f.height()) > self.metrics.height
+            && self.top() + u32::from(f.y()) + u32::from(f.height()) <= self.metrics.height
+        {
+            self.top()
+        } else {
+            y
+        };
         self.plan.children.push((id, y));
         self.pictures.reserve(doc, id, y, self.metrics.width)
     }
@@ -130,12 +201,39 @@ impl Composer<'_> {
             .opening(0, self.metrics.width, self.top(), self.metrics.font)
     }
 
+    // A uniform line that has no room for one more cell can share
+    // its slack between characters. Keep short final lines unchanged.
+    fn fit_wrapped(&mut self, start: u32, width: u32) -> Option<()> {
+        let p = self.plan.pieces.last_mut()?;
+        if p.x != start as f32
+            || p.size >= self.metrics.font as f32
+            || !p.text.chars().all(|c| display_column_width(c) == 2)
+        {
+            return Some(());
+        }
+        let n = u32::try_from(p.text.chars().count()).ok()?;
+        let fitted = width.checked_div(n)?;
+        if n >= 2 && fitted >= p.advance? && fitted <= p.size as u32 * 9 / 8 {
+            p.advance = Some(fitted);
+        }
+        Some(())
+    }
+
     fn text(&mut self, mut unit: usize, text: &str) -> Option<()> {
         let m = self.metrics;
         let pitch = m.width.checked_mul(2)? / m.profile.columns;
-        let mut previous = None;
+        let mut previous: Option<(Ink, u32, char)> = None;
         for ch in text.chars() {
             if ch == '\n' {
+                if m.body_pitch.is_some()
+                    && let Some((ink, step, _)) = previous
+                    && ink.size < m.font
+                {
+                    let (start, width) = self.limits()?;
+                    if (width * 2).saturating_sub(self.used2) < step * 2 {
+                        self.fit_wrapped(start, width)?;
+                    }
+                }
                 self.advance()?;
                 previous = None;
             } else {
@@ -143,25 +241,54 @@ impl Composer<'_> {
                 if ink.size > m.font {
                     return None;
                 }
-                let mut advance = if matches!(m.profile.shape, Decoration::Label { .. }) {
+                let body_pitch = m.body_pitch.filter(|_| ink.size < m.font);
+                let mixed = body_pitch.is_some();
+                let mut advance = if matches!(m.profile.shape, Decoration::Label { .. })
+                    || mixed && ch.is_ascii_alphanumeric()
+                {
                     ink.size
                 } else {
-                    pitch.checked_mul(ink.size)? / m.font
+                    body_pitch.unwrap_or(pitch).checked_mul(ink.size)? / m.font
                 };
                 let cols = display_column_width(ch) as u32;
                 let (mut start, mut width) = self.limits()?;
-                if self.used2.checked_add(advance.checked_mul(cols)?)? > width * 2
-                    && self.used2 != 0
+                let delta = previous
+                    .filter(|(paint, _, _)| mixed && *paint == ink)
+                    .map_or(0, |(_, _, left)| boundary_adjustment(left, ch, ink.size));
+                let at = self.used2.checked_add_signed(delta)?;
+                // A final full glyph need not leave a tracking gap
+                // in the margin. Its entire cell still has to fit.
+                if mixed
+                    && cols == 2
+                    && at + advance * 2 > width * 2
+                    && at + ink.size * 2 <= width * 2
                 {
+                    advance = ink.size;
+                }
+                let end = at.checked_add(advance.checked_mul(cols)?)?;
+                let hang = mixed
+                    && ch == '」'
+                    && start + width == m.width
+                    && end > width * 2
+                    && end - width * 2 <= ink.size.min(2 * m.right_inset);
+                if end > width * 2 && self.used2 != 0 && !hang {
+                    if mixed {
+                        self.fit_wrapped(start, width)?;
+                    }
                     self.advance()?;
                     (start, width) = self.limits()?;
                     previous = None;
+                } else {
+                    self.used2 = at;
+                    if delta != 0 || hang {
+                        previous = None;
+                    }
                 }
                 advance = advance.min((width * 2).checked_div(cols)?);
                 if advance == 0 {
                     return None;
                 }
-                if previous == Some(ink) {
+                if previous.is_some_and(|(paint, step, _)| paint == ink && step == advance) {
                     self.plan.pieces.last_mut()?.text.push(ch);
                 } else {
                     let y = self.top().checked_add(m.font * 7 / 8)?;
@@ -178,8 +305,8 @@ impl Composer<'_> {
                         advance: Some(advance),
                         color: Some(bgr(ink.color)),
                     });
-                    previous = Some(ink);
                 }
+                previous = Some((ink, advance, ch));
                 self.used2 = self.used2.checked_add(advance * cols)?;
             }
             unit += ch.len_utf16();
@@ -244,6 +371,7 @@ pub(super) fn compose(
         p.x = m.width.checked_sub(width)? as f32 * 0.5;
         p.y = m.height.checked_sub(size)? as f32 * 0.5;
     }
+    c.plan.spaced_body = m.body_pitch.is_some();
     Some(c.plan)
 }
 
@@ -286,4 +414,34 @@ fn recorded_frame_leading_requires_the_entire_style_record() {
         row_quarters(&label, Decoration::Label { stroke: 40 }),
         Some(4)
     );
+}
+
+#[test]
+fn mixed_frame_spacing_preserves_latin_words_and_bounds_the_last_quote() {
+    assert_eq!(boundary_adjustment('漢', 'B', 318), 318);
+    assert_eq!(boundary_adjustment('B', '1', 318), 0);
+    assert_eq!(boundary_adjustment('1', 'は', 318), 318);
+    assert_eq!(boundary_adjustment('B', '、', 318), 0);
+    assert_eq!(boundary_adjustment('、', '「', 318), -636);
+    assert_eq!(boundary_adjustment('い', '」', 318), 0);
+    let mut mark = Positioned {
+        text: "」".to_string(),
+        unit: 0,
+        ruby: false,
+        x: 0.,
+        y: 0.,
+        size: 318.,
+        advance: Some(327),
+        color: Some("#000000".into()),
+    };
+    assert_eq!(mark.right_limit(4100, 200, false), 4100.);
+    assert_eq!(mark.right_limit(4100, 0, true), 4100.);
+    assert_eq!(mark.right_limit(4100, 70, true), 4170.);
+    assert_eq!(mark.right_limit(4100, 200, true), 4259.);
+    assert!(mark.body_spacing(423).is_some());
+    assert!(mark.body_spacing(318).is_none());
+    mark.text = "漢".to_string();
+    mark.advance = Some(480);
+    assert_eq!(mark.right_limit(4100, 200, true), 4100.);
+    assert!(mark.body_spacing(423).is_none());
 }

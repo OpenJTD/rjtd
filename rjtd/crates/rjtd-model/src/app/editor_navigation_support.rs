@@ -403,6 +403,7 @@ pub(crate) fn page_output_shape(
     writing_mode: WritingMode,
 ) -> Result<PageOutputShape> {
     let wrap = LineWrap::for_document(document, layout, writing_mode);
+    let saved = classic_paragraph(document, layout, writing_mode);
     let forced_breaks = projected_page_breaks(document);
     let mut preflight = PagePreflight::new(layout.lines_per_page(writing_mode));
     let mut paragraph_index = 0usize;
@@ -414,6 +415,7 @@ pub(crate) fn page_output_shape(
                     .get(&paragraph_index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
+                let (wrap, _) = wrap.for_source_line(saved, paragraph_index, paragraph_breaks);
                 let forced_at_paragraph_end =
                     page_shape_for_paragraph(paragraph, paragraph_breaks, wrap, &mut preflight)?;
                 if !forced_at_paragraph_end
@@ -1189,7 +1191,17 @@ pub(crate) fn cursor_rect_from_line(
         return CursorRect {
             page_index,
             line_index,
-            x: origin.x + units * f64::from(slot.advance_px(height)) * 0.5,
+            x: origin.x
+                + slot.spacing().map_or_else(
+                    || units * f64::from(slot.advance_px(height)) * 0.5,
+                    |spacing| {
+                        line.text()
+                            .chars()
+                            .take(char_offset - line.char_start())
+                            .map(|c| f64::from(spacing.step(c, height)))
+                            .sum()
+                    },
+                ),
             y: origin.y,
             height: f64::from(height),
         };
@@ -1220,6 +1232,20 @@ pub(crate) fn column_units_before(line: &PageTextLine, char_offset: usize) -> f6
 }
 
 pub(crate) fn char_offset_for_x(layout: PageLayout, line: &PageTextLine, x: f64) -> usize {
+    if let Some(slot) = line.recorded_slot
+        && let Some(spacing) = slot.spacing()
+    {
+        let font = slot.font_size(line.text()).px;
+        let mut at = slot.placement().x;
+        for (offset, c) in (line.char_start()..).zip(line.text().chars()) {
+            let width = f64::from(spacing.step(c, font));
+            if normalize_coordinate(x) <= at + 0.5 * width {
+                return offset;
+            }
+            at += width;
+        }
+        return line.char_end();
+    }
     let (origin, advance) = match (line.recorded_column, line.recorded_slot) {
         (Some(column), _) => (column.y(), column.step() / 2.0),
         (_, Some(slot)) => (

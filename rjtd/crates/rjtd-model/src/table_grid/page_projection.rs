@@ -55,16 +55,18 @@ impl<'a> PageTableProjection<'a> {
             &tables,
         );
         let (rule_flow, paint) = if shanai_lan.is_none() && form.is_none() {
+            let paint = native_rule_paint(document, layout, Some(page_number), writing_mode);
             (
-                native_rule_flow_text_projection(
+                rule_text_with_grid(
                     document,
                     layout,
                     page_number,
                     writing_mode,
                     &tables,
                     control_flow.as_ref(),
+                    paint.as_ref(),
                 ),
-                native_rule_paint(document, layout, Some(page_number), writing_mode),
+                paint,
             )
         } else {
             (None, None)

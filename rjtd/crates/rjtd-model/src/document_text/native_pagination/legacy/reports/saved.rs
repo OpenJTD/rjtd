@@ -129,6 +129,7 @@ mod tests {
     fn recorded_report_prefix_ends_before_reset_and_ignores_unused_capacity() {
         let sheet = Sheet {
             layout: PageLayout::default(),
+            middle: None,
             columns: 1,
             paper_width: 21000,
             left: 1500,

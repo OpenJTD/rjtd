@@ -188,7 +188,16 @@ pub(crate) struct LayoutBoxTextProjection {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg(feature = "rendering")]
+pub(crate) enum FrameEffect {
+    Solid,
+    Dotted,
+    Corner(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg(feature = "rendering")]
 pub(crate) struct FrameRectangle {
+    pub(crate) effect: FrameEffect,
     pub(crate) id: u16,
     pub(crate) bounds: [f32; 4],
     pub(crate) radius: f32,
@@ -214,12 +223,15 @@ pub(crate) struct LayoutBoxTextSlot {
     pub(crate) layout_width_pt: Option<u16>,
     pub(crate) inferred_origin_pt: Option<f32>,
     pub(crate) placement_basis: &'static str,
+    pub(crate) font: Option<(u16, String)>,
+    pub(crate) spacing: Option<crate::JapaneseSpacing>,
     pub(crate) frame_source: Option<LayoutBoxFrameSource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(feature = "rendering")]
 pub(crate) struct LayoutBoxFrameSource {
+    pub(crate) underline: bool,
     pub(crate) color: Option<String>,
     pub(crate) advance_mm100: Option<u32>,
     pub(crate) frame_id: u16,

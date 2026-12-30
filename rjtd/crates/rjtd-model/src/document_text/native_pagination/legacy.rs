@@ -9,6 +9,7 @@ mod formulas;
 mod headers;
 mod indexed;
 mod metrics;
+mod named;
 mod obstacles;
 mod paired;
 mod pictures;
@@ -16,7 +17,10 @@ use pictures::RecordedPictures;
 mod reports;
 mod ruled;
 mod section_table;
+mod shading;
 mod spacing;
+mod stacked;
+mod typography;
 use super::source::{
     NativeSourceTextRun, char_offset_at_utf16_unit, native_page_source_intervals,
     native_page_source_runs, ordered_qlst_spans, physical_rows, source_runs,
@@ -27,7 +31,20 @@ use crate::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotKind {
     Flow,
-    FormulaLabel { id: u16, top: u16, row: u16 },
+    SectionRow,
+    Spaced(JapaneseSpacing),
+    Heading(JapaneseSpacing),
+    Named {
+        spacing: JapaneseSpacing,
+        inherited_face: Option<u16>,
+    },
+    Tracked,
+    TrackedCell,
+    FormulaLabel {
+        id: u16,
+        top: u16,
+        row: u16,
+    },
     Ruled,
     SavedRow,
     ReflowedRow,
@@ -50,10 +67,25 @@ impl RecordedSlot {
     pub(crate) fn basis(self) -> &'static str {
         match self.kind {
             SlotKind::Ruled => Self::GRID,
-            SlotKind::Flow | SlotKind::FormulaLabel { .. } => Self::FLOW,
+            SlotKind::SectionRow => "section-line-height-candidate",
+            SlotKind::Heading(_) => "mixed-size-heading-reflow-candidate",
+            SlotKind::Named { .. } => "named-paragraph-spacing-candidate",
+            SlotKind::Flow | SlotKind::Spaced(_) | SlotKind::FormulaLabel { .. } => Self::FLOW,
+            SlotKind::TrackedCell => "tracked-cell-pitch-candidate",
+            SlotKind::Tracked => "stacked-face-tracking-candidate",
             SlotKind::SavedRow => "indexed-report-row-candidate",
             SlotKind::ReflowedRow => "report-row-reflow-candidate",
         }
+    }
+
+    pub(crate) fn tracked_pitch(self) -> Option<f32> {
+        matches!(self.kind, SlotKind::Tracked | SlotKind::TrackedCell).then(|| self.advance_px(0.))
+    }
+
+    /// These ordinary horizontal rows store a cell top. A fitted em
+    /// still includes the descender below the estimated print baseline.
+    pub(crate) fn uses_cell_baseline(self) -> bool {
+        self.advance.is_none() && (self.spacing().is_some() || self.kind == SlotKind::Ruled)
     }
 
     pub(crate) fn has_grid_advance(self) -> bool {
@@ -83,10 +115,20 @@ impl RecordedSlot {
 
     pub(crate) fn font_size(self, text: &str) -> DocumentTextFontSize {
         let em = hundredth_millimeters_to_css_px(u32::from(self.font));
+        if self.spacing().is_some() {
+            return DocumentTextFontSize {
+                px: em,
+                basis: "source-line-spacing-candidate",
+            };
+        }
         if self.advance.is_some() {
             return DocumentTextFontSize {
                 px: em,
-                basis: "indexed-cell-scale-candidate",
+                basis: if self.tracked_pitch().is_some() {
+                    self.basis()
+                } else {
+                    "indexed-cell-scale-candidate"
+                },
             };
         }
         let width = hundredth_millimeters_to_css_px(self.width);
@@ -145,7 +187,11 @@ impl DocumentCore {
         if self.has_paired_grid() {
             return Some(("paired-grid", 2));
         }
-        match Sheet::read(&self.document)?.columns {
+        let sheet = Sheet::read(&self.document)?;
+        if sheet.middle.is_some() {
+            return Some(("stacked-flow", 2));
+        }
+        match sheet.columns {
             // The ruled planner checks two ranges of two columns each.
             4 => Some(("horizontal-ruled", 2)),
             // The 0909 flow planner already checked the two starts, shared
@@ -153,6 +199,12 @@ impl DocumentCore {
             2 if flow::has_two_up_paper(&self.document) => Some(("horizontal-flow", 2)),
             _ => None,
         }
+    }
+
+    pub(crate) fn show_visual_list(&self) -> bool {
+        !(self.has_paired_grid()
+            || self.recorded_layout.is_some()
+                && Sheet::read(&self.document).is_some_and(|s| s.middle.is_some()))
     }
 
     pub(crate) fn clear_recorded_layout(&mut self) {
@@ -207,6 +259,19 @@ impl RecordedPages {
 
     pub(crate) fn apply(self, core: &mut DocumentCore) {
         let paragraphs = document_paragraph_texts(&core.document);
+        let body = self
+            .pages
+            .iter()
+            .flatten()
+            .any(|s| s.slot.kind == SlotKind::Flow && s.slot.advance.is_none())
+            .then(|| typography::Body::read(&core.document, self.layout))
+            .flatten();
+        let lengths = body.as_ref().map(|_| {
+            paragraphs
+                .iter()
+                .map(|(_, s)| s.chars().count())
+                .collect::<Vec<_>>()
+        });
         core.pages = self
             .pages
             .into_iter()
@@ -221,7 +286,11 @@ impl RecordedPages {
                         );
                         let mut line =
                             PageTextLine::new(text, Some(slice.paragraph), slice.start, slice.end);
-                        line.recorded_slot = Some(slice.slot);
+                        let mut slot = slice.slot;
+                        if let Some((body, lengths)) = body.as_ref().zip(lengths.as_ref()) {
+                            body.place(&mut slot, &line, slice.end < lengths[slice.paragraph]);
+                        }
+                        line.recorded_slot = Some(slot);
                         line
                     })
                     .collect()
@@ -271,6 +340,8 @@ fn frame_record(frame: &ObjectFrameRecordCandidate) -> Option<&ObjectFrameRecord
 
 struct Sheet {
     paper_width: u32,
+    // Paper-relative frames on stacked faces use the physical half-sheet.
+    middle: Option<u32>,
     layout: PageLayout,
     columns: usize,
     left: u32,
@@ -308,7 +379,7 @@ impl Sheet {
                 _ => return None,
             },
             2 if self.columns == 1 => match read_be16_at(frame.raw_bytes(), 22)? {
-                0 => (0, 0),
+                0 => (0, self.middle.filter(|&mid| a.y >= mid).unwrap_or(0)),
                 1 if frame.x() == 0 => (self.paper_width.checked_sub(width)? / 2, 0),
                 _ => return None,
             },
@@ -361,6 +432,7 @@ impl Sheet {
             {
                 2
             }
+            (0x0908, 0x20010, 258, 0xf8, 35) if margins.get(12..14) == Some(&[0x42, 2]) => 1,
             (0x0909, 0x20010, 267, 0x78, 33) => 2,
             (0x0909, 0x20010, 267, 0xf8, 35) => 4,
             _ => return None,
@@ -417,6 +489,7 @@ impl Sheet {
         };
         Some(Self {
             paper_width: width,
+            middle: (columns == 1 && mask == 0xf8 && margins.len() == 35).then_some(height / 2),
             view_grid,
             layout,
             columns,
@@ -544,10 +617,13 @@ fn horizontal_pages(doc: &Document) -> Option<RecordedPages> {
         .events()
         .iter()
         .any(|e| e.table_row_header_fields(0).is_some());
+    if sheet.middle.is_some() && has_grid {
+        return None;
+    }
     if sheet.columns == 4
         || (has_grid && !flow.events().iter().any(|e| e.record_class() == Some(0)))
     {
-        return ruled::project(doc, &sheet);
+        return ruled::project(doc, sheet);
     }
     flow::project(doc, &sheet)
 }

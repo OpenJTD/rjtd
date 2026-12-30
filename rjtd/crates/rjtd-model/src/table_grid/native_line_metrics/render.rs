@@ -14,6 +14,36 @@ pub(crate) fn native_default_pitch(fields: &[u16], font: f32) -> Option<u16> {
     (fields.get(21) == Some(&pitch) || fields.get(20) == Some(&8)).then_some(pitch)
 }
 
+/// In the fixed horizontal 0915 profile the row top excludes the
+/// descender. Use the same estimated baseline for ruled cells as for
+/// indexed text, including text just before and after the rules.
+pub(crate) fn native_rule_baseline_raise(document: &Document, font: f32) -> f32 {
+    let matches = || -> Option<()> {
+        let [mark] = document.page_marks() else {
+            return None;
+        };
+        let entry = mark.entries().first()?;
+        if mark.family() != "fixed84"
+            || entry.flags()? != 0x10000
+            || entry.line_start()? != 0
+            || !raw_stream_bytes(document, "/LineMark")?.starts_with(&[9, 0x15, 0, 0, 0, 1])
+            || !matches!(
+                crate::document_text_text_style::document_view_style_payload(document, 0x100b)?,
+                [2, _, _, 0, 4, 0, 0, 0, 8]
+            )
+        {
+            return None;
+        }
+        native_default_pitch(entry.u16_fields(), font)?;
+        Some(())
+    };
+    if matches().is_some() {
+        font * 0.125
+    } else {
+        0.
+    }
+}
+
 pub(crate) fn native_rule_line_placement(
     document: &Document,
     layout: PageLayout,

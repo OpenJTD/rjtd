@@ -87,7 +87,11 @@ pub(crate) fn push_page_layer_text_run_json(
     } else if let Some(run) = character_style.saved_run {
         (
             f64::from(run.advance),
-            f64::from(APP_LINE_HEIGHT_PX.max(font_size)),
+            f64::from(if run.spacing.is_some() {
+                font_size
+            } else {
+                APP_LINE_HEIGHT_PX.max(font_size)
+            }),
         )
     } else if recorded_slot.is_some() {
         (
@@ -178,6 +182,12 @@ pub(crate) fn push_page_layer_text_run_json(
             .collect::<Vec<_>>()
     };
     push_f64_array_json(output, &positions);
+    if character_style
+        .saved_run
+        .is_some_and(|r| r.spacing.is_some())
+    {
+        output.push_str(r#","spacingCandidate":true"#);
+    }
     if let Some(column) = line.recorded_column {
         if let Some(record) = column.record {
             output.push_str(&format!(r#","lineMarkRecordIndex":{record}"#));
@@ -482,7 +492,11 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
         ruby_annotation: None,
     };
     let (fill, advance) = slot.frame_ink();
-    let (positions, text_width) = if projection.projection_kind == "recorded-frame-text-candidate" {
+    let (positions, text_width) = if let Some(spacing) = slot.spacing {
+        let positions = spacing.positions(&slot.text, advance);
+        let width = positions.last().copied().unwrap_or(0.);
+        (positions, width)
+    } else if projection.projection_kind == "recorded-frame-text-candidate" {
         let positions = recorded_text_positions(&slot.text, advance);
         let width = positions.last().copied().unwrap_or(0.0);
         (positions, width)
@@ -500,6 +514,14 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
     output.push_str(",\"text\":");
     output.push_str(&json_string(&slot.text));
     output.push_str(&format!(",\"fontSize\":{:.3}", slot.font_size));
+    if let Some((id, _)) = &slot.font {
+        output.push_str(&format!(
+            r#","fontIdCandidate":{id},"fontMappingDecoded":false"#
+        ));
+    }
+    if slot.spacing.is_some() {
+        output.push_str(r#","spacingCandidate":true,"positionsDecoded":false"#);
+    }
     if advance != slot.font_size {
         output.push_str(&format!(
             ",\"gridScaleCandidate\":{:.6}",
@@ -507,6 +529,9 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
         ));
     }
     if let Some(frame) = &slot.frame_source {
+        if frame.underline {
+            output.push_str(r#","underline":true"#);
+        }
         output.push_str(&format!(
             ",\"frameSource\":{{\"source\":\"/Frame\",\"frameId\":{},\"parentFrameId\":{},\"rawWord6\":{},\"recordByteRange\":{{\"start\":{},\"end\":{}}},\"xMm100\":{},\"yMm100\":{},\"decoded\":false}}",
             frame.frame_id, frame.parent_frame_id.map_or_else(|| "null".to_owned(), |v| v.to_string()), frame.raw_word6,
@@ -517,8 +542,8 @@ pub(crate) fn push_page_layer_layout_box_text_slot_json(
 
     output.push_str(&format!(
         ",\"baseline\":{:.3},\"rotation\":0.000,\"isVertical\":false,\"orientation\":\"horizontal\",\"fontFamily\":{},\"fillColor\":\"{fill}\",\"projectionKind\":{},\"source\":",
-        slot.y + slot.font_size,
-        json_string(font_family),
+        slot.baseline(),
+        json_string(slot.family(font_family)),
         json_string(projection.projection_kind),
     ));
     push_page_layer_source_span_json(output, source_id, &fragment);

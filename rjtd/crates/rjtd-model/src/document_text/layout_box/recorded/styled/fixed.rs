@@ -83,6 +83,7 @@ pub(super) fn project(
     }
     let bounds = [x + inset, y + inset, inner_w, inner_h].map(hundredth_millimeters_to_css_px);
     plan.decorations.push(FrameRectangle {
+        effect: FrameEffect::Solid,
         id,
         bounds,
         radius: 0.,
@@ -90,6 +91,7 @@ pub(super) fn project(
         stroke: None,
     });
     plan.decorations.push(FrameRectangle {
+        effect: FrameEffect::Solid,
         id,
         bounds,
         radius: 0.,

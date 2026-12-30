@@ -555,6 +555,8 @@ impl ObjectJsfartArtPaintCandidate {
 pub struct ObjectEmbeddedPressSnapshotCandidate {
     #[cfg(feature = "rendering")]
     pub(crate) formula: Option<Box<FormulaSnapshot>>,
+    #[cfg(feature = "bitmap-images")]
+    pub(crate) picture_preview: Option<PicturePreview>,
     pub(crate) complete_vector_records: bool,
     pub(crate) zero_art_frame: Option<Box<ObjectEmbeddingFrameCandidate>>,
     pub(crate) magic: String,
@@ -588,6 +590,8 @@ impl ObjectEmbeddedPressSnapshotCandidate {
             magic: "JSSnapShot32".to_string(),
             #[cfg(feature = "rendering")]
             formula: None,
+            #[cfg(feature = "bitmap-images")]
+            picture_preview: None,
             complete_vector_records: false,
             zero_art_frame: None,
             body_length_candidate,

@@ -85,6 +85,9 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     {
         return None;
     }
+    if sheet.middle.is_some() {
+        return stacked::project(doc, sheet, &runs, &marks, &rows, &starts);
+    }
     for (j, &start) in starts.iter().enumerate() {
         let m = marks.get(j)?;
         if m.line_start as usize != start {
@@ -209,6 +212,12 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
     let width = sheet.column_width()?;
     let source = raw_stream_bytes(doc, "/DocumentText")?;
     let mut form_rows = Vec::new();
+    let named = if sheet.columns == 1 && rules.is_none() && offsets.iter().any(|o| o.font.is_some())
+    {
+        named::Styles::read(doc)
+    } else {
+        None
+    };
     for (j, &start) in starts.iter().enumerate() {
         let column = j % sheet.columns;
         let x = sheet.left + (width + sheet.gap) * column as u32;
@@ -216,6 +225,8 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
         if j % sheet.columns == 0 {
             pages.push(Vec::new());
         }
+        let mut insets = None;
+        let mut style = None;
         for (i, row) in rows[start..stop].iter().enumerate() {
             if row.unit_start == end {
                 continue;
@@ -252,7 +263,29 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
                     });
                 }
             }
-            let kind = project_row(pages.last_mut()?, &runs, flow, row, sheet, column, offset)?;
+            let page = pages.last_mut()?;
+            let before = page.len();
+            let kind = project_row(page, &runs, flow, row, sheet, column, offset)?;
+            if row.flag_word & 2 != 0 {
+                let header = flow.record_at(row.unit_start);
+                insets = header.and_then(typography::Insets::read);
+                style = named.as_ref().and_then(|s| s.paragraph(header?));
+            }
+            if offset.font.is_some()
+                && sheet.columns == 1
+                && matches!(kind, RowKind::Body)
+                && let Some(insets) = insets
+                && let [line] = &mut page[before..]
+            {
+                insets.apply(doc, sheet, line, row.flag_word & 2 != 0);
+            }
+            if let (Some(styles), Some(style), Some(_), RowKind::Body, [line]) =
+                (&named, style, offset.font, &kind, &page[before..])
+                && let Some(parts) = styles.line(doc, sheet, *row, line, style)
+            {
+                page.truncate(before);
+                page.extend(parts);
+            }
             if mixed_form && matches!(kind, RowKind::OtherCells) {
                 return None;
             }
@@ -284,6 +317,16 @@ pub(super) fn project(doc: &Document, sheet: &Sheet) -> Option<RecordedPages> {
             }
         }
         metrics::wrap_body(doc, sheet, &anchors, &mut pages);
+        if partial
+            && !anchors.iter().any(|a| a.page == 1)
+            && let Some(page) = pages.first_mut()
+            && let Some(heading) = typography::heading(doc, sheet, &marks, &rows[..saved], page)
+        {
+            for line in &mut page[2..] {
+                line.slot.top -= sheet.pitch;
+            }
+            page.splice(..2, heading);
+        }
     }
     if mixed_form {
         rules = Some(borders::SheetRules {
@@ -525,9 +568,7 @@ pub(super) fn project_row(
                         {
                             return None;
                         }
-                    } else if event.verified_row_words().is_none()
-                        && event.raw_words() != [28, 16, 10, 0, 65535, 0, 10, 0, 16, 31]
-                    {
+                    } else if event.verified_row_words().is_none() && !event.empty_row_header() {
                         return None;
                     }
                 }
@@ -627,10 +668,16 @@ pub(super) fn project_row(
         && let Some(line) = out.get_mut(initial)
     {
         let slot = &mut line.slot;
-        let used = u32::try_from(columns)
-            .ok()?
-            .checked_mul(u32::from(slot.font))?
-            / 2;
+        let used = if metrics.font.is_some()
+            && let Some(w) = typography::grid_width(sheet, slot.font, columns)
+        {
+            w
+        } else {
+            u32::try_from(columns)
+                .ok()?
+                .checked_mul(u32::from(slot.font))?
+                / 2
+        };
         let shift = slot.width.saturating_sub(used) * u32::from(code) / 2;
         slot.x += shift;
         slot.width -= shift;

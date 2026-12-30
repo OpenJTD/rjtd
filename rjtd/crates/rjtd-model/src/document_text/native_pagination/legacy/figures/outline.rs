@@ -7,6 +7,8 @@ pub(super) struct Outline {
     pub(super) d: String,
     pub(super) fill: Option<String>,
     pub(super) pen: f32,
+    pub(super) stroke: Option<String>,
+    pub(super) gradient: Option<Shading>,
 }
 
 struct Coordinates {
@@ -111,6 +113,8 @@ impl Coordinates {
             d.push_str(&self.ring(ring.ellipse()?)?);
         }
         Some(Outline {
+            stroke: Some("#000000".into()),
+            gradient: None,
             d,
             fill: None,
             pen: 0.16,
@@ -139,11 +143,63 @@ impl Coordinates {
         }
         let [red, green, blue, _] = color.to_le_bytes();
         Some(Outline {
+            stroke: Some("#000000".into()),
+            gradient: None,
             d: self.ring(e)?,
             fill: Some(format!("#{red:02x}{green:02x}{blue:02x}")),
             pen: hundredth_millimeters_to_css_px(20),
         })
     }
+}
+
+// A solid fill with a second, white background color and a full
+// ellipse primitive. This profile includes half the pen in each bound.
+pub(super) fn ellipse(
+    vector: &ObjectStreamCandidate,
+    entry: &ObjectFdmIndexEntryCandidate,
+    [x, y, w, h]: [u32; 4],
+    bytes: &[u8],
+) -> Option<Outline> {
+    let b = entry.bbox();
+    check_extent(b.left(), b.top(), w)?;
+    check_extent(b.right(), b.bottom(), h)?;
+    if bytes.get(6..20)? != [0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 8, 0, 0, 0]
+        || bytes.get(40..56)? != [0, 255, 255, 255, 0, 46, 255, 0, 4, 96, 0, 34, 0, 0, 0, 16]
+        || bytes.get(60..62)? != [0, 0]
+        || bytes.get(74..)? != [0, 0, 90, 0, 0, 0]
+        || [
+            read_i32_be_at(bytes, 20)?,
+            read_i32_be_at(bytes, 24)?,
+            read_i32_be_at(bytes, 28)?,
+            read_i32_be_at(bytes, 32)?,
+        ] != [b.left(), b.right(), b.top(), b.bottom()]
+    {
+        return None;
+    }
+    let e = command_at(vector, entry.vector_offset().checked_add(46)?)?.ellipse()?;
+    let c = e.center();
+    let rx = e.radius_x().checked_add(8)?;
+    let ry = e.radius_y().checked_add(8)?;
+    if c.x().checked_sub(rx)? != b.left()
+        || c.x().checked_add(rx)? != b.top()
+        || c.y().checked_sub(ry)? != b.right()
+        || c.y().checked_add(ry)? != b.bottom()
+    {
+        return None;
+    }
+    let color = |offset| {
+        let [r, g, b, 0] = read_be32_at(bytes, offset)?.to_le_bytes() else {
+            return None;
+        };
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    };
+    Some(Outline {
+        d: Coordinates { x, y, limits: b }.ring(e)?,
+        fill: Some(color(36)?),
+        stroke: Some(color(56)?),
+        pen: hundredth_millimeters_to_css_px(40),
+        gradient: None,
+    })
 }
 
 pub(super) fn project(

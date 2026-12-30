@@ -457,13 +457,14 @@ pub(super) fn page_layer_projection_json(
         &BTreeMap::new(),
     );
     let layout_box_text_projection = core.page_box_text(layout, page_num as usize + 1);
+    core.push_recorded_figures_layer(&mut layers, page_num as usize + 1, true);
     if let Some(projection) = &layout_box_text_projection {
         for decoration in &projection.decorations {
             layers.push(|out| decoration.push_layer(out, "/LayoutBox"));
         }
     }
     core.push_recorded_pictures_layer(&mut layers, page_num as usize + 1);
-    core.push_recorded_figures_layer(&mut layers, page_num as usize + 1);
+    core.push_recorded_figures_layer(&mut layers, page_num as usize + 1, false);
     if let Some(projection) = &poster {
         projection.push_layers(&mut layers);
     }
@@ -543,7 +544,7 @@ pub(super) fn page_layer_projection_json(
                     output,
                     layout,
                     diagnostic,
-                    !core.has_paired_grid(),
+                    core.show_visual_list(),
                 )
             });
         }
@@ -1110,6 +1111,13 @@ pub(super) fn page_layer_projection_json(
                         .push(source_id);
                     continue;
                 }
+                if !core.writing_mode.is_vertical()
+                    && let Some(shading) = line.recorded_slot.and_then(|slot| {
+                        slot.shading(style_resolver.as_ref(), &fragment, x as f32, line_font_size)
+                    })
+                {
+                    layers.push(|out| shading.push_layer(out));
+                }
                 let Some(output) = layers.fallback_text(source_id) else {
                     continue;
                 };
@@ -1133,7 +1141,7 @@ pub(super) fn page_layer_projection_json(
                     .as_ref()
                     .zip(paint_span.as_ref())
                     .map(|(resolver, span)| {
-                        document_text_character_style(&core.document, resolver, span)
+                        line.paint_character_style(&core.document, resolver, span, &fragment.text)
                     })
                     .unwrap_or_default();
                 if core.writing_mode.is_vertical() {

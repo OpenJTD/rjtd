@@ -358,6 +358,8 @@ impl ObjectVisualListCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectStreamCandidate {
     pub(crate) dib: Option<EmbeddedDib>,
+    #[cfg(feature = "rendering")]
+    pub(crate) metafile: Option<Box<EmbeddedMetafile>>,
     pub(crate) path: String,
     pub(crate) size: usize,
     pub(crate) reasons: Vec<ObjectStreamCandidateReason>,
@@ -944,6 +946,8 @@ impl ObjectStreamCandidate {
         let ownership_candidate = object_stream_ownership_candidate(&path);
         Self {
             dib: None,
+            #[cfg(feature = "rendering")]
+            metafile: None,
             path,
             size,
             reasons: evidence.reasons,

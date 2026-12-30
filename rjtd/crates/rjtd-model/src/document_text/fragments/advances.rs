@@ -1,6 +1,8 @@
 //! Shared placement for source-backed horizontal rows. The PDF pass can
 //! replace estimated base advances with measured widths in local coordinates.
+mod japanese;
 use super::*;
+pub(crate) use japanese::*;
 
 pub(crate) fn fullwidth_columns(layout: PageLayout, font: f32) -> usize {
     // Restore the source unit before dividing. Rounding the page and its
@@ -36,7 +38,72 @@ impl SavedRowMetrics {
         resolver: Option<&rjtd_core::document_text::DocumentTextStyleResolver>,
         measured: Option<&BTreeMap<usize, f32>>,
     ) -> Self {
+        if let Some(step) = line
+            .recorded_slot
+            .and_then(|s| s.tracked_pitch())
+            .filter(|&step| step >= font)
+        {
+            // Only uniform-width fragments have a single glyph pitch.
+            let runs: Option<Vec<_>> = fragments
+                .iter()
+                .map(|f| {
+                    let mut columns = f.text.chars().map(display_column_width);
+                    let first = columns.next()?;
+                    if first == 0 || !columns.all(|n| n == first) {
+                        return None;
+                    }
+                    let pitch = step * first as f32 * 0.5;
+                    let advance = pitch * f.text.chars().count() as f32;
+                    Some(SavedRun {
+                        advance,
+                        width: advance,
+                        pitch: Some(pitch),
+                        spacing: None,
+                        scale: 1.,
+                        inset: 0.,
+                    })
+                })
+                .collect();
+            return Self {
+                baseline_raise: 0.,
+                runs: runs.unwrap_or_default(),
+            };
+        }
+        if let Some(slot) = line.recorded_slot.filter(|s| s.uses_cell_baseline()) {
+            let runs = slot
+                .spacing()
+                .map(|spacing| {
+                    fragments
+                        .iter()
+                        .map(|fragment| {
+                            let width = spacing.width(&fragment.text, font);
+                            SavedRun {
+                                width,
+                                advance: width,
+                                pitch: None,
+                                spacing: Some(spacing),
+                                inset: 0.,
+                                scale: 1.,
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Self {
+                baseline_raise: font * 0.125,
+                runs,
+            };
+        }
         if line.indexed_top_mm100.is_none() || line.compact_format.is_some() {
+            if line.native_line_mark_index.is_some()
+                && line.compact_format.is_none()
+                && !document.table_candidates().is_empty()
+            {
+                return Self {
+                    baseline_raise: native_rule_baseline_raise(document, font),
+                    runs: Vec::new(),
+                };
+            }
             return Self::default();
         }
         let runs = if let Some(grid) = FullwidthRow::fit(line, layout, font, fragments) {
@@ -67,6 +134,7 @@ pub(crate) struct SavedRun {
     pub(crate) width: f32,
     pub(crate) advance: f32,
     pub(crate) pitch: Option<f32>,
+    pub(crate) spacing: Option<JapaneseSpacing>,
     pub(crate) scale: f32,
     pub(crate) inset: f32,
 }
@@ -134,6 +202,7 @@ impl FullwidthRow {
                     self.gap
                 },
             scale: 1.0,
+            spacing: None,
             pitch: Some(if n > 1.0 {
                 (width - self.cell) / (n - 1.0)
             } else {
@@ -158,6 +227,9 @@ pub(crate) fn advance_em(c: char) -> f32 {
 
 impl SavedRun {
     pub fn positions(self, text: &str, font: f32) -> Vec<f64> {
+        if let Some(spacing) = self.spacing {
+            return spacing.positions(text, font);
+        }
         let mut x = self.inset;
         let mut positions = Vec::with_capacity(text.len() + 1);
         for (i, c) in text.chars().enumerate() {
@@ -207,6 +279,7 @@ fn mixed_row_advances(
             width,
             advance: width,
             pitch: None,
+            spacing: None,
             inset: (width - base) * 0.5,
             scale: 1.0,
         });

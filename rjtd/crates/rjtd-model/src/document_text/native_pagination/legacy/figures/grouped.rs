@@ -103,6 +103,8 @@ impl Placement {
         }
         Some(Shape::Outline(outline::Outline {
             d,
+            stroke: Some("#000000".into()),
+            gradient: None,
             pen,
             fill: filled.then(|| "#000000".into()),
         }))
@@ -168,6 +170,99 @@ impl Segment<'_> {
             .path(c, pen, kind == 6 && style == 8 && units == 1)
     }
 
+    // Walk direct children in stored order. A paint wrapper owns exactly
+    // one polygon. Its fill is BGR, while the child pen is stored as RGB.
+    fn painted_paths(&self, commands: &[ObjectFdmVectorCommandCandidate]) -> Option<Vec<Shape>> {
+        let count = usize::from(read_be16_at(self.bytes, 6)?);
+        let mut offset = 52 + 2 * count;
+        let mut iter = commands.iter();
+        let mut shapes = Vec::new();
+        let mut has_fill = false;
+        for i in 0..count {
+            if usize::from(read_be16_at(self.bytes, 52 + 2 * i)?) != offset {
+                return None;
+            }
+            let parent = iter.next()?;
+            if parent.relative_offset() != offset {
+                return None;
+            }
+            let end = offset.checked_add(parent.record_len())?;
+            let record = self.bytes.get(offset..end)?;
+            if usize::from(read_be16_at(record, 4)?) != record.len() {
+                return None;
+            }
+            let mut gradient_end = None;
+            let (path, fill) = if parent.marker() == &[255, 0, 10, 96] {
+                let child = usize::from(read_be16_at(record, 44)?);
+                if !matches!(child, 46 | 48) || read_be16_at(record, 6)? != 1 {
+                    return None;
+                }
+                let c = iter.next()?;
+                let child_end = child.checked_add(c.record_len())?;
+                if child == 48 {
+                    // The second offset points to a 32-byte shading record.
+                    if record.get(16..20)? != [12, 0, 34, 0] {
+                        return None;
+                    }
+                    if read_be16_at(record, 46)? as usize != child_end
+                        || child_end + 32 != record.len()
+                        || record.get(child_end..child_end + 4)? != [0, 1, 0, 32]
+                    {
+                        return None;
+                    }
+                    gradient_end = Some(fdm_vector_css_color(read_be32_at(record, 40)?)?);
+                } else if child_end != record.len() {
+                    return None;
+                }
+                if c.relative_offset() != offset + child || c.marker() != &[255, 0, 6, 96] {
+                    return None;
+                }
+                (c, Some(fdm_vector_css_color(read_be32_at(record, 36)?)?))
+            } else {
+                (parent, None)
+            };
+            let bytes = self.bytes.get(
+                path.relative_offset()..path.relative_offset().checked_add(path.record_len())?,
+            )?;
+            let points = path.path_points().len();
+            let units = read_be16_at(bytes, 8)?;
+            let rgb = read_be32_at(bytes, 12)?;
+            if !(1..=32).contains(&units)
+                || rgb > 0xffffff
+                || read_be16_at(bytes, 10)? != 0
+                || usize::from(read_be16_at(bytes, 4)?) != bytes.len()
+            {
+                return None;
+            }
+            let len = match (path.marker(), path.style_word()) {
+                ([255, 0, 1, 96], 0) if points == 2 => 32,
+                ([255, 0, 6, 96], 0 | 8 | 128) if points >= 2 => {
+                    18 + 8 * points
+                        + if path.style_word() == 128 {
+                            points.next_multiple_of(2)
+                        } else {
+                            0
+                        }
+                }
+                _ => return None,
+            };
+            if bytes.len() != len {
+                return None;
+            }
+            let pen = millimeters_to_css_px(f32::from(units) / 40.);
+            let Shape::Outline(mut mark) = self.placement.path(path, pen, false)? else {
+                return None;
+            };
+            has_fill |= fill.is_some();
+            mark.fill = fill;
+            mark.gradient = gradient_end.map(Shading::Vertical);
+            mark.stroke = Some(format!("#{rgb:06x}"));
+            shapes.push(Shape::Outline(mark));
+            offset = end;
+        }
+        (has_fill && offset == self.bytes.len() && iter.next().is_none()).then_some(shapes)
+    }
+
     fn compound(&self, kind: u16, offsets: &[u16]) -> Option<()> {
         let b = self.placement.bounds;
         let p = self.bytes;
@@ -208,11 +303,32 @@ pub(super) fn project(
     let bytes = streams.next()?.bytes().get(start..e.next_vector_offset())?;
     if streams.next().is_some()
         || !bytes.starts_with(e.vector_prefix())
-        || read_be16_at(bytes, 0)? != 0x100
+        || read_be16_at(bytes, 0)? != if sheet.middle.is_some() { 0x140 } else { 0x100 }
         || read_be16_at(bytes, 2)? != e.kind() | 0x60
         || usize::from(read_be16_at(bytes, 4)?) != bytes.len()
     {
         return None;
+    }
+    if let Some(mid) = sheet.middle {
+        // The saved FDM origin is local to the face's text area. Check
+        // both axes against the independent line anchor and frame offset.
+        let [x, y, ..] = placement.frame;
+        let top = if a.y >= mid {
+            mid + sheet.gap / 2
+        } else {
+            sheet.top
+        };
+        let local = |v: i32| u32::try_from(v.checked_add(0x4000)?).ok()?.checked_mul(5);
+        let b = placement.bounds;
+        if e.kind() != 0xa00
+            || bytes.len() != 80
+            || local(b.left())?.abs_diff(x.checked_sub(sheet.left)?.checked_mul(2)?) > 1
+            || local(b.right())?.abs_diff(y.checked_sub(top)?.checked_mul(2)?) > 1
+        {
+            return None;
+        }
+        let mark = outline::ellipse(vector, e, placement.frame, bytes)?;
+        return Some(vec![Shape::Outline(mark)]);
     }
     let s = Segment {
         bytes,
@@ -229,6 +345,15 @@ pub(super) fn project(
         (0xa00, 488, 1, 0) => {
             s.compound(e.kind(), &[46])?;
             vec![s.primitive(46, 6, 9, 8, 53)?]
+        }
+        (0xb00, 130, 2, 0x300) => {
+            s.compound(e.kind(), &[56, 88])?;
+            vec![s.primitive(56, 1, 0, 32, 2)?, s.primitive(88, 6, 0, 32, 3)?]
+        }
+        (0xb00, _, 3..=256, 0) => {
+            let header = fdm_vector_segment_header(bytes)?;
+            s.compound(e.kind(), &header.command_offsets)?;
+            s.painted_paths(e.vector_commands())?
         }
         (0xb00, 184, 2, 0) => {
             s.compound(e.kind(), &[56, 88])?;

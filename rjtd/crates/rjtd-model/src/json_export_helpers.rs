@@ -435,9 +435,16 @@ pub(crate) fn primary_document_font_name(font_names: &[String]) -> &str {
 
 #[cfg(feature = "rendering")]
 pub(crate) fn document_font_family_css(document: &Document) -> String {
+    font_family_css_with_preferred(document, Vec::new())
+}
+
+#[cfg(feature = "rendering")]
+pub(crate) fn font_family_css_with_preferred(
+    document: &Document,
+    mut ordered: Vec<String>,
+) -> String {
     let font_names = document_font_names(document);
     let primary = primary_document_font_name(&font_names).to_string();
-    let mut ordered = Vec::new();
     push_font_family_with_aliases(&mut ordered, &primary);
     for name in &font_names {
         push_font_family_with_aliases(&mut ordered, name);
@@ -473,6 +480,20 @@ pub(crate) fn push_font_family_with_aliases(output: &mut Vec<String>, name: &str
 
 #[cfg(feature = "rendering")]
 pub(crate) fn font_family_aliases(name: &str) -> Vec<&'static str> {
+    // The Japanese character-set byte is also present in documents
+    // saved with a Korean system face. Keep these substitutes proportional.
+    if matches!(
+        name,
+        "Malgun Gothic Semilight" | "Malgun Gothic" | "맑은 고딕" | "맑은 고딕 Semilight"
+    ) {
+        return vec![
+            "Malgun Gothic",
+            "Apple SD Gothic Neo",
+            "Noto Sans CJK KR",
+            "Yu Gothic",
+            "Hiragino Sans",
+        ];
+    }
     if name.contains("游明朝") {
         return vec!["YuMincho", "Yu Mincho", "Hiragino Mincho ProN"];
     }

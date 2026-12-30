@@ -66,7 +66,15 @@ pub(super) fn object_stream_candidates_from_cfb(
         if let Some(mut candidate) = classify_object_stream_candidate(path, &stream, budget)? {
             if let Some(Some(frame)) = snapshots.remove(path) {
                 if frame.class_name().is_empty() {
-                    candidate.dib = EmbeddedDib::parse(frame, &stream, budget)?;
+                    if stream.starts_with(b"METAFILE\0") {
+                        #[cfg(feature = "rendering")]
+                        if let Some(m) = EmbeddedMetafile::parse(frame, &stream) {
+                            budget.reserve_image(stream.len())?;
+                            candidate.metafile = Some(Box::new(m));
+                        }
+                    } else {
+                        candidate.dib = EmbeddedDib::parse(frame, &stream, budget)?;
+                    }
                 } else if let Some(snapshot) = &mut candidate.embedded_press_snapshot_candidate
                     && snapshot.complete_vector_records
                     && (snapshot.width(), snapshot.height())
@@ -82,12 +90,28 @@ pub(super) fn object_stream_candidates_from_cfb(
         }
         streams.push((path.to_string(), stream));
     }
+    #[cfg(feature = "bitmap-images")]
+    PicturePreview::attach(&mut candidates, &streams, budget)?;
     attach_object_stream_ownership_references(&mut candidates, &streams);
     attach_object_stream_fdm_index_entries(&mut candidates, &streams, budget)?;
     attach_object_stream_fdm_text_index_entries(&mut candidates, &streams);
     // Preserve the alternate representation under its own storage path.
     // A metafile is not an additional frame or a JSSnapShot32 bitmap.
     for (path, stream) in streams {
+        // The Figure directory addresses a nested layout by its parent
+        // ID. Retain those vector bytes separately from main_data so
+        // checked compound fills can use their own offset table.
+        #[cfg(feature = "rendering")]
+        if path
+            .strip_prefix("/FigureData/layout_data ")
+            .and_then(|s| s.strip_suffix("/FDMVector"))
+            .and_then(|id| id.parse::<u16>().ok())
+            .is_some()
+            && stream.len() <= 2 * 1024 * 1024
+        {
+            raw_streams.push(RawStream::new(path, stream));
+            continue;
+        }
         if path.starts_with("/EmbedItems/Embedding ")
             && path.ends_with("/EmbeddedPressForPOP")
             && stream.starts_with(b"JSGrcTxtAlphaImage\0")

@@ -1,7 +1,7 @@
 mod recorded;
 use super::*;
 use crate::*;
-pub(crate) use recorded::{FrameAnchor, recorded_box_text};
+pub(crate) use recorded::{FrameAnchor, classic_paragraph, recorded_box_text};
 
 pub(crate) fn layout_box_text_projection(
     document: &Document,
@@ -25,7 +25,12 @@ pub(crate) fn layout_box_text_projection(
     {
         return Some(projection);
     }
-    let body_anchor = layout_box_body_anchor(&blocks, &records, layout);
+    let mut classic = recorded::classic_body(document, layout, bytes, &blocks, &records);
+    let body_anchor = classic
+        .as_ref()
+        .and_then(|slots| slots.first())
+        .map(|s| (s.x, s.y, layout.width_px() - 2. * s.x))
+        .or_else(|| layout_box_body_anchor(&blocks, &records, layout));
     let containers = linked_text_frame_container_ids(document);
     let title_frame_shape = document
         .object_frame_records()
@@ -44,6 +49,15 @@ pub(crate) fn layout_box_text_projection(
             let role = layout_box_text_role(block, &fragment.text);
             match role {
                 "body" => {
+                    if classic
+                        .as_ref()
+                        .and_then(|s| s.first())
+                        .is_some_and(|s| s.block_index == block.index)
+                        && let Some(body) = classic.take()
+                    {
+                        slots.extend(body);
+                        continue;
+                    }
                     let Some((record, x, y, width, origin_pt)) =
                         layout_box_record_text_box(block.index, &records, layout)
                     else {
@@ -78,6 +92,8 @@ pub(crate) fn layout_box_text_projection(
                             layout_width_pt: record.width_field,
                             inferred_origin_pt: Some(origin_pt),
                             placement_basis: "layoutBoxRecordFields",
+                            font: None,
+                            spacing: None,
                             frame_source: None,
                         });
                     }
@@ -120,6 +136,8 @@ pub(crate) fn layout_box_text_projection(
                             .get(block.index)
                             .and_then(layout_box_record_origin_pt),
                         placement_basis,
+                        font: None,
+                        spacing: None,
                         frame_source: None,
                     });
                 }
@@ -153,6 +171,8 @@ pub(crate) fn layout_box_text_projection(
                             .get(block.index)
                             .and_then(layout_box_record_origin_pt),
                         placement_basis: "relativeToLayoutBoxBodyAnchor",
+                        font: None,
+                        spacing: None,
                         frame_source: None,
                     });
                 }
@@ -531,7 +551,10 @@ fn frame_linked_layout_box_text_projection(
             layout_width_pt: None,
             inferred_origin_pt: None,
             placement_basis: "frame-mm100-relative-to-text-anchor",
+            font: None,
+            spacing: None,
             frame_source: Some(LayoutBoxFrameSource {
+                underline: false,
                 color: None,
                 advance_mm100: None,
                 frame_id: frame.object_id(),

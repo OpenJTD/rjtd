@@ -568,6 +568,25 @@ fn embeds_svg_chunk_with_preview_safe_page_wrapper_contract() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn pdf_page_patterns_follow_svg_bounds_in_point_space() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs>
+      <radialGradient id="g" cx="100%" cy="100%" r="100%"><stop stop-color="#fa0"/><stop offset="1" stop-color="#fff"/></radialGradient>
+      <linearGradient id="h" gradientUnits="userSpaceOnUse" x1="0" x2="50"><stop stop-color="#ff0"/><stop offset="1" stop-color="#123"/></linearGradient>
+    </defs><rect x="20" y="10" width="80" height="40" fill="url(#g)"/><rect y="50" width="100" height="50" fill="url(#h)"/></svg>"##;
+    let pdf = svgs_to_pdf(&[svg.into()], None).unwrap();
+    assert_eq!(pdf_byte_pattern_count(&pdf, b"/PatternType 2"), 2);
+    assert_eq!(
+        pdf_byte_pattern_count(&pdf, b"/Matrix [60 0 0 -30 15 67.5]"),
+        1
+    );
+    assert_eq!(
+        pdf_byte_pattern_count(&pdf, b"/Matrix [0.75 0 0 -0.75 0 75]"),
+        1
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn direct_pdf_page_preserves_clipped_image_and_its_alpha_mask() {
     // Two pixels, one translucent red and one opaque green.
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="80">

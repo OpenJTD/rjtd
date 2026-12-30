@@ -215,7 +215,8 @@ pub(crate) fn native_control_flow_text_projection(
             let font_size =
                 document_text_font_size(&resolver, &line.source_span, Some(default_font))?;
             let baseline_y =
-                layout.margin_top_px() + line.line_mark_record_index as f32 * pitch + font_size.px;
+                layout.margin_top_px() + line.line_mark_record_index as f32 * pitch + font_size.px
+                    - native_rule_baseline_raise(document, font_size.px);
             (baseline_y <= layout.height_px()).then_some(NativeControlFlowTextSlot {
                 preferred_font: table_run_font(document, &resolver, &line.source_span),
                 text: line.text,
@@ -254,6 +255,29 @@ pub(crate) fn native_rule_flow_text_projection(
     tables: &[NativeControlTableTextProjection],
     interstitial: Option<&NativeControlFlowTextProjection>,
 ) -> Option<NativeControlFlowTextProjection> {
+    rule_text_with_grid(
+        document,
+        layout,
+        page_number,
+        writing_mode,
+        tables,
+        interstitial,
+        None,
+    )
+}
+
+// The paint path can establish a physical cell origin for a complete
+// wrapped track, even if the writer left its automatic alignment unset.
+// Never turn this into an explicit justification or a measured width.
+pub(super) fn rule_text_with_grid(
+    document: &Document,
+    layout: PageLayout,
+    page_number: usize,
+    writing_mode: WritingMode,
+    tables: &[NativeControlTableTextProjection],
+    interstitial: Option<&NativeControlFlowTextProjection>,
+    paint: Option<&NativeRulePaint>,
+) -> Option<NativeControlFlowTextProjection> {
     if writing_mode.is_vertical() || !layout.has_source_margins() {
         return None;
     }
@@ -266,6 +290,7 @@ pub(crate) fn native_rule_flow_text_projection(
     let mut declaration = None;
     let mut slots = Vec::new();
     let mut hard_break_continuations = BTreeMap::new();
+    let mut wrapped = BTreeMap::new();
     for event in flow.events() {
         match event.kind() {
             DocumentTextFlowKind::Record => {
@@ -357,6 +382,30 @@ pub(crate) fn native_rule_flow_text_projection(
                     && hard_break_continuations
                         .get(&track)
                         .is_some_and(|previous| *previous + 1 == interval.record_index);
+                let inherited = words[6] == 0xff
+                    && !inherited_after_break
+                    && (words[7] == 2 || wrapped.contains_key(&track));
+                if inherited {
+                    if !matches!(paint,Some(NativeRulePaint::Projected(rows)) if !rows.is_empty())
+                        || part.break_after
+                        || whitespace_only
+                        || !part.text.is_ascii()
+                        || words[5] > grid_extent
+                        || english_justification.is_none()
+                        || native_rule_baseline_raise(document, font_size.px) == 0.
+                    {
+                        return None;
+                    }
+                    let previous = wrapped.remove(&track);
+                    if previous
+                        .is_some_and(|p: usize| p.checked_add(1) != Some(interval.record_index))
+                    {
+                        return None;
+                    }
+                    if words[7] == 2 {
+                        wrapped.insert(track, interval.record_index);
+                    }
+                }
                 let contextual_spacing = words[6] == 0
                     && words[7] == 2
                     && !part.break_after
@@ -389,7 +438,12 @@ pub(crate) fn native_rule_flow_text_projection(
                     3 if leading == 0 && !text.ends_with(' ') && text.len() > 1 => {
                         Some(f32::from(words[5] - words[4]) * unit_px)
                     }
-                    0x00ff if words[7] == 0 || (words[7] == 2 && inherited_after_break) => None,
+                    0x00ff
+                        if words[7] == 0
+                            || (words[7] == 2 && (inherited_after_break || inherited)) =>
+                    {
+                        None
+                    }
                     _ => return None,
                 };
                 let left = layout.margin_left_px() + f32::from(words[4]) * unit_px;
@@ -419,7 +473,8 @@ pub(crate) fn native_rule_flow_text_projection(
                 } else {
                     None
                 };
-                let baseline_y = top + font_size.px;
+                let baseline_y =
+                    top + font_size.px - native_rule_baseline_raise(document, font_size.px);
                 if !x.is_finite()
                     || !baseline_y.is_finite()
                     || x > layout.width_px()
@@ -438,7 +493,9 @@ pub(crate) fn native_rule_flow_text_projection(
                     text: text.to_string(),
                     x,
                     text_anchor,
-                    alignment_basis: if inherited_after_break {
+                    alignment_basis: if inherited {
+                        "inherited-cell-origin-candidate"
+                    } else if inherited_after_break {
                         "preceding-explicit-break-left-candidate"
                     } else {
                         "raw-span-flag-candidate"
@@ -469,7 +526,7 @@ pub(crate) fn native_rule_flow_text_projection(
             }
         }
     }
-    (!slots.is_empty()).then_some(NativeControlFlowTextProjection {
+    (!slots.is_empty() && wrapped.is_empty()).then_some(NativeControlFlowTextProjection {
         projection_kind: "nativeRuleFlowTextProjection",
         slots,
     })
@@ -910,7 +967,8 @@ fn native_control_table_text_projection(
                 + (padding_width_px - base_padding);
             let (_, top, _) =
                 native_rule_line_placement(document, layout, resolved.interval.record_index)?;
-            let baseline_y = top + font_size.px;
+            let baseline_y =
+                top + font_size.px - native_rule_baseline_raise(document, font_size.px);
             if !x.is_finite()
                 || !baseline_y.is_finite()
                 || x > layout.width_px()
@@ -1620,6 +1678,49 @@ mod tests {
         );
         // Inherited automatic spacing is not the same as explicit left alignment.
         assert!(projection.is_none());
+        let paint = native_rule_paint(&document, layout, Some(1), WritingMode::Horizontal).unwrap();
+        let projected = rule_text_with_grid(
+            &document,
+            layout,
+            1,
+            WritingMode::Horizontal,
+            &[],
+            None,
+            Some(&paint),
+        )
+        .unwrap();
+        let wrapped = projected
+            .slots
+            .iter()
+            .filter(|s| s.alignment_basis == "inherited-cell-origin-candidate")
+            .collect::<Vec<_>>();
+        assert_eq!(wrapped.len(), 6);
+        assert!(wrapped.iter().all(|s| s.raw_span_flags[0] == 0xff
+            && s.word_justification_width_px.is_none()
+            && s.text_length_px.is_none()));
+        assert!(
+            wrapped
+                .windows(2)
+                .all(|v| v[0].line_mark_record_index + 1 == v[1].line_mark_record_index)
+        );
+        assert_eq!(wrapped.last().unwrap().raw_span_flags, [0xff, 0]);
+        assert!(
+            wrapped[1..]
+                .iter()
+                .all(|s| s.x == wrapped[1].x && s.x > layout.margin_left_px())
+        );
+        assert!(
+            rule_text_with_grid(
+                &document,
+                layout,
+                1,
+                WritingMode::Horizontal,
+                &[],
+                None,
+                Some(&NativeRulePaint::Unverified)
+            )
+            .is_none()
+        );
     }
 
     #[test]

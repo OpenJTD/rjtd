@@ -1,5 +1,13 @@
 mod dib;
+#[cfg(feature = "rendering")]
+mod metafile;
+#[cfg(feature = "rendering")]
+pub(crate) use metafile::EmbeddedMetafile;
+#[cfg(feature = "bitmap-images")]
+mod preview;
 pub(crate) use dib::EmbeddedDib;
+#[cfg(feature = "bitmap-images")]
+pub(crate) use preview::PicturePreview;
 #[cfg(feature = "rendering")]
 mod diagnostics;
 #[cfg(feature = "rendering")]
@@ -12,7 +20,7 @@ mod parse;
 #[cfg(feature = "rendering")]
 mod poster;
 #[cfg(feature = "rendering")]
-pub(crate) use poster::poster_projection;
+pub(crate) use poster::{RecordedGradient, poster_projection, recorded_paths};
 #[cfg(feature = "rendering")]
 mod svg;
 mod types;

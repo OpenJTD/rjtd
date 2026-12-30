@@ -3,7 +3,7 @@
 use super::*;
 use rjtd_core::layout_mark::line_mark::{BASE_UNIT, LineMarkDeltas, LineMarkInterval};
 
-// A checkpoint between two ranges, followed by a virtual row and a
+// A checkpoint at or before the end, followed by a virtual row and a
 // reset. Check the actual stream extent before consuming either range.
 pub(super) fn marked_rows(
     line: &[u8],
@@ -21,20 +21,36 @@ pub(super) fn marked_rows(
         return None;
     };
     if split == 0
-        || split >= n
+        || split > n
         || text.unit_start() != BASE_UNIT
         || line.len() != header + (n + 2) * 4
         || read_be32_at(line, header - 12)? as usize != n + 2
         || read_be32_at(line, header - 4)? as usize != n + 1
         || array.record(n)? != (1, 3)
         || reset >= 0
-        || usize::from(reset.unsigned_abs())
-            != text.unit_end().checked_sub(BASE_UNIT)?.checked_add(2)?
     {
         return None;
     }
     let rows: Vec<_> = array.intervals().take(n).collect();
-    (rows.len() == n && rows.last()?.unit_end == text.unit_end()).then_some((rows, split))
+    if rows.len() != n || rows.last()?.unit_end != text.unit_end() {
+        return None;
+    }
+    let extent = text.unit_end().checked_sub(BASE_UNIT)?.checked_add(2)?;
+    if extent != usize::from(reset.unsigned_abs()) {
+        // A one-page section can exclude a leading empty paragraph from
+        // the reset. Do not relax paired checkpoints or skip visible text.
+        if header != 18
+            || split != n
+            || !section_table::leading_blank(
+                flow,
+                &rows,
+                extent.checked_sub(usize::from(reset.unsigned_abs()))?,
+            )
+        {
+            return None;
+        }
+    }
+    Some((rows, split))
 }
 
 pub(super) fn project(

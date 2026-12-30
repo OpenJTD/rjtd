@@ -1,6 +1,8 @@
 //! Bind checked FDM geometry to its recorded paragraph or text frame. Figure
 //! slots are local to one storage, while frame IDs are document-wide.
 use super::*;
+mod gradient;
+use gradient::Shading;
 mod grouped;
 mod outline;
 
@@ -12,6 +14,7 @@ pub(super) struct Figure {
     slot: usize,
     stream: usize,
     grouped: bool,
+    background: bool,
     shape: Shape,
 }
 
@@ -127,9 +130,26 @@ pub(super) fn collect(
         .map(|(_, v)| v.fdm_index_entry_candidates())
         .filter(|e| e.first().is_some_and(|x| x.group_slot().is_some()));
     let mut result = PageFigures::new();
-    for (f, row) in frames.into_iter().zip(rows) {
+    let mut budget = 200_000;
+    let mut bindings = frames.into_iter().zip(rows).collect::<Vec<_>>();
+    // For one flat page the storage slots give the illustration order.
+    // The physical frame sequence can put an opaque backdrop after its
+    // foreground. Do not compare slots from different storages.
+    if main_groups.is_none() && flat_serials && rows.iter().all(|r| r[6..12] == [0, 0, 0, 0, 0, 1])
+    {
+        bindings.sort_by_key(|(_, r)| u16::from_be_bytes([r[12], r[13]]));
+    }
+    for (f, row) in bindings {
         let id = f.object_id();
-        if row[..6] != [6, 1, 0, 12, 0, 0] || read_be16_at(row, 14)? != 0x100 {
+        // Figure 0100 occurs with both Frame word 7 values in the same
+        // page group. A value of 1 there does not imply Figure 0101.
+        let flags = read_be16_at(row, 14)?;
+        if row[..6] != [6, 1, 0, 12, 0, 0]
+            || !matches!(
+                (flags, read_be16_at(f.raw_bytes(), 14)?),
+                (0x100, 0 | 1) | (0x101, 1)
+            )
+        {
             return None;
         }
         let group = read_be16_at(row, 10)?;
@@ -159,14 +179,23 @@ pub(super) fn collect(
         let entries = v.fdm_index_entry_candidates();
         let grouped = entries.first()?.group_slot().is_some();
         let index = if grouped {
-            if owner.is_some() || usize::from(group) != a.page {
+            // A stacked sheet stores the face number in Figure, while
+            // both sets of anchors are on the same physical page.
+            let face = sheet
+                .middle
+                .map_or(a.page, |mid| 1 + usize::from(a.y >= mid));
+            if owner.is_some() || usize::from(group) != face {
                 return None;
             }
             entries
                 .binary_search_by_key(&Some((group, local)), |e| e.group_slot())
                 .ok()?
         } else {
-            if group != 1 || !flat_serials || frame_at(doc, id)?.row_index() != f.row_index() {
+            if sheet.middle.is_some()
+                || group != 1
+                || !flat_serials
+                || frame_at(doc, id)?.row_index() != f.row_index()
+            {
                 return None;
             }
             slot
@@ -180,6 +209,9 @@ pub(super) fn collect(
             return None;
         }
         if grouped {
+            if (flags == 0x101) != sheet.middle.is_some() {
+                return None;
+            }
             let Some(shapes) = grouped::project(doc, sheet, f, a, v, entry) else {
                 continue;
             };
@@ -191,6 +223,7 @@ pub(super) fn collect(
                     slot,
                     stream,
                     grouped,
+                    background: false,
                     shape,
                 }));
             continue;
@@ -199,7 +232,10 @@ pub(super) fn collect(
             let b = entry.bbox();
             check_extent(b.left(), b.top(), u32::from(f.width()))?;
             check_extent(b.right(), b.bottom(), u32::from(f.height()))?;
-            if owner.is_none() || !matches!(entry.kind(), 0xa00 | 0xb00) {
+            if !matches!(
+                (owner, entry.kind()),
+                (Some(_), 0xa00 | 0xb00) | (None, 0xb00)
+            ) {
                 continue;
             }
         }
@@ -212,24 +248,53 @@ pub(super) fn collect(
         {
             return None;
         }
-        let shape = if entry.kind() == 0x100 {
-            Shape::Line(
-                points(v, entry, sheet.frame_bounds(f, a)?)?,
-                hundredth_millimeters_to_css_px(20),
-            )
-        } else {
-            let Some(mark) = outline::project(v, entry, sheet.frame_bounds(f, a)?) else {
-                continue;
-            };
-            Shape::Outline(mark)
+        let bounds = sheet.frame_bounds(f, a)?;
+        let page = result.entry(a.page).or_default();
+        let mut add = |shape, background| {
+            page.push(Figure {
+                id,
+                slot,
+                stream,
+                grouped,
+                background,
+                shape,
+            })
         };
-        result.entry(a.page).or_default().push(Figure {
-            id,
-            slot,
-            stream,
-            grouped,
-            shape,
-        });
+        if entry.kind() == 0x100 {
+            add(
+                Shape::Line(
+                    points(v, entry, bounds)?,
+                    hundredth_millimeters_to_css_px(20),
+                ),
+                false,
+            );
+        } else if owner.is_some()
+            && let Some(mark) = outline::project(v, entry, bounds)
+        {
+            add(Shape::Outline(mark), false);
+        } else if entry.kind() == 0xb00
+            && let Some(paths) = recorded_paths(doc, entry, bounds, flags, &mut budget)
+        {
+            // On a flat bijective frame directory, the first serial
+            // precedes both the box fills and the embedded pictures.
+            let background = owner.is_none() && f.object_type() == 1;
+            for paint in paths {
+                let path = paint.path;
+                let (stroke, pen) = path
+                    .stroke
+                    .map_or((None, 0.), |(c, w)| (Some(format!("#{c:06x}")), w));
+                add(
+                    Shape::Outline(outline::Outline {
+                        d: path.d,
+                        fill: path.fill.map(|c| format!("#{c:06x}")),
+                        stroke,
+                        pen,
+                        gradient: paint.gradient.map(Shading::Positioned),
+                    }),
+                    background,
+                );
+            }
+        }
     }
     if let Some(entries) = main_groups
         && entries.len() != seen.iter().filter(|(owner, _, _)| owner.is_none()).count()
@@ -251,26 +316,51 @@ impl DocumentCore {
             .as_ref()
             .is_some_and(|l| l.figures.values().flatten().any(|f| f.grouped))
     }
-    pub(crate) fn push_recorded_figures_svg(&self, out: &mut String, page: usize) {
-        for line in self.figures_on(page) {
+    pub(crate) fn push_recorded_figures_svg(
+        &self,
+        out: &mut String,
+        page: usize,
+        background: bool,
+    ) {
+        for (order, line) in self
+            .figures_on(page)
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.background == background)
+        {
             let reference = !line.grouped;
             let ([x1, y1, x2, y2], pen) = match &line.shape {
                 Shape::Line(p, pen) => (*p, *pen),
                 Shape::Outline(mark) => {
-                    out.push_str(&format!(r##"<path class="rjtd-recorded-outline" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="{reference}" d="{}" fill="{}" stroke="#000000" stroke-width="{:.3}"/>"##,line.id,line.stream,line.slot,mark.d,mark.fill.as_deref().unwrap_or("none"),mark.pen));
+                    let mut fill = mark.fill.as_deref().unwrap_or("none").to_owned();
+                    if let Some(shading) = &mark.gradient {
+                        let id = format!("fdm-{page}-{order}");
+                        shading.push_svg(out, &id, &fill);
+                        fill = format!("url(#{id})");
+                    }
+                    out.push_str(&format!(r##"<path class="rjtd-recorded-outline" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="{reference}" d="{}" fill="{}" stroke="{}" stroke-width="{:.3}"/>"##,line.id,line.stream,line.slot,mark.d,fill,mark.stroke.as_deref().unwrap_or("none"),mark.pen));
                     continue;
                 }
             };
             out.push_str(&format!(r##"<line class="rjtd-recorded-connector" data-frame-id="{}" data-vector-index="{}" data-slot="{}" data-decoded="false" data-reference-backed="{reference}" x1="{x1:.3}" y1="{y1:.3}" x2="{x2:.3}" y2="{y2:.3}" stroke="#000000" stroke-width="{pen:.3}"/>"##,line.id,line.stream,line.slot));
         }
     }
-    pub(crate) fn push_recorded_figures_layer(&self, layers: &mut PageLayerOutput, page: usize) {
-        for line in self.figures_on(page) {
+    pub(crate) fn push_recorded_figures_layer(
+        &self,
+        layers: &mut PageLayerOutput,
+        page: usize,
+        background: bool,
+    ) {
+        for line in self
+            .figures_on(page)
+            .iter()
+            .filter(|f| f.background == background)
+        {
             let reference = !line.grouped;
             let ([x1, y1, x2, y2], pen) = match &line.shape {
                 Shape::Line(p, pen) => (*p, *pen),
                 Shape::Outline(mark) => {
-                    layers.push(|out|out.push_str(&format!(r##"{{"type":"path","projectionKind":"recordedFrameOutline","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":{reference},"d":{},"fillColor":{},"strokeColor":"#000000","strokeWidth":{:.3}}}"##,line.id,line.stream,line.slot,json_string(&mark.d),mark.fill.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.pen)));
+                    layers.push(|out|out.push_str(&format!(r##"{{"type":"path","projectionKind":"recordedFrameOutline","source":"Frame+Figure+FDMIndex+FDMVector","frameId":{},"objectCandidateIndex":{},"slot":{},"decoded":false,"geometryDecoded":false,"placementProven":false,"referenceBacked":{reference},"d":{},"fillColor":{}{},"strokeColor":{},"strokeWidth":{:.3}}}"##,line.id,line.stream,line.slot,json_string(&mark.d),mark.fill.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.gradient.as_ref().map(Shading::json).unwrap_or_default(),mark.stroke.as_deref().map(json_string).unwrap_or_else(||"null".into()),mark.pen)));
                     continue;
                 }
             };

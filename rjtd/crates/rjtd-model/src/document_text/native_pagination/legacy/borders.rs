@@ -41,21 +41,26 @@ impl DocumentCore {
             Rules::Sheets(sheet) => sheet,
             Rules::Reports(rows) => return rows.segments(page, &resolver),
         };
-        let flow = self.document.document_text_flow()?;
-        let mut segments = Vec::new();
-        let start = rules.rows.partition_point(|row| row.page < page);
-        let mut vertical = Vec::new();
-        for row in rules.rows[start..]
-            .iter()
-            .take_while(|row| row.page == page)
-        {
-            rules.append(row, flow, &resolver, &mut segments, &mut vertical)?;
-        }
-        (vertical.is_empty() && !segments.is_empty()).then_some(segments)
+        rules.segments(page, self.document.document_text_flow()?, &resolver)
     }
 }
 
 impl SheetRules {
+    pub(super) fn segments(
+        &self,
+        page: usize,
+        flow: &DocumentTextFlow,
+        resolver: &DocumentTextStyleResolver,
+    ) -> Option<Vec<NativeRuleBorderSegment>> {
+        let mut segments = Vec::new();
+        let start = self.rows.partition_point(|row| row.page < page);
+        let mut vertical = Vec::new();
+        for row in self.rows[start..].iter().take_while(|row| row.page == page) {
+            self.append(row, flow, resolver, &mut segments, &mut vertical)?;
+        }
+        (vertical.is_empty() && !segments.is_empty()).then_some(segments)
+    }
+
     fn append(
         &self,
         row: &RuleRow,
@@ -65,7 +70,14 @@ impl SheetRules {
         vertical: &mut Vec<u32>,
     ) -> Option<()> {
         let record = flow.record_at(row.start)?;
-        let [extent, 0, inset, pairs @ ..] = record.table_row_header_fields(0)? else {
+        let prefix = if self.profile == RecordedRuleProfile::Tracked
+            && record.raw_words().get(4..7) == Some(&[0x24, 1, 1])
+        {
+            3
+        } else {
+            0
+        };
+        let [extent, 0, inset, pairs @ ..] = record.table_row_header_fields(prefix)? else {
             return None;
         };
         let cells = flow
@@ -80,7 +92,9 @@ impl SheetRules {
         };
         let indexed = matches!(
             self.profile,
-            RecordedRuleProfile::Indexed | RecordedRuleProfile::Paired
+            RecordedRuleProfile::Indexed
+                | RecordedRuleProfile::Paired
+                | RecordedRuleProfile::Tracked
         );
         let top = row.top.checked_sub(self.gap / 2)?;
         let pitch = u32::from(row.height) + self.gap;
@@ -95,7 +109,7 @@ impl SheetRules {
             cells,
             self.profile,
             |i, state, at, end| {
-                let source = row.start + 9 + i * 2;
+                let source = row.start + prefix + 9 + i * 2;
                 if indexed {
                     if state & 1 != 0 {
                         up.push(at);
@@ -173,7 +187,7 @@ pub(super) fn walk(
 ) -> Option<()> {
     let indexed = matches!(
         profile,
-        RecordedRuleProfile::Indexed | RecordedRuleProfile::Paired
+        RecordedRuleProfile::Indexed | RecordedRuleProfile::Paired | RecordedRuleProfile::Tracked
     );
     let mut cells = cells.peekable();
     // On the paired 0902 sheets each rule-only row still has a single
@@ -208,6 +222,8 @@ pub(super) fn walk(
             (false, 0x21 | 0x22) if report && count == 0 => 2,
             (false, 0x13 | 0x1b | 0x23 | 0x2b) if count == 0 => state >> 4,
             (true, 0x11..=0x13 | 0x15 | 0x16 | 0x115 | 0x116 | 0x214) if count == 0 => 1,
+            // The joining rule has both vertical legs and one right step.
+            (true, 0x17) if profile == RecordedRuleProfile::Tracked && count == 0 => 1,
             (true, 0x14) => 1,
             _ => return None,
         };

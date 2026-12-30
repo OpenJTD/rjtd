@@ -81,9 +81,14 @@ pub(super) fn style_records(
 }
 
 pub(super) fn style_fonts(doc: &Document) -> Option<BTreeMap<u16, u16>> {
-    let summary = indexed_styles(doc)?;
+    fonts_from_styles(&indexed_styles(doc)?)
+}
+
+pub(super) fn fonts_from_styles(
+    summary: &BTreeMap<u16, rjtd_core::style_stream::StyleStreamRecordSummary>,
+) -> Option<BTreeMap<u16, u16>> {
     let mut fonts = BTreeMap::new();
-    for (number, record) in summary {
+    for (&number, record) in summary {
         for sub in record.subrecords().iter().filter(|s| s.code() == 0x5004) {
             if let [0, 0, 0x41 | 0x47 | 0x5f, 0, 0, hi, lo, ..] = sub.payload() {
                 let font = u16::from_be_bytes([*hi, *lo]);
@@ -125,7 +130,7 @@ pub(super) fn absolute_lines(
         let mut font = sheet.font;
         let mut ruled = false;
         for event in flow.events_overlapping(row.unit_start..row.unit_end) {
-            if event.record_class() == Some(0x10) {
+            if event.record_class() == Some(0x10) && !event.empty_row_header() {
                 let raw = event.verified_row_words()?;
                 match raw.get(4..raw.len().checked_sub(6)?)? {
                     [0x20, 4, 8, a, 8, b, 0x26, 5, _, _, _, _, _]
@@ -133,7 +138,9 @@ pub(super) fn absolute_lines(
                     {
                         pitch = Some(u32::from(*a))
                     }
-                    [0x24, 1, 0..=2] | [0x26, 5, _, _, _, _, _] => {}
+                    [0x24, 1, 0..=2]
+                    | [0x26, 5, _, _, _, _, _]
+                    | [0x24, 1, 0..=2, 0x26, 5, 0, _, _, _, _] => {}
                     _ if event.table_row_header_fields(0).is_some() => ruled = true,
                     _ => return None,
                 }
@@ -146,7 +153,9 @@ pub(super) fn absolute_lines(
             }
         }
         if (i == 0 && font != first_font)
-            || (ruled && (font != sheet.font || pitch.is_some()))
+            // A taller ruled cell is safe here only on an explicit grid.
+            // Its maximum em must still reproduce the page endpoint.
+            || (ruled && (pitch.is_some() || (font != sheet.font && sheet.view_grid.is_none())))
             || total.checked_add(u32::from(font))? > sheet.body_height
         {
             return None;

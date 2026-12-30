@@ -55,6 +55,7 @@ fn sheet(doc: &Document) -> Option<Sheet> {
     Some(Sheet {
         paper_width: size.0,
         layout,
+        middle: None,
         columns: 1,
         left,
         top,

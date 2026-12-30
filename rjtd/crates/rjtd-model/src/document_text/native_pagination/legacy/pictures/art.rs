@@ -241,9 +241,27 @@ impl Path<'_> {
         let fill = match &self.paint.fill {
             Fill::Solid(c) | Fill::SourceColor(c) => color(*c),
             Fill::Linear { stops, .. } => {
-                let Some([x1, y1, x2, y2]) = self.axis else {
+                let Some([mut x1, mut y1, x2, y2]) = self.axis else {
                     return;
                 };
+                // PDF axial shadings pad the stops. Spell out the first
+                // reflected interval when a two-color axis starts inside
+                // the picture. SVG reflection of this longer ramp remains
+                // identical, and the layer tree retains the original axis.
+                let [x, y, w, h] = self.p.bbox.map(hundredth_millimeters_to_css_px);
+                let (dx, dy) = (x2 - x1, y2 - y1);
+                let near_x = if dx < 0. { x + w } else { x };
+                let near_y = if dy < 0. { y + h } else { y };
+                let reflected;
+                let mut stops = stops.as_slice();
+                if let &[(0, a), (100, b)] = stops
+                    && (near_x - x1) * dx + (near_y - y1) * dy < 0.
+                {
+                    x1 -= dx;
+                    y1 -= dy;
+                    reflected = [(0, b), (50, a), (100, b)];
+                    stops = &reflected;
+                }
                 let id = format!("rjtd-art-{}-{}", self.p.frame, self.index);
                 svg.push_str(&format!(r#"<defs><linearGradient id="{id}" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="{x1:.3}" y1="{y1:.3}" x2="{x2:.3}" y2="{y2:.3}">"#));
                 for &(offset, c) in stops {
@@ -351,6 +369,7 @@ pub(super) fn decoration(
     let px = hundredth_millimeters_to_css_px;
     if fill {
         result.push(FrameRectangle {
+            effect: FrameEffect::Solid,
             id,
             bounds: [x, y, w, h].map(px),
             color: color(bg),
@@ -360,6 +379,7 @@ pub(super) fn decoration(
     }
     let half = px(stroke) * 0.5;
     result.push(FrameRectangle {
+        effect: FrameEffect::Solid,
         id,
         bounds: [px(x) + half, px(y) + half, px(w - stroke), px(h - stroke)],
         color: color(outline),
