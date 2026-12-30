@@ -172,6 +172,23 @@ fn a_declared_page_must_cover_used_rows_but_can_omit_unused_capacity() {
 }
 
 #[test]
+fn a_final_terminator_can_occupy_its_own_continuation_row() {
+    let words = [0x3042; 80];
+    for bytes in [named(&words), indexed(&words, 40)] {
+        let make = |flags| with_marks(&bytes, 80, &[(40, 3), (40, 0), (1, flags)], 40, |_, _| {});
+        let doc = make(0);
+        let rows = doc.source_line_range_candidates().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].paragraph_index(), None);
+        let core = DocumentCore::from_document(doc);
+        let lines = core.page_text_lines(0).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|line| line.text() == "あ".repeat(40)));
+        assert!(plan(&make(1)).is_none());
+    }
+}
+
+#[test]
 fn invalid_marks_report_the_same_reason_in_both_storage_forms() {
     let words: Vec<_> = "𠮷abc".encode_utf16().collect();
     for bytes in [named(&words), indexed(&words, 3)] {
@@ -390,4 +407,69 @@ fn source_inspection_preserves_named_terminators_and_skips_index_padding() {
         assert_eq!(ranges[0].char_range(), (0, 2));
         assert_eq!(ranges[1].char_range(), (2, 4));
     }
+}
+
+#[test]
+fn saved_rows_keep_a_ruby_group_across_ordered_part_boundaries() {
+    let mut words = vec![0x3042; 40];
+    let ruby = group(3, 0x82, "かんじ");
+    words.extend(&ruby);
+    words.extend([0x3044; 4]);
+    let rows = [(40, 3), (ruby.len() as u16 + 5, 0x1000)];
+    for seam in [10, 15, 18, 20, ruby.len() - 6] {
+        let bytes = indexed(&words, 40 + seam);
+        let doc = with_marks(&bytes, 46, &rows, 40, |_, _| {});
+        let ranges = doc.source_line_range_candidates().unwrap();
+        assert_eq!(ranges[1].char_range(), (40, 46));
+        assert_eq!(ranges[1].source_unit_range().0, 50);
+        assert!(ranges[1].source_unit_range().1 > 138);
+        let core = DocumentCore::from_document(doc);
+        let lines = core.page_text_lines(0).unwrap();
+        assert_eq!(lines[1].text(), "漢字いいいい");
+        assert_eq!(lines[1].native_line_mark_index, Some(1));
+        let broken = with_marks(&bytes, 46, &rows, 40, |line, _| {
+            line[19] += 1;
+            line[23] -= 1;
+        });
+        assert!(plan(&broken).is_none());
+    }
+}
+
+#[test]
+fn a_split_scalar_can_cross_a_part_but_not_a_saved_line() {
+    let words: Vec<_> = "あ𠮷いい".encode_utf16().collect();
+    let bytes = indexed(&words, 2);
+    let doc = with_marks(&bytes, 5, &[(3, 3), (3, 0)], 40, |_, _| {});
+    let ranges = doc.source_line_range_candidates().unwrap();
+    assert_eq!(ranges[0].char_range(), (0, 2));
+    assert_eq!(ranges[0].source_unit_range(), (10, 139));
+    assert_eq!(
+        DocumentCore::from_document(doc).page_text_lines(0).unwrap()[0].text(),
+        "あ𠮷"
+    );
+    let broken = with_marks(&bytes, 5, &[(2, 3), (4, 0)], 40, |_, _| {});
+    assert!(plan(&broken).is_none());
+}
+
+#[test]
+fn interior_header_value_requires_matching_page_and_line_evidence() {
+    let words = [0x3042; 6];
+    let rows = [(2, 3), (2, 0), (3, 1)];
+    for bytes in [named(&words), indexed(&words, 3)] {
+        for value in [0, 1, 2, 3, 5] {
+            let doc = with_marks(&bytes, 6, &rows, 2, |line, _| line[13] = value);
+            assert_eq!(plan(&doc).is_some(), value == 2 && bytes != named(&words));
+        }
+    }
+    let bytes = indexed(&words, 3);
+    let bad = with_marks(&bytes, 6, &rows, 2, |line, page| {
+        line[13] = 2;
+        page[12 + 84 + 11] = 1;
+    });
+    assert!(bad.source_line_range_candidates().is_none());
+    let bad = with_marks(&bytes, 6, &rows, 2, |line, _| {
+        line[13] = 2;
+        line[29] = 0;
+    });
+    assert!(bad.source_line_range_candidates().is_none());
 }

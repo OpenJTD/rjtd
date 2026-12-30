@@ -62,6 +62,17 @@ still fail the command.
   mismatched reading group. `page-flag` indicates a disagreement between
   a row and a saved page start.
 
+For horizontal 0915 text, `rows` excludes a final continuation record
+that holds only the implicit terminator. An explicit trailing paragraph
+break can still produce a blank line. In ordered QLST parts with default
+styles, a storage boundary can fall inside a UTF-16 character or ruby
+group. A saved line break inside either still fails validation.
+
+The field at byte offset 10 in `/LineMark` remains undecoded. For indexed
+text, the planner also accepts an interior row index there when its
+page-start flag and the adjacent `/PageMark` ranges agree. The counts at
+offsets 6 and 14 and the terminal record must still pass their checks.
+
 The command checks admission to the saved-line planner. For example, a
 `missing-line-mark` result can still produce horizontal reflow. In
 `page-layer-tree`, `sourceLineBasis` distinguishes

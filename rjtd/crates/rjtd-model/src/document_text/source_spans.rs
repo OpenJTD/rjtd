@@ -453,10 +453,14 @@ pub(crate) struct FramedRuby<'a> {
 }
 
 impl FramedRuby<'_> {
-    pub(crate) fn binds(&self, ruby: &RubyAnnotation) -> bool {
+    pub(crate) fn matches_text(&self, ruby: &RubyAnnotation) -> bool {
         ruby.base_text() == self.base.text()
             && ruby.annotation_text() == self.reading.text()
             && Some(ruby.annotation_selector()) == self.reading.selector()
+    }
+
+    pub(crate) fn binds(&self, ruby: &RubyAnnotation) -> bool {
+        self.matches_text(ruby)
             && ruby.base_source_span().map(TextSourceSpan::unit_start)
                 == Some(self.base.unit_start() + 1)
     }
