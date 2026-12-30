@@ -109,7 +109,9 @@ impl SavedRowMetrics {
         let runs = if let Some(grid) = FullwidthRow::fit(line, layout, font, fragments) {
             fragments.iter().map(|f| grid.run(f)).collect()
         } else {
-            mixed_row_advances(document, fragments, resolver, layout, measured)
+            fixed_style_row(document, fragments, resolver, layout).unwrap_or_else(|| {
+                mixed_row_advances(document, fragments, resolver, layout, measured)
+            })
         };
         // Both grid and mixed reference rows have baselines about 7/8 em
         // below the top. This estimate changes neither row height nor pitch.
@@ -244,6 +246,83 @@ impl SavedRun {
     }
 }
 
+// In short mixed-style ASCII lines a single trailing word separator
+// occupies about one third of the current em. Keep this estimate separate
+// from literal cell padding, full-width grids and justified text.
+fn fixed_word(text: &str, em: f32) -> Option<SavedRun> {
+    let word = text.strip_suffix(' ').unwrap_or(text);
+    if word.is_empty() || !word.bytes().all(|c| c.is_ascii_graphic()) {
+        return None;
+    }
+    let pitch = em * 0.5;
+    let width = word.len() as f32 * pitch
+        + if word.len() != text.len() {
+            em / 3.
+        } else {
+            0.
+        };
+    Some(SavedRun {
+        width,
+        advance: width,
+        pitch: Some(pitch),
+        spacing: None,
+        scale: 1.,
+        inset: 0.,
+    })
+}
+
+fn fixed_style_row(
+    document: &Document,
+    fragments: &[PageLayerTextFragment],
+    resolver: Option<&rjtd_core::document_text::DocumentTextStyleResolver>,
+    layout: PageLayout,
+) -> Option<Vec<SavedRun>> {
+    use rjtd_core::document_text::DocumentTextStyleTypedValue::U8;
+    let resolver = resolver?;
+    if fragments.len() < 2
+        || !document.table_candidates().is_empty()
+        || resolver.truncated()
+        || !resolver.diagnostics().is_empty()
+    {
+        return None;
+    }
+    let default = document_default_font_size_px(document);
+    let mut runs = Vec::with_capacity(fragments.len());
+    let mut total = 0.;
+    for f in fragments {
+        if f.ruby_annotation.is_some() {
+            return None;
+        }
+        let span = f.source_span.as_ref()?;
+        let style = document_text_character_style(document, resolver, span);
+        if document
+            .source_font(style.font.as_ref()?.0)?
+            .japanese_face()?
+            != JapaneseFace::Gothic
+        {
+            return None;
+        }
+        for key in [4, 5] {
+            match (
+                style.script,
+                resolver.uniform_optional_value_in_range(
+                    span.unit_start(),
+                    span.unit_end(),
+                    key,
+                )?,
+            ) {
+                (None, None | Some(U8(0 | 100))) | (Some(_), Some(U8(50))) => (),
+                _ => return None,
+            }
+        }
+        let em = document_text_font_size(resolver, span, default)?.px * style.font_scale();
+        let run = fixed_word(&f.text, em)?;
+        total += run.advance;
+        runs.push(run);
+    }
+    (total <= layout.body_width_px()).then_some(runs)
+}
+
 fn mixed_row_advances(
     document: &Document,
     fragments: &[PageLayerTextFragment],
@@ -294,4 +373,14 @@ fn mixed_row_advances(
         }
     }
     runs
+}
+
+#[test]
+fn fixed_word_has_a_narrow_separator_but_never_collapses_padding() {
+    let run = fixed_word("ABC ", 12.).unwrap();
+    assert_eq!(run.positions("ABC ", 12.), [0., 6., 12., 18., 22.]);
+    assert_eq!(fixed_word("ABC ", 6.).unwrap().advance, 11.);
+    for text in ["   ", " A", "A  ", "X Y", "あ"] {
+        assert!(fixed_word(text, 12.).is_none());
+    }
 }

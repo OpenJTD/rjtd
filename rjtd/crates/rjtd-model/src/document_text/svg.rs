@@ -61,6 +61,15 @@ pub(crate) fn render_text_page_svg(
     core.push_recorded_pictures_svg(&mut svg, page_number);
     core.push_recorded_figures_svg(&mut svg, page_number, false);
     if let Some(segments) = &table_projection.borders {
+        if core.recorded_layout.is_some()
+            && let Some(cells) = core.recorded_table_cells(page_number - 1)
+            && let Some(styles) =
+                crate::document_text_text_style::document_text_style_resolver(document)
+        {
+            for shade in cells.iter().filter_map(|cell| cell.screen(&styles)) {
+                shade.push_svg(&mut svg, page_number);
+            }
+        }
         push_native_rule_borders_svg(&mut svg, segments);
     }
     if native_image.is_none() && native_figures.is_none() && native_equation.is_none() {
@@ -334,9 +343,17 @@ pub(crate) fn render_text_page_svg(
                     .as_ref()
                     .zip(paint_span.as_ref())
                     .map(|(resolver, span)| {
-                        line.paint_character_style(document, resolver, span, &fragment.text)
+                        line.paint_character_style(
+                            document,
+                            resolver,
+                            span,
+                            &fragment.text,
+                            &table_projection,
+                            unscaled_font_size,
+                        )
                     })
                     .unwrap_or_default();
+                character_style.apply_row_metrics(metrics.runs.get(i).copied(), unscaled_font_size);
                 character_style.source_unit_start = fragment
                     .source_span
                     .as_ref()
@@ -355,7 +372,6 @@ pub(crate) fn render_text_page_svg(
                 // The PDF pass measures glyphs in the text node's local
                 // coordinates, before its enclosing scale. Fit those glyphs
                 // into the grid rather than moving the following run.
-                character_style.saved_run = metrics.runs.get(i).copied();
                 let (width, scale) = if let Some(run) = character_style.saved_run {
                     (run.width, 1.0)
                 } else if let Some(slot) = line.recorded_slot.filter(|s| s.has_grid_advance()) {
@@ -681,7 +697,12 @@ pub(crate) fn push_svg_text_run(
     }
     // Explicit origins prevent a backend's pair kerning from shifting
     // later cells away from the same positions returned by the layer API.
-    let origins = if let Some(spacing) = character_style.and_then(|s| s.saved_run?.spacing) {
+    let origins = if let Some(width) = character_style.and_then(|s| s.table_advance) {
+        style_attrs.push_str(&format!(
+            r#" textLength="{width:.3}" lengthAdjust="spacingAndGlyphs""#
+        ));
+        format!("{x:.3}")
+    } else if let Some(spacing) = character_style.and_then(|s| s.saved_run?.spacing) {
         style_attrs.push_str(r#" data-spacing-candidate="true" data-geometry-decoded="false""#);
         spacing.origins(text, x, font_size)
     } else if let Some(pitch) = character_style.and_then(|s| s.saved_run?.pitch) {
@@ -692,6 +713,8 @@ pub(crate) fn push_svg_text_run(
             .map(|(i, _)| format!("{:.3}", x + i as f32 * pitch))
             .collect::<Vec<_>>()
             .join(" ")
+    } else if let Some(style) = character_style.filter(|s| s.table_indent > 0) {
+        crate::document_text_text_style::indent_origins(x, font_size, style.table_indent)
     } else {
         format!("{x:.1}")
     };

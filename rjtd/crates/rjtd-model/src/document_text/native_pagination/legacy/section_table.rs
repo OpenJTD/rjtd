@@ -1,5 +1,5 @@
 //! Named horizontal body with one applied page style, an optional page
-//! break and a trailing borderless grid. The terminating section row and
+//! break and a trailing grid. The terminating section row and
 //! the virtual line are not text. Never use the summary count to paginate.
 use super::*;
 mod single;
@@ -256,6 +256,7 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
     let mut pages = vec![Vec::new(), Vec::new()];
     let mut grid = None;
     let mut data_rows = 0;
+    let mut cells = Some(SectionCells::default());
     for (page, range) in [(0, 1..split - 1), (1, split..rows.len() - 1)] {
         for (local, row) in rows[range].iter().enumerate() {
             if row.flag_word != if page == 1 && local == 0 { 3 } else { 2 } {
@@ -302,7 +303,10 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
                 slot.kind = SlotKind::SectionRow;
                 place(out, &mut runs, event, slot)
             })?;
-            data_rows += usize::from(!lead);
+            if !lead {
+                cells = cells.and_then(|c| c.row(&sheet, rest, extent, y, sheet.pitch));
+                data_rows += 1;
+            }
         }
     }
     if runs.next().is_some() || data_rows == 0 || pages.iter().any(Vec::is_empty) {
@@ -312,8 +316,89 @@ pub(super) fn project(doc: &Document) -> Option<RecordedPages> {
         boxes: None,
         pictures: RecordedPictures::default(),
         figures: Default::default(),
-        rules: None,
+        rules: cells.and_then(|c| c.finish(1)),
         layout: sheet.layout,
         pages,
     })
+}
+
+// A section grid has no painted rules. Its validated 0030 openings
+// exclude one grid unit on each side. Use the center of those gutters,
+// including for empty cells, without turning them into visible strokes.
+#[derive(Default)]
+struct SectionCells {
+    cells: Vec<RecordedTableCell>,
+    rows: usize,
+    spans: Vec<(u16, u16)>,
+    strokes: Vec<borders::RuleRow>,
+}
+
+impl SectionCells {
+    fn row(
+        mut self,
+        sheet: &Sheet,
+        rest: &[DocumentTextFlowEvent],
+        extent: u16,
+        y: u32,
+        pitch: u32,
+    ) -> Option<Self> {
+        let first = self.cells.len();
+        let mut col = 0;
+        let mut next = 2;
+        let mut events = rest.iter().peekable();
+        while let Some(header) = events.next() {
+            let [28, 48, 12, 0, a, b, kind, 0, 12, 0, 48, 31] = header.raw_words() else {
+                return None;
+            };
+            if *kind == 255 {
+                return (col > 0
+                    && col == self.spans.len()
+                    && *a == next
+                    && *b == extent
+                    && events.len() == 1
+                    && events.next()?.code() == Some(14))
+                .then(|| {
+                    self.rows += 1;
+                    self
+                });
+            }
+            if *a != next || a >= b || *kind != 0 {
+                return None;
+            }
+            if first == 0 {
+                self.spans.push((*a, *b));
+            } else if self.spans.get(col) != Some(&(*a, *b)) {
+                return None;
+            }
+            next = b.checked_add(2)?;
+            let slot = sheet.slot(0, y, extent, a.checked_sub(1)?, b.checked_add(1)?)?;
+            let text = if events.peek()?.kind() == DocumentTextFlowKind::Text {
+                events.next()?.text()
+            } else {
+                ""
+            };
+            self.cells.push(RecordedTableCell {
+                table_index: 0,
+                row_index: self.rows,
+                column_index: col,
+                bounds: [slot.x, slot.top, slot.width, pitch].map(hundredth_millimeters_to_css_px),
+                header_units: vec![header.unit_start()],
+                text: text.to_owned(),
+            });
+            col += 1;
+        }
+        None
+    }
+
+    fn finish(self, page: usize) -> Option<borders::Rules> {
+        (self.rows > 0).then_some(borders::Rules::Section {
+            page,
+            cells: self.cells,
+            strokes: (self.strokes.len() == self.rows + 1).then_some(borders::SheetRules {
+                rows: self.strokes,
+                profile: borders::RecordedRuleProfile::Section,
+                gap: 0,
+            }),
+        })
+    }
 }

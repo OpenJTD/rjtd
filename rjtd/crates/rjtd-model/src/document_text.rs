@@ -66,6 +66,8 @@ pub(crate) use svg::*;
 pub use types::*;
 
 pub use native_pagination::DocumentSourceLineRangeCandidate;
+#[cfg(feature = "rendering")]
+pub use native_pagination::RecordedTableCell;
 pub use native_running::DocumentRunningTextSourceCandidate;
 pub use native_sections::DocumentSectionSourceCandidate;
 

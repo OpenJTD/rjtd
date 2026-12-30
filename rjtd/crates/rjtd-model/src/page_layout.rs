@@ -773,6 +773,17 @@ pub(super) fn page_layer_projection_json(
         form_projection.as_ref(),
         shanai_lan_text_projection.as_ref(),
     );
+    if let Some(cells) = core.projected_table_cells(page_num as usize, Some(&table_projection)) {
+        let styles = core.recorded_layout.as_ref().and_then(|_| {
+            crate::document_text_text_style::document_text_style_resolver(&core.document)
+        });
+        for cell in cells {
+            if let Some(shade) = styles.as_ref().and_then(|s| cell.screen(s)) {
+                layers.push(|out| shade.push_layer(out));
+            }
+            layers.push(|out| cell.push_layer(out));
+        }
+    }
     if let Some(segments) = &table_projection.borders {
         for segment in segments {
             layers.push(|output| output.push_str(&native_rule_border_layer_json(segment)));
@@ -1141,9 +1152,17 @@ pub(super) fn page_layer_projection_json(
                     .as_ref()
                     .zip(paint_span.as_ref())
                     .map(|(resolver, span)| {
-                        line.paint_character_style(&core.document, resolver, span, &fragment.text)
+                        line.paint_character_style(
+                            &core.document,
+                            resolver,
+                            span,
+                            &fragment.text,
+                            &table_projection,
+                            unscaled_font_size,
+                        )
                     })
                     .unwrap_or_default();
+                character_style.apply_row_metrics(metrics.runs.get(i).copied(), unscaled_font_size);
                 if core.writing_mode.is_vertical() {
                     character_style.script = None;
                     character_style.script_basis = None;
@@ -1159,7 +1178,6 @@ pub(super) fn page_layer_projection_json(
                 let font_scale = f64::from(
                     font_size.map_or(APP_FONT_SIZE_PX, |size| size.px) / APP_FONT_SIZE_PX,
                 );
-                character_style.saved_run = metrics.runs.get(i).copied();
                 let styled_baseline = baseline + f64::from(line_font_size - APP_FONT_SIZE_PX);
                 let native_body_top = line
                     .native_line_top(&core.document, layout, page_num as usize + 1)

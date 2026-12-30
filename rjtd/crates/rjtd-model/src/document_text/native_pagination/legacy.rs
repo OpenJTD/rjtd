@@ -1,6 +1,8 @@
 //! Project physical source lines only when their text and page ranges agree.
 //! These older layout profiles do not establish decoded geometry.
 mod borders;
+mod cells;
+pub use cells::RecordedTableCell;
 mod columns;
 pub(crate) use columns::RecordedColumn;
 mod figures;

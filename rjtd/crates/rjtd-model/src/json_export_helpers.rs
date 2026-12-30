@@ -479,13 +479,18 @@ pub(crate) fn push_font_family_with_aliases(output: &mut Vec<String>, name: &str
 }
 
 #[cfg(feature = "rendering")]
+pub(crate) fn is_malgun_face(name: &str) -> bool {
+    matches!(
+        name,
+        "Malgun Gothic Semilight" | "Malgun Gothic" | "맑은 고딕" | "맑은 고딕 Semilight"
+    )
+}
+
+#[cfg(feature = "rendering")]
 pub(crate) fn font_family_aliases(name: &str) -> Vec<&'static str> {
     // The Japanese character-set byte is also present in documents
     // saved with a Korean system face. Keep these substitutes proportional.
-    if matches!(
-        name,
-        "Malgun Gothic Semilight" | "Malgun Gothic" | "맑은 고딕" | "맑은 고딕 Semilight"
-    ) {
+    if is_malgun_face(name) {
         return vec![
             "Malgun Gothic",
             "Apple SD Gothic Neo",

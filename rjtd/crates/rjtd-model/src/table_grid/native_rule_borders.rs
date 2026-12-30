@@ -48,10 +48,61 @@ pub(crate) fn native_rule_grid_admitted(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> bool {
-    matches!(
-        native_rule_paint(document, layout, None, writing_mode),
-        Some(NativeRulePaint::Projected(_))
-    )
+    match native_rule_paint(document, layout, None, writing_mode) {
+        Some(NativeRulePaint::Projected(_)) => true,
+        Some(NativeRulePaint::Unverified) => {
+            empty_grid_placement(document, layout, writing_mode).is_some()
+        }
+        None => false,
+    }
+}
+
+// An unrecognized paint preset must not collapse an empty grid and
+// move the following paragraphs up. Require independent row and cell
+// evidence before admitting line positions. This never admits paint.
+fn empty_grid_placement(
+    document: &Document,
+    layout: PageLayout,
+    writing_mode: WritingMode,
+) -> Option<()> {
+    let tables = document.editable_table_sources()?;
+    let [table] = tables.as_slice() else {
+        return None;
+    };
+    let bands = native_rule_bands(document, layout, writing_mode)?;
+    empty_bands(table, &bands)
+}
+
+fn empty_bands(table: &JtdTableSource, bands: &[NativeRuleBand]) -> Option<()> {
+    let (last, body) = bands.split_last()?;
+    let (pairs, tail) = body.as_chunks::<2>();
+    if !tail.is_empty()
+        || pairs.len() != table.rows.len()
+        || pairs.is_empty()
+        || table.units.start != bands.first()?.range.start
+        || table.footer != last.range.start
+        || table.units.end != last.range.end
+    {
+        return None;
+    }
+    for (row, [boundary, data]) in table.rows.iter().zip(pairs) {
+        if row.boundary != boundary.range.start
+            || row.data != data.range.start
+            || !row.extra_lines.is_empty()
+            || row.cells.is_empty()
+            || row.cells.len() + 1 != data.xs.len()
+            || row.cells.iter().any(|c| {
+                !data.range.contains(&c.units.start)
+                    || !c.units.is_empty()
+                    || !c.continuations.is_empty()
+                    || c.spec.rows != 1
+                    || c.spec.columns != 1
+            })
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 pub(crate) fn native_rule_paint(
@@ -59,6 +110,35 @@ pub(crate) fn native_rule_paint(
     layout: PageLayout,
     page_number: Option<usize>,
     writing_mode: WritingMode,
+) -> Option<NativeRulePaint> {
+    native_rule_plan(document, layout, page_number, writing_mode, None)
+}
+
+// Structural row evidence survives unsupported paint presets. Collect only
+// after validating the same strip extents, line intervals and page placement.
+pub(crate) struct NativeRuleBand {
+    pub range: std::ops::Range<usize>,
+    pub offset: usize,
+    pub y: f32,
+    pub xs: Vec<f32>,
+}
+
+pub(crate) fn native_rule_bands(
+    document: &Document,
+    layout: PageLayout,
+    writing_mode: WritingMode,
+) -> Option<Vec<NativeRuleBand>> {
+    let mut bands = Vec::new();
+    native_rule_plan(document, layout, Some(1), writing_mode, Some(&mut bands))?;
+    Some(bands)
+}
+
+fn native_rule_plan(
+    document: &Document,
+    layout: PageLayout,
+    page_number: Option<usize>,
+    writing_mode: WritingMode,
+    mut bands: Option<&mut Vec<NativeRuleBand>>,
 ) -> Option<NativeRulePaint> {
     if writing_mode.is_vertical() || !layout.has_source_margins() {
         return None;
@@ -207,9 +287,22 @@ pub(crate) fn native_rule_paint(
         if y - pitch / 2.0 < 0.0 || y + pitch / 2.0 > layout.height_px() {
             return None;
         }
+        let x_at = |center: u32| layout.margin_left_px() + center as f32 * unit_px;
+        if let Some(out) = bands.as_mut() {
+            if page_number != Some(page) {
+                return None;
+            }
+            out.push(NativeRuleBand {
+                range: interval.unit_start..interval.unit_end,
+                offset,
+                y,
+                xs: centers.iter().copied().map(x_at).collect(),
+            });
+            continue;
+        }
         for (column, state) in pattern.into_iter().enumerate() {
             let source_unit = row.unit_start() + 9 + offset + column * 4;
-            let x = layout.margin_left_px() + centers[column] as f32 * unit_px;
+            let x = x_at(centers[column]);
             for (bit, direction, points) in [
                 (
                     1,
@@ -287,6 +380,7 @@ pub(super) fn native_rule_border_segment(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordedRuleProfile {
+    Section,
     Compact,
     Landscape,
     Form,
@@ -350,6 +444,7 @@ fn border_segment(
         // Retain unresolved report styles in the layer tree, without
         // synthesizing a solid stroke or discarding unrelated sides.
         (Some(RecordedRuleProfile::Report), Some(7 | 15)) => (0.0, false),
+        (Some(RecordedRuleProfile::Section), None | Some(0)) => (0.8, false),
         // Approximate legacy strokes from the local print profiles.
         // Unknown presets leave the entire legacy grid unpainted.
         (Some(RecordedRuleProfile::Compact), Some(0 | 0xffff)) => (0.32, false),
@@ -457,6 +552,42 @@ pub(crate) fn native_rule_border_layer_json(segment: &NativeRuleBorderSegment) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpainted_grid_reserves_space_only_for_matching_empty_cells() {
+        let bands = [10, 20, 30].map(|start| NativeRuleBand {
+            range: start..start + 10,
+            offset: 0,
+            y: start as f32,
+            xs: vec![1., 10.],
+        });
+        let mut table = JtdTableSource {
+            units: 10..40,
+            footer: 30,
+            trailing_break: false,
+            rows: vec![JtdTableRowSource {
+                boundary: 10,
+                data: 20,
+                format: Default::default(),
+                geometry: 0,
+                extra_lines: vec![],
+                cells: vec![JtdTableCellSource {
+                    units: 25..25,
+                    continuations: vec![],
+                    spec: Default::default(),
+                }],
+            }],
+        };
+        assert!(empty_bands(&table, &bands).is_some());
+        assert!(empty_bands(&table, &bands[..2]).is_none());
+        table.rows[0].cells[0].units = 25..26;
+        assert!(empty_bands(&table, &bands).is_none());
+        table.rows[0].cells[0].units = 35..35;
+        assert!(empty_bands(&table, &bands).is_none());
+        table.rows[0].cells[0].units = 25..25;
+        table.rows[0].cells[0].spec.rows = 2;
+        assert!(empty_bands(&table, &bands).is_none());
+    }
 
     #[test]
     #[ignore = "requires private native column-count pairs"]

@@ -333,8 +333,11 @@ pub(in crate::document_text::layout_box) fn classic_body(
     }
     let mut units = bytes
         .get(block.payload_start..block.payload_end)?
-        .chunks_exact(2)
-        .map(|v| u16::from_be_bytes([v[0], v[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes);
     if !fragment
         .text
         .encode_utf16()

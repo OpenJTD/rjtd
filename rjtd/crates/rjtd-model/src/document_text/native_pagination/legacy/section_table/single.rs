@@ -64,6 +64,7 @@ impl Rhythm {
         let mut runs = runs.iter();
         let mut page = Vec::new();
         let mut grid = None;
+        let mut cells = Some(SectionCells::default());
         let mut y = 0;
         for row in rows {
             if row.flag_word != 2 {
@@ -71,6 +72,7 @@ impl Rhythm {
             }
             let (header, rest) = events(flow, *row)?.split_first()?;
             let info = Properties::read(header, grid)?;
+            let data_grid = grid;
             let mut font = None;
             let start = page.len();
             let mut emit = |event: &DocumentTextFlowEvent, slot| {
@@ -110,6 +112,24 @@ impl Rhythm {
             } else {
                 return None;
             };
+            if let (Some(fields), Some(c)) = (info.fields, cells.as_mut())
+                && let Ok(height) = u16::try_from(step)
+                && header.table_row_header_fields(if data_grid.is_some() { 5 } else { 15 })
+                    == Some(fields)
+            {
+                c.strokes.push(borders::RuleRow {
+                    page: 1,
+                    start: row.unit_start,
+                    end: row.unit_end,
+                    left: sheet.left,
+                    width: sheet.body_width,
+                    top: sheet.top.checked_add(y)?,
+                    height,
+                });
+            }
+            if let Some(extent) = data_grid {
+                cells = cells.and_then(|c| c.row(sheet, rest, extent, y, step));
+            }
             y = y.checked_add(step)?;
             if y > sheet.body_height {
                 return None;
@@ -127,7 +147,7 @@ impl Rhythm {
             boxes: None,
             pictures: RecordedPictures::default(),
             figures: Default::default(),
-            rules: None,
+            rules: cells.and_then(|c| c.finish(0)),
             layout: sheet.layout,
             pages: vec![page],
         })
