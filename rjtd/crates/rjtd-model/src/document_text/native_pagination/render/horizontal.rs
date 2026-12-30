@@ -48,6 +48,11 @@ pub(super) fn plan(
                 cursor.pitch = u32::from(pitch);
             }
         }
+        // Only a terminator-only continuation can be unbound without
+        // starting a paragraph. It consumes a saved record, not a line.
+        if row.flags == 0 && source.paragraph.is_none() {
+            continue;
+        }
         let (height, uniform_size) =
             row_style(flow, doc, bytes, &resolver, font, source, &mut styles)
                 .map_err(|e| e.at(source.record))?;

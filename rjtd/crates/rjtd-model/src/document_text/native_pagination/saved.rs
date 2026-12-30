@@ -8,6 +8,8 @@ use rjtd_core::layout_mark::line_mark::{
     BASE_UNIT, LineMarkDeltas, LineMarkInterval, terminal_reset,
 };
 
+mod joined;
+
 pub(super) struct SavedRow {
     pub source: NativeSourceLineRange,
     #[cfg(feature = "rendering")]
@@ -63,20 +65,33 @@ pub(super) fn is_body(doc: &Document, flow: &DocumentTextFlow) -> bool {
 
 pub(super) fn rows(doc: &Document, flow: &DocumentTextFlow) -> Checked<Vec<SavedRow>> {
     let named = flow.source_span().unit_start() == BASE_UNIT;
-    let (spans, groups) = body_groups(doc, flow, false)?;
+    let (spans, groups) = match body_groups(doc, flow, false) {
+        Err(error) if !named && error.reason == "unsupported-frame" => {
+            return joined::rows(doc).ok_or(error);
+        }
+        result => result?,
+    };
     let runs = source_runs(doc, !groups.is_empty()).ok_or(reject("source-binding"))?;
     let visible = checked_visible_units(flow, &runs).ok_or(reject("visible-text"))?;
     let line = raw_stream_bytes(doc, "/LineMark").ok_or(reject("missing-line-mark"))?;
-    let mut intervals = saved_rows(line, &spans, visible, named)?;
+    let mut intervals = saved_rows(doc, line, &spans, visible, named)?;
     physical_rows(&mut intervals, &spans).ok_or(reject("physical-boundary"))?;
-    verify_row_boundaries(doc, flow, &intervals, &groups)?;
+    verify_row_boundaries(doc, flow, &intervals, &groups, |g, r| g.binds(r))?;
+    bind_rows(doc, &runs, &intervals)
+}
 
+fn bind_rows(
+    doc: &Document,
+    runs: &[NativeSourceTextRun<'_>],
+    intervals: &[LineMarkInterval],
+) -> Checked<Vec<SavedRow>> {
     let mut offsets = sequential_offsets();
     let mut paragraph_count = 0;
-    let mut rows = Vec::with_capacity(intervals.len());
+    let row_count = intervals.len();
+    let mut rows = Vec::with_capacity(row_count);
     for row in intervals {
         let (paragraph, chars) =
-            source_char_range_by(row.unit_start..row.unit_end, &runs, &mut offsets)
+            source_char_range_by(row.unit_start..row.unit_end, runs, &mut offsets)
                 .ok_or(reject("character-boundary").at(row.record_index))?;
         let starts = row.flag_word & 2 != 0;
         // A blank slot contains one LF or, at the end of the body, only
@@ -88,8 +103,12 @@ pub(super) fn rows(doc: &Document, flow: &DocumentTextFlow) -> Checked<Vec<Saved
                 .then_some(paragraph_count)
         });
         paragraph_count += usize::from(starts && paragraph.is_some());
-        if starts != (chars.start == 0)
-            || (paragraph.is_none() && !blank)
+        // A full final line can leave only the implicit terminator in a
+        // continuation row. Keep its record for PageMark without binding text.
+        let terminator_only =
+            row.record_index + 1 == row_count && row.flag_word == 0 && row.delta() == 0;
+        if (!terminator_only && starts != (chars.start == 0))
+            || (paragraph.is_none() && !blank && !terminator_only)
             || paragraph.is_some_and(|index| index + 1 != paragraph_count)
         {
             return Err(reject("paragraph-binding").at(row.record_index));
@@ -112,7 +131,33 @@ pub(super) fn rows(doc: &Document, flow: &DocumentTextFlow) -> Checked<Vec<Saved
     Ok(rows)
 }
 
+// Offset 10 is not a proven count. For an indexed body, admit an interior
+// value only when both streams independently mark the same page boundary.
+// Row coverage, reset and the two actual counts remain mandatory.
+fn corroborated_boundary(
+    doc: &Document,
+    deltas: LineMarkDeltas<'_>,
+    count: usize,
+    index: usize,
+) -> bool {
+    let [mark] = doc.page_marks() else {
+        return false;
+    };
+    index > 0
+        && index < count
+        && mark.family() == "fixed84"
+        && deltas
+            .record(index)
+            .is_some_and(|(_, flags)| flags & 1 != 0)
+        && mark.entries().windows(2).enumerate().any(|(i, pair)| {
+            i < mark.header_last_index() as usize
+                && pair[0].line_end() == Some(index as u32 - 1)
+                && pair[1].line_start() == Some(index as u32)
+        })
+}
+
 fn saved_rows(
+    doc: &Document,
     line: &[u8],
     spans: &[DocumentTextSourceSpan],
     visible_units: usize,
@@ -126,7 +171,10 @@ fn saved_rows(
     if !line.starts_with(&[9, 0x15, 0, 0, 0, 1])
         || count == 0
         || read_be32_at(line, 6) != Some(count as u32 + 1)
-        || read_be32_at(line, 10) != Some(count as u32 + 1)
+        || !read_be32_at(line, 10).is_some_and(|value| {
+            value == count as u32 + 1
+                || (!named && corroborated_boundary(doc, deltas, count, value as usize))
+        })
         || read_be32_at(line, 14) != Some(count as u32)
     {
         return Err(reject("line-counts"));
@@ -240,6 +288,7 @@ fn verify_row_boundaries(
     flow: &DocumentTextFlow,
     rows: &[LineMarkInterval],
     mut groups: &[FramedRuby<'_>],
+    bound: impl Fn(&FramedRuby<'_>, &RubyAnnotation) -> bool,
 ) -> Checked<()> {
     let breaks = flow
         .events()
@@ -275,10 +324,11 @@ fn verify_row_boundaries(
             return Err(reject("line-flags").at(row.record_index));
         }
         for group in &groups[..count] {
-            let invalid = || reject("ruby-binding").at(row.record_index);
-            let r = ruby.next().ok_or_else(invalid)?;
-            if row.unit_start > group.start || row.unit_end < group.end || !group.binds(r) {
-                return Err(invalid());
+            if row.unit_start > group.start
+                || row.unit_end < group.end
+                || !ruby.next().is_some_and(|r| bound(group, r))
+            {
+                return Err(reject("ruby-binding").at(row.record_index));
             }
         }
         groups = &groups[count..];
