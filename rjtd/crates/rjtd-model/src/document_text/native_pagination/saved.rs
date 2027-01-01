@@ -341,7 +341,7 @@ fn verify_row_boundaries(
 
 // Rows and physical runs are ordered. Advance through each run once even
 // when a single run spans many pages. An offset inside a pair is invalid.
-fn sequential_offsets<'a>() -> impl FnMut(&'a str, usize) -> Option<usize> {
+pub(super) fn sequential_offsets<'a>() -> impl FnMut(&'a str, usize) -> Option<usize> {
     let mut remaining = "".chars();
     let (mut units, mut chars) = (0, 0);
     move |text, target| {

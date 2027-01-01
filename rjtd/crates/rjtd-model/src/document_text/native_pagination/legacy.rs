@@ -449,25 +449,12 @@ impl Sheet {
         {
             return None;
         }
-        let edges = match mask {
-            0xf8 | 0x78 | 0xd8 => page_margins_mm100_at(margins, 2)?,
-            // Top and bottom with equal left/right insets.
-            0xb8 => [
-                read_be16_at(margins, 6)?,
-                read_be16_at(margins, 6)?,
-                read_be16_at(margins, 2)?,
-                read_be16_at(margins, 4)?,
-            ],
-            _ => return None,
-        };
+        let edges = super::profile::legacy_edges(margins)?;
         let [left, right, top, bottom] = edges.map(u32::from);
         let mut layout = page_layout_from_size_mm100((width, height));
         layout.source_margins = Some(edges.map(|v| hundredth_millimeters_to_css_px(u32::from(v))));
         let font = doc.default_font_size_mm100_candidate()?;
-        let pitch = u32::from(font) + u32::from(read_be16_at(mark, 40)?);
-        if read_be16_at(mark, 50)? != font || u32::from(read_be16_at(mark, 54)?) != pitch {
-            return None;
-        }
+        let pitch = super::profile::checked_pitch(mark.get(12..)?, font)?;
         // In the fixed-width 0082 profile the half-width count
         // independently predicts the 008f grid in quarter-width units.
         let view_grid = match document_view_style_payload(doc, 0x100b) {

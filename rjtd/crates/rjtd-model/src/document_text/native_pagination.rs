@@ -1,4 +1,14 @@
 #[cfg(feature = "rendering")]
+mod fallback;
+#[cfg(feature = "rendering")]
+pub(crate) use fallback::{FallbackPlan, GridRow};
+#[cfg(feature = "rendering")]
+mod boundaries;
+#[cfg(feature = "rendering")]
+mod profile;
+#[cfg(feature = "rendering")]
+pub(crate) use profile::body_view;
+#[cfg(feature = "rendering")]
 mod legacy;
 #[cfg(feature = "rendering")]
 pub use legacy::RecordedTableCell;

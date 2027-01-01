@@ -15,7 +15,7 @@ fn blank_paragraphs_require_bounding_literal_text() {
         let lines = core.page_text_lines(0).unwrap();
         assert_eq!(
             lines.iter().map(PageTextLine::text).collect::<Vec<_>>(),
-            ["A", "", "", "B"]
+            ["A", "", "B"]
         );
     }
     assert_eq!(parse("A\n\n\nB").plain_text(), "A\n\n\nB\n");
@@ -24,6 +24,102 @@ fn blank_paragraphs_require_bounding_literal_text() {
     builder.push_text_run("A\n", None);
     builder.push_text_run("\nB", None);
     assert_eq!(builder.finish().0.len(), 2);
+}
+
+fn paragraph_break_fixture(left: &str, header: &[u16], right: &str) -> Document {
+    let mut units = left.encode_utf16().collect::<Vec<_>>();
+    units.extend(header);
+    units.extend(right.encode_utf16());
+    let mut bytes = vec![0; 32];
+    bytes[..8].copy_from_slice(b"SsmgV.01");
+    bytes[20..28].copy_from_slice(b"TextV.01");
+    bytes[28..32].copy_from_slice(&(units.len() as u32).to_be_bytes());
+    for unit in units {
+        bytes.extend(unit.to_be_bytes());
+    }
+    parse_document(&cfb_with_streams(&[("/DocumentText", &bytes)])).unwrap()
+}
+
+#[test]
+fn paragraph_spacing_preserves_bounded_breaks_on_either_side() {
+    let spacing = [
+        28, 16, 18, 0, 0x22, 2, 0x8000, 100, 0x23, 2, 0x8000, 0, 65535, 0, 18, 0, 16, 31,
+    ];
+    let bare = [28, 16, 10, 0, 65535, 0, 10, 0, 16, 31];
+    let mut repeated = bare.to_vec();
+    repeated.push(10);
+    repeated.extend(bare);
+    assert_eq!(
+        paragraph_break_fixture("A\n", &repeated, "\nB").plain_text(),
+        "A\n\n\nB\n"
+    );
+    let mut table = spacing.to_vec();
+    table.push(14);
+    assert_eq!(
+        paragraph_break_fixture("A\n", &table, "\nB").plain_text(),
+        "A\nB\n"
+    );
+    for (left, right, expected) in [
+        ("A\n", "B", "A\nB\n"),
+        ("A\n", "\nB", "A\n\nB\n"),
+        ("A\n\n", "\nB", "A\n\n\nB\n"),
+        ("A\r\n\r\n", "B", "A\n\nB\n"),
+        ("A", "\nB", "A\nB\n"),
+        ("A\n", "\n", "A\n"),
+    ] {
+        let doc = paragraph_break_fixture(left, &spacing, right);
+        assert_eq!(doc.plain_text(), expected);
+        assert_eq!(doc.text_control_boundaries().len(), 1);
+        if right.ends_with('B') {
+            let Block::Paragraph(last) = doc.blocks().last().unwrap() else {
+                panic!()
+            };
+            let Inline::Text(run) = &last.inlines()[0] else {
+                panic!()
+            };
+            assert_eq!(
+                run.source_span().unwrap().unit_start(),
+                16 + left.len() + spacing.len() + right.len() - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn structural_and_unverified_headers_do_not_create_blank_paragraphs() {
+    for header in [
+        [28, 16, 14, 0, 0x8f, 2, 0, 0, 65535, 0, 14, 0, 16, 31],
+        [28, 16, 14, 0, 0x22, 3, 0x8000, 100, 65535, 0, 14, 0, 16, 31],
+        [
+            28, 16, 14, 0, 0x22, 2, 0x8000, 5001, 65535, 0, 14, 0, 16, 31,
+        ],
+        [28, 0, 14, 0, 0x30, 65535, 0x507, 0x12, 0, 0, 14, 0, 0, 31],
+    ] {
+        assert_eq!(
+            paragraph_break_fixture("A\n", &header, "\nB").plain_text(),
+            "A\nB\n"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "rendering")]
+fn fallback_counts_only_real_paragraph_rows_in_preflight_and_output() {
+    let layout = PageLayout::default();
+    let mode = WritingMode::Horizontal;
+    let doc = Document::from_plain_text("A\nB\n\nC\n\n\nD");
+    let pages = paginate_document_text(&doc, layout, mode);
+    assert_eq!(
+        pages[0].iter().map(PageTextLine::text).collect::<Vec<_>>(),
+        ["A", "B", "", "C", "", "", "D"]
+    );
+    let doc = Document::from_plain_text(&"A\n".repeat(136));
+    let shape = page_output_shape(&doc, layout, mode).unwrap();
+    let pages = paginate_document_text(&doc, layout, mode);
+    assert_eq!(shape.lines, 136);
+    assert_eq!(shape.pages, 136usize.div_ceil(layout.lines_per_page(mode)));
+    assert_eq!(pages.len(), shape.pages);
+    assert_eq!(pages.iter().flatten().count(), shape.lines);
 }
 
 #[test]
@@ -1931,4 +2027,177 @@ pub(super) fn assert_ruby_inline(inline: &Inline, expected_base: &str, expected_
 #[cfg(feature = "rendering")]
 pub(super) fn cfb_with_document_text(payload: Vec<u8>) -> Vec<u8> {
     cfb_with_streams(&[("/DocumentText", &payload)])
+}
+
+#[cfg(feature = "rendering")]
+mod fallback_pages {
+    use super::*;
+
+    fn marked(text: &str, split: u16) -> Document {
+        marked_pages(text, &[split])
+    }
+
+    fn marked_pages(text: &str, splits: &[u16]) -> Document {
+        let mut doc = paragraph_break_fixture(text, &[], "");
+        let count = splits.len() as u32 + 1;
+        let words = |xs: &[u32]| xs.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>();
+        let mut line = 0x0909u16.to_be_bytes().to_vec();
+        line.extend(words(&[1, count + 1, count + 1, count]));
+        let mut page = words(&[count, 16, count - 1]);
+        let mut paper = words(&[count, 12, count - 1]);
+        let end = text.encode_utf16().count() as u16 + 1;
+        let mut prev = 0;
+        for (i, cut) in splits.iter().copied().chain([end]).enumerate() {
+            line.extend((cut - prev).to_be_bytes());
+            line.extend(3u16.to_be_bytes());
+            prev = cut;
+            let i = i as u32;
+            page.extend(words(&[i, 0x10000, i, i]));
+            paper.extend(words(&[i, 0x10010]));
+        }
+        line.extend(0u16.wrapping_sub(end + 1).to_be_bytes());
+        line.extend(2u16.to_be_bytes());
+        for (name, bytes) in [
+            ("/LineMark", line),
+            ("/PageMark", page),
+            ("/PaperMark", paper),
+        ] {
+            doc.push_raw_stream(RawStream::new(name, bytes));
+        }
+        doc
+    }
+
+    #[test]
+    fn recorded_rows_keep_hard_page_cuts_and_return_to_measured_wrap() {
+        let para = Paragraph::from_text("ABCDEFXYZ");
+        let rows = [
+            GridRow {
+                start: 0,
+                end: 3,
+                top: 0,
+            },
+            GridRow {
+                start: 3,
+                end: 6,
+                top: 600,
+            },
+        ];
+        let breaks = |cuts: &[usize]| {
+            LineWrap::grid(2)
+                .grid_chars(&para, cuts, &rows)
+                .enumerate()
+                .filter_map(|(i, (_, start))| start.then_some(i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(breaks(&[6]), vec![3, 8]);
+        assert_eq!(breaks(&[3, 6]), vec![8]);
+    }
+
+    #[test]
+    fn natural_overflow_consumes_only_the_redundant_soft_cut() {
+        let mode = WritingMode::Horizontal;
+        let layout = PageLayout::default();
+        let capacity = layout.lines_per_page(mode);
+        let mut text = "A\n".repeat(capacity + 1);
+        let first = text.len() as u16;
+        text.push_str("B\nC");
+        let doc = marked_pages(&text, &[first, first + 2]);
+        let cuts = plan(&doc).0;
+        assert_eq!(cuts, BTreeMap::from([(capacity + 1, vec![1])]));
+        let pages = paginate_document_text(&doc, layout, mode);
+        assert_eq!(pages.len(), 3);
+        assert_eq!(pages[0].len(), capacity);
+        assert_eq!(
+            pages[1].iter().map(PageTextLine::text).collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        assert_eq!(pages[2][0].text(), "C");
+        let shape = page_output_shape(&doc, layout, mode).unwrap();
+        assert_eq!((shape.pages, shape.lines), (3, capacity + 3));
+        assert!(plan(&marked(&text, first)).0.is_empty());
+    }
+
+    fn plan(doc: &Document) -> (BTreeMap<usize, Vec<usize>>, bool) {
+        let plan = FallbackPlan::resolve(doc, PageLayout::default(), WritingMode::Horizontal);
+        (plan.cuts, plan.blank_tail)
+    }
+
+    #[test]
+    fn fallback_page_starts_are_bound_to_text_and_both_mark_streams() {
+        let doc = marked("A\nB", 2);
+        let layout = PageLayout::default();
+        let mode = WritingMode::Horizontal;
+        assert_eq!(plan(&doc).0.get(&0), Some(&vec![1]));
+        let pages = paginate_document_text(&doc, layout, mode);
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0][0].text(), "A");
+        assert_eq!(pages[1][0].text(), "B");
+        let shape = page_output_shape(&doc, layout, mode).unwrap();
+        assert_eq!((shape.pages, shape.lines), (2, 2));
+        assert!(
+            FallbackPlan::resolve(&doc, layout, WritingMode::VerticalRl)
+                .cuts
+                .is_empty()
+        );
+        for (stream, byte) in [
+            ("/LineMark", 9),
+            ("/LineMark", 25),
+            ("/PageMark", 27),
+            ("/PageMark", 39),
+            ("/PaperMark", 23),
+        ] {
+            let mut bad = doc.clone();
+            let entry = bad
+                .raw_streams
+                .iter_mut()
+                .find(|s| s.name() == stream)
+                .unwrap();
+            let mut bytes = entry.bytes().to_vec();
+            bytes[byte] ^= 1;
+            *entry = RawStream::new(stream, bytes);
+            assert!(plan(&bad).0.is_empty(), "{stream} {byte}");
+        }
+        let mut edited = doc;
+        let Block::Paragraph(p) = &mut edited.blocks[0] else {
+            unreachable!()
+        };
+        p.set_text("Z");
+        assert!(plan(&edited).0.is_empty());
+    }
+
+    #[test]
+    fn fallback_rejects_half_surrogates_terminal_only_pages_and_overflow() {
+        assert!(plan(&marked("A😀B", 2)).0.is_empty());
+        assert_eq!(plan(&marked("A😀B", 3)).0.get(&0), Some(&vec![2]));
+        assert!(plan(&marked("A\n", 2)).0.is_empty());
+        assert!(plan(&marked("A  ", 1)).0.is_empty());
+        let mut padding = marked("A\n  ", 2);
+        padding.metadata.saved_logical_pages = Some(2);
+        assert!(plan(&padding).0.is_empty());
+        let mut lines = marked("A\n  \n  ", 2);
+        lines.metadata.saved_logical_pages = Some(2);
+        assert_eq!(plan(&lines).0.get(&0), Some(&vec![1]));
+        assert!(plan(&marked("    ", 2)).0.is_empty());
+        let mut long = "A\n".repeat(100);
+        long.push('B');
+        assert!(plan(&marked(&long, 200)).0.is_empty());
+    }
+
+    #[test]
+    fn fallback_blank_tail_requires_real_breaks_and_matching_summary() {
+        let mut doc = marked("A\n\n", 2);
+        assert!(plan(&doc).0.is_empty());
+        doc.metadata.saved_logical_pages = Some(2);
+        assert!(plan(&doc).1);
+        let layout = PageLayout::default();
+        let mode = WritingMode::Horizontal;
+        let pages = paginate_document_text(&doc, layout, mode);
+        let shape = page_output_shape(&doc, layout, mode).unwrap();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(shape.pages, pages.len());
+        assert_eq!(shape.lines, pages.iter().map(Vec::len).sum());
+        assert!(pages[1].iter().all(|l| l.text().is_empty()));
+        doc.metadata.saved_logical_pages = Some(3);
+        assert!(plan(&doc).0.is_empty());
+    }
 }

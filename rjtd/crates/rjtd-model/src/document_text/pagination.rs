@@ -119,6 +119,32 @@ impl LineWrap {
             })
     }
 
+    pub(crate) fn grid_chars<'a>(
+        self,
+        para: &'a Paragraph,
+        breaks: &'a [usize],
+        rows: &'a [GridRow],
+    ) -> impl Iterator<Item = (char, bool)> + 'a {
+        let mut rows = rows.iter().peekable();
+        self.paragraph_chars(para, breaks)
+            .enumerate()
+            .map(move |(i, (ch, soft))| {
+                while rows.peek().is_some_and(|r| r.end <= i) {
+                    rows.next();
+                }
+                if let Some(row) = rows.peek()
+                    && row.start <= i
+                {
+                    (
+                        ch,
+                        i > 0 && row.start == i && breaks.binary_search(&i).is_err(),
+                    )
+                } else {
+                    (ch, soft)
+                }
+            })
+    }
+
     fn break_before(&mut self, c: char) -> bool {
         let columns = display_column_width(c);
         let em = self.max_width.map_or(0.0, |_| fallback_advance_em(c));
@@ -156,7 +182,7 @@ pub(crate) fn paginate_document_text(
     let wrap = LineWrap::for_document(document, layout, writing_mode);
     let saved = classic_paragraph(document, layout, writing_mode);
     let lines_per_page = layout.lines_per_page(writing_mode);
-    let forced_breaks = projected_page_breaks(document);
+    let plan = FallbackPlan::resolve(document, layout, writing_mode);
     let mut pages = Vec::new();
     let mut current_page = Vec::new();
     let mut paragraph_index = 0usize;
@@ -164,55 +190,24 @@ pub(crate) fn paginate_document_text(
     for block in document.blocks() {
         match block {
             Block::Paragraph(paragraph) => {
-                let paragraph_breaks = forced_breaks
-                    .get(&paragraph_index)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let (wrap, slot) = wrap.for_source_line(saved, paragraph_index, paragraph_breaks);
-                let wrapped = collect_lines(
-                    wrap.paragraph_chars(paragraph, paragraph_breaks),
-                    paragraph_index,
-                );
-                let has_text = !wrapped.is_empty();
-                let mut forced_at_paragraph_end = false;
-                if wrapped.is_empty() {
-                    push_paginated_line(
-                        &mut pages,
-                        &mut current_page,
-                        PageTextLine::new(String::new(), Some(paragraph_index), 0, 0),
-                        lines_per_page,
+                let (slot, spans) = plan.paragraph(paragraph_index, paragraph, wrap, saved);
+                let mut chars = paragraph.visible_text_fragments().flat_map(str::chars);
+                for span in spans {
+                    let text = chars.by_ref().take(span.chars.len()).collect();
+                    let mut line = PageTextLine::new(
+                        text,
+                        Some(paragraph_index),
+                        span.chars.start,
+                        span.chars.end,
                     );
-                    if paragraph_breaks.contains(&0) {
+                    if !paragraph.inlines().is_empty() {
+                        line.recorded_slot = slot;
+                    }
+                    line.fallback_top_mm100 = span.top;
+                    push_paginated_line(&mut pages, &mut current_page, line, lines_per_page);
+                    if span.break_after {
                         force_page_break(&mut pages, &mut current_page);
-                        forced_at_paragraph_end = true;
                     }
-                } else {
-                    for line in wrapped {
-                        let segments = split_line_at_page_breaks(line, paragraph_breaks);
-                        for mut segment in segments {
-                            segment.line.recorded_slot = slot;
-                            push_paginated_line(
-                                &mut pages,
-                                &mut current_page,
-                                segment.line,
-                                lines_per_page,
-                            );
-                            if segment.break_after {
-                                force_page_break(&mut pages, &mut current_page);
-                                forced_at_paragraph_end = true;
-                            } else {
-                                forced_at_paragraph_end = false;
-                            }
-                        }
-                    }
-                }
-                if has_text && !forced_at_paragraph_end && !writing_mode.is_vertical() {
-                    push_paginated_line(
-                        &mut pages,
-                        &mut current_page,
-                        PageTextLine::new(String::new(), None, 0, 0),
-                        lines_per_page,
-                    );
                 }
                 paragraph_index += 1;
             }
@@ -240,6 +235,9 @@ pub(crate) fn paginate_document_text(
         current_page.pop();
     }
 
+    if plan.blank_tail {
+        current_page.push(PageTextLine::new(String::new(), None, 0, 0));
+    }
     if !current_page.is_empty() {
         pages.push(current_page);
     }
@@ -387,7 +385,6 @@ pub(crate) fn paginate_selected_paragraphs(
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let wrapped = wrap_text_line(text, *paragraph_index, LineWrap::grid(wrap_columns));
-        let mut forced_at_paragraph_end = false;
         if wrapped.is_empty() {
             push_paginated_line(
                 &mut pages,
@@ -397,7 +394,6 @@ pub(crate) fn paginate_selected_paragraphs(
             );
             if paragraph_breaks.contains(&0) {
                 force_page_break(&mut pages, &mut current_page);
-                forced_at_paragraph_end = true;
             }
         } else {
             for line in wrapped {
@@ -411,20 +407,9 @@ pub(crate) fn paginate_selected_paragraphs(
                     );
                     if segment.break_after {
                         force_page_break(&mut pages, &mut current_page);
-                        forced_at_paragraph_end = true;
-                    } else {
-                        forced_at_paragraph_end = false;
                     }
                 }
             }
-        }
-        if !text.is_empty() && !forced_at_paragraph_end && !writing_mode.is_vertical() {
-            push_paginated_line(
-                &mut pages,
-                &mut current_page,
-                PageTextLine::new(String::new(), None, 0, 0),
-                lines_per_page,
-            );
         }
     }
 
