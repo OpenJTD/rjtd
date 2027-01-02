@@ -145,7 +145,8 @@ fn fallback_notes_wrap_inside_the_available_area_without_repeating_the_marker() 
 
 #[test]
 fn wrapped_note_must_clear_enlarged_body_text() {
-    let body = format!("{}Y", "X\n".repeat(13));
+    // Keep Y on row 27 with explicit paragraphs, independent of fallback padding.
+    let body = format!("{}Y", "X\n".repeat(26));
     let mut streams = footnote_streams_with_text(&body, &"W".repeat(480));
     let plain = DocumentCore::from_document(parse_streams(&streams));
     assert!(plain.render_page_svg(0).unwrap().contains("rjtd-footnote"));
@@ -189,13 +190,23 @@ fn suppresses_unsafe_note_placement_without_losing_the_source() {
     paragraph.set_text("*1");
     let mut duplicate = parse_streams(&footnote_streams());
     duplicate.blocks.push(duplicate.blocks[0].clone());
+    let shorter = parse_streams(&footnote_streams_with_text(
+        &"X\n".repeat(13),
+        &"W".repeat(800),
+    ));
+    assert!(
+        DocumentCore::from_document(shorter)
+            .render_page_svg(0)
+            .unwrap()
+            .contains("rjtd-footnote")
+    );
     for doc in [
         edited,
         duplicate,
         parse_streams(&footnote_streams_with_text("BODY", "A\nB")),
         parse_streams(&footnote_streams_with_text("BODY", &"長".repeat(4000))),
         parse_streams(&footnote_streams_with_text(
-            &"X\n".repeat(13),
+            &"X\n".repeat(26),
             &"W".repeat(800),
         )),
         parse_streams(&footnote_streams_with_body(&"X\n".repeat(44))),

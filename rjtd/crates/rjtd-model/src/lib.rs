@@ -245,12 +245,8 @@ impl Document {
 
     pub fn from_plain_text(text: &str) -> Self {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let lines = normalized
-            .strip_suffix('\n')
-            .unwrap_or(&normalized)
-            .split('\n');
-        let blocks = lines
-            .filter(|line| !line.is_empty())
+        let blocks = normalized
+            .split_terminator('\n')
             .map(|line| Block::Paragraph(Paragraph::from_text(line)))
             .collect();
 
@@ -344,6 +340,7 @@ impl Document {
                 DocumentTextElement::ControlBoundary(control) => {
                     builder.push_control_boundary(
                         control,
+                        entry.and_then(|e| flow.as_ref()?.record_at(e.unit_start())),
                         entry.map(TextSourceSpan::from_document_text_entry),
                     );
                 }

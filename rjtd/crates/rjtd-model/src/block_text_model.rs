@@ -175,6 +175,8 @@ pub(crate) struct DocumentTextModelBuilder {
     pub(crate) unknown_objects: Vec<UnknownObject>,
     pub(crate) text_control_boundaries: Vec<TextControlBoundary>,
     pub(crate) can_merge_current_text_run: bool,
+    // Source end and still unconfirmed empty paragraphs after a literal break.
+    pending_breaks: Option<(usize, usize)>,
     pub(crate) pending_ruby: Option<(usize, u16)>,
 }
 
@@ -204,6 +206,7 @@ impl DocumentTextModelBuilder {
     }
 
     pub(crate) fn push_skipped_inline(&mut self, segment: &SkippedInlineTextSegment) {
+        self.pending_breaks = None;
         if self.promote_ruby_annotation(segment) {
             return;
         }
@@ -217,9 +220,19 @@ impl DocumentTextModelBuilder {
     pub(crate) fn push_control_boundary(
         &mut self,
         control: &DocumentTextControl,
+        record: Option<&DocumentTextFlowEvent>,
         source_span: Option<TextSourceSpan>,
     ) {
         self.can_merge_current_text_run = false;
+        // A control opener alone proves nothing. Only cross a complete
+        // paragraph header contiguous with the previous literal break.
+        self.pending_breaks = self.pending_breaks.and_then(|(end, count)| {
+            let event = record?;
+            if event.unit_start() != end || !event.preserves_paragraph_breaks() {
+                return None;
+            }
+            Some((event.unit_end(), count))
+        });
         self.text_control_boundaries.push(TextControlBoundary::new(
             self.text_control_boundaries.len(),
             control.code(),
@@ -233,10 +246,14 @@ impl DocumentTextModelBuilder {
         source: ModelTextSource,
         source_span: Option<TextSourceSpan>,
     ) {
-        // Only literal breaks bounded by text in the same run prove a
-        // blank paragraph. Do not infer one across controls or inline data.
-        let mut seen_text = false;
-        let mut blanks = 0usize;
+        let pending = self.pending_breaks.take().filter(|(end, _)| {
+            source == ModelTextSource::TextRun
+                && source_span
+                    .as_ref()
+                    .is_some_and(|span| span.unit_start() == *end)
+        });
+        let mut seen_text = pending.is_some();
+        let mut blanks = pending.map_or(0, |(_, count)| count);
         for part in source_text_parts(text, source_span.as_ref()) {
             if !part.text.is_empty() {
                 self.blocks
@@ -251,6 +268,9 @@ impl DocumentTextModelBuilder {
             if part.break_after {
                 self.flush_paragraph();
             }
+        }
+        if seen_text && source == ModelTextSource::TextRun && text.ends_with(['\r', '\n']) {
+            self.pending_breaks = source_span.map(|span| (span.unit_end(), blanks));
         }
     }
 

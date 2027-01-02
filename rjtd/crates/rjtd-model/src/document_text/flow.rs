@@ -298,9 +298,34 @@ impl DocumentTextFlowEvent {
             .then_some(self.raw_words())
     }
 
+    /// A bare row header or explicit paragraph spacing can separate literal
+    /// breaks. Line pitch and alignment alone also occur on structural rows.
+    pub(crate) fn preserves_paragraph_breaks(&self) -> bool {
+        if self.empty_row_header() {
+            return true;
+        }
+        let Some(words) = self.verified_row_words() else {
+            return false;
+        };
+        if let Some(format) = crate::JtdParagraphFormat::from_record(words) {
+            return format.after != crate::JtdAfterSpace::Inherit;
+        }
+        // A nonzero before-distance is outside the writer's supported
+        // profile. Recognize the spacing items without rewriting them.
+        let [0x22, 2, 0x8000, 1..=5000, rest @ ..] = &words[4..words.len() - 6] else {
+            return false;
+        };
+        match rest {
+            [] => true,
+            [0x23, 2, 0x8000, 0..=5000, tail @ ..] => {
+                matches!(tail, [] | [0x26, 5, 1, 0, 0, 0, 0])
+            }
+            _ => false,
+        }
+    }
+
     /// The minimum framed paragraph has a terminator but no item list.
     /// It can occupy a line without supplying a verified property.
-    #[cfg(feature = "rendering")]
     pub(crate) fn empty_row_header(&self) -> bool {
         self.record_class() == Some(16)
             && self.raw_words() == [28, 16, 10, 0, 65535, 0, 10, 0, 16, 31]

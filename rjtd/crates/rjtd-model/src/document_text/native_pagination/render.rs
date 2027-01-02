@@ -25,7 +25,7 @@ impl PageTextLine {
         layout: PageLayout,
         page_number: usize,
     ) -> Option<f32> {
-        if let Some(offset) = self.indexed_top_mm100 {
+        if let Some(offset) = self.indexed_top_mm100.or(self.fallback_top_mm100) {
             return Some(layout.margin_top_px() + hundredth_millimeters_to_css_px(offset));
         }
         native_rule_line_placement(document, layout, self.native_line_mark_index?)

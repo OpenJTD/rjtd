@@ -70,6 +70,29 @@ pub(super) fn page_layout_with_source_margins(
         && margins[2] + margins[3] < layout.height_px()
     {
         layout.source_margins = Some(margins);
+    } else if margins.is_none()
+        && !layout.has_source_margins()
+        && let Some(profile) = body_view(document)
+    {
+        let mut candidate = layout;
+        candidate.source_margins = Some(
+            profile
+                .edges
+                .map(|v| hundredth_millimeters_to_css_px(u32::from(v))),
+        );
+        if !profile.requires_rules
+            || native_rule_flow_text_projection(
+                document,
+                candidate,
+                2,
+                WritingMode::Horizontal,
+                &[],
+                None,
+            )
+            .is_some()
+        {
+            return candidate;
+        }
     }
     layout
 }

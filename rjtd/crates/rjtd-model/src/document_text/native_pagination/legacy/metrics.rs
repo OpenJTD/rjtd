@@ -10,10 +10,7 @@ pub(super) struct RowOffset {
     pub(super) font: Option<u16>,
 }
 
-pub(super) struct Endpoint {
-    pub(super) first_font: u16,
-    pub(super) last_top: u32,
-}
+use super::super::profile::Endpoint;
 
 pub(super) fn endpoint(
     doc: &Document,
@@ -27,19 +24,8 @@ pub(super) fn endpoint(
         return None;
     }
     let bytes = raw_stream_bytes(doc, "/PageMark")?.get(at..end)?;
-    let first_font = read_be16_at(bytes, 20)?;
-    let last_top = read_be32_at(bytes, 50)?;
-    if first_font != read_be16_at(bytes, 26)?
-        || read_be16_at(bytes, 38)? != sheet.font
-        || u32::from(read_be16_at(bytes, 42)?) != sheet.pitch
-        || last_top > sheet.body_height
-    {
-        return None;
-    }
-    Some(Endpoint {
-        first_font,
-        last_top,
-    })
+    let endpoint = Endpoint::read(bytes, sheet.font, sheet.pitch)?;
+    (endpoint.last_top <= sheet.body_height).then_some(endpoint)
 }
 
 // The indexed grid can contain taller title lines. Treat the height as a

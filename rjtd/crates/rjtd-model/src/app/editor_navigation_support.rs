@@ -324,7 +324,7 @@ pub(crate) struct PageOutputShape {
     pub(crate) lines: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PagePreflight {
     pub(crate) shape: PageOutputShape,
     pub(crate) current_lines: usize,
@@ -402,38 +402,7 @@ pub(crate) fn page_output_shape(
     layout: PageLayout,
     writing_mode: WritingMode,
 ) -> Result<PageOutputShape> {
-    let wrap = LineWrap::for_document(document, layout, writing_mode);
-    let saved = classic_paragraph(document, layout, writing_mode);
-    let forced_breaks = projected_page_breaks(document);
-    let mut preflight = PagePreflight::new(layout.lines_per_page(writing_mode));
-    let mut paragraph_index = 0usize;
-
-    for block in document.blocks() {
-        match block {
-            Block::Paragraph(paragraph) => {
-                let paragraph_breaks = forced_breaks
-                    .get(&paragraph_index)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let (wrap, _) = wrap.for_source_line(saved, paragraph_index, paragraph_breaks);
-                let forced_at_paragraph_end =
-                    page_shape_for_paragraph(paragraph, paragraph_breaks, wrap, &mut preflight)?;
-                if !forced_at_paragraph_end
-                    && !writing_mode.is_vertical()
-                    && paragraph.visible_text_fragments().any(|s| !s.is_empty())
-                {
-                    preflight.push_line(false, true)?;
-                }
-                paragraph_index = checked_page_shape_add(paragraph_index, 1)?;
-            }
-            Block::Unknown(_) => {
-                preflight.push_line(true, false)?;
-                preflight.push_line(false, true)?;
-            }
-        }
-    }
-
-    preflight.finish(!document.raw_streams().is_empty())
+    FallbackPlan::resolve(document, layout, writing_mode).measure(document, layout, writing_mode)
 }
 
 pub(crate) fn page_construction_shape(
@@ -475,68 +444,6 @@ pub(crate) fn page_construction_shape(
         pages: checked_page_shape_add(normal.pages, projection_pages)?,
         lines: checked_page_shape_add(normal.lines, projection_lines)?,
     })
-}
-
-pub(crate) fn page_shape_for_paragraph(
-    paragraph: &Paragraph,
-    paragraph_breaks: &[usize],
-    wrap: LineWrap,
-    preflight: &mut PagePreflight,
-) -> Result<bool> {
-    let mut line_start = 0usize;
-    let mut char_offset = 0usize;
-    for (_, should_wrap) in wrap.paragraph_chars(paragraph, paragraph_breaks) {
-        if should_wrap {
-            page_shape_for_wrapped_line(line_start, char_offset, paragraph_breaks, preflight)?;
-            line_start = char_offset;
-        }
-        char_offset = checked_page_shape_add(char_offset, 1)?;
-    }
-
-    if char_offset == 0 {
-        preflight.push_line(false, false)?;
-        if paragraph_breaks.contains(&0) {
-            preflight.force_page_break()?;
-            return Ok(true);
-        }
-        return Ok(false);
-    }
-
-    page_shape_for_wrapped_line(line_start, char_offset, paragraph_breaks, preflight)
-}
-
-pub(crate) fn page_shape_for_wrapped_line(
-    line_start: usize,
-    line_end: usize,
-    paragraph_breaks: &[usize],
-    preflight: &mut PagePreflight,
-) -> Result<bool> {
-    let mut segment_start = line_start;
-    let mut emitted_segment = false;
-    let mut forced_after_last_segment = false;
-
-    for break_offset in paragraph_breaks.iter().copied() {
-        if break_offset < segment_start || break_offset > line_end {
-            continue;
-        }
-        if break_offset > segment_start || break_offset == line_start {
-            preflight.push_line(break_offset > segment_start, false)?;
-            preflight.force_page_break()?;
-            emitted_segment = true;
-            forced_after_last_segment = true;
-        }
-        segment_start = break_offset;
-    }
-
-    if segment_start < line_end {
-        preflight.push_line(true, false)?;
-        return Ok(false);
-    }
-    if !emitted_segment {
-        preflight.push_line(true, false)?;
-        return Ok(false);
-    }
-    Ok(forced_after_last_segment)
 }
 
 pub(crate) fn project_sample_front_matter_pages(
@@ -1207,7 +1114,10 @@ pub(crate) fn cursor_rect_from_line(
         };
     }
     let x = layout.margin_px() as f64 + units * column_width_px(layout);
-    let y = layout.margin_px() as f64 + line_index as f64 * APP_LINE_HEIGHT_PX as f64;
+    let y = line
+        .fallback_top_mm100
+        .map(|t| f64::from(layout.margin_top_px() + hundredth_millimeters_to_css_px(t)))
+        .unwrap_or(layout.margin_px() as f64 + line_index as f64 * APP_LINE_HEIGHT_PX as f64);
 
     CursorRect {
         page_index,

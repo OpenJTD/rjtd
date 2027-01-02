@@ -17,8 +17,9 @@ fn preserves_unknown_blocks() {
 fn builds_document_from_plain_text_lines() {
     let document = Document::from_plain_text("銀河鉄道\r\n\r\n午后の授業\n");
 
-    assert_eq!(document.blocks().len(), 2);
-    match &document.blocks()[1] {
+    assert_eq!(document.blocks().len(), 3);
+    assert_eq!(document.plain_text(), "銀河鉄道\n\n午后の授業\n");
+    match &document.blocks()[2] {
         Block::Paragraph(paragraph) => match &paragraph.inlines()[0] {
             Inline::Text(text) => assert_eq!(text.text(), "午后の授業"),
             Inline::Ruby(_) => panic!("expected text inline"),
