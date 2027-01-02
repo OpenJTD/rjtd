@@ -2034,14 +2034,14 @@ mod fallback_pages {
     use super::*;
 
     fn marked(text: &str, split: u16) -> Document {
-        marked_pages(text, &[split])
+        marked_pages(text, &[split], 0x0909)
     }
 
-    fn marked_pages(text: &str, splits: &[u16]) -> Document {
+    fn marked_pages(text: &str, splits: &[u16], version: u16) -> Document {
         let mut doc = paragraph_break_fixture(text, &[], "");
         let count = splits.len() as u32 + 1;
         let words = |xs: &[u32]| xs.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>();
-        let mut line = 0x0909u16.to_be_bytes().to_vec();
+        let mut line = version.to_be_bytes().to_vec();
         line.extend(words(&[1, count + 1, count + 1, count]));
         let mut page = words(&[count, 16, count - 1]);
         let mut paper = words(&[count, 12, count - 1]);
@@ -2101,7 +2101,7 @@ mod fallback_pages {
         let mut text = "A\n".repeat(capacity + 1);
         let first = text.len() as u16;
         text.push_str("B\nC");
-        let doc = marked_pages(&text, &[first, first + 2]);
+        let doc = marked_pages(&text, &[first, first + 2], 0x0909);
         let cuts = plan(&doc).0;
         assert_eq!(cuts, BTreeMap::from([(capacity + 1, vec![1])]));
         let pages = paginate_document_text(&doc, layout, mode);
@@ -2124,7 +2124,12 @@ mod fallback_pages {
 
     #[test]
     fn fallback_page_starts_are_bound_to_text_and_both_mark_streams() {
-        let doc = marked("A\nB", 2);
+        assert_bound_page_starts(marked("A\nB", 2));
+        assert_bound_page_starts(marked_pages("A\nB", &[2], 0x0915));
+        assert!(plan(&marked_pages("A\nB", &[2], 0x0916)).0.is_empty());
+    }
+
+    fn assert_bound_page_starts(doc: Document) {
         let layout = PageLayout::default();
         let mode = WritingMode::Horizontal;
         assert_eq!(plan(&doc).0.get(&0), Some(&vec![1]));
@@ -2140,6 +2145,8 @@ mod fallback_pages {
                 .is_empty()
         );
         for (stream, byte) in [
+            ("/LineMark", 5), // Wrong long-header marker.
+            ("/LineMark", 8), // Declares more records than the stream holds.
             ("/LineMark", 9),
             ("/LineMark", 25),
             ("/PageMark", 27),

@@ -17,7 +17,7 @@ fn body_starts(
     let end = flow.source_span().unit_end();
     let (deltas, offset) = match read_be16_at(line, 0)? {
         0x0902 => (LineMarkDeltas::short_header_0902(line)?, 2),
-        0x0905 | 0x0906 | 0x0908 | 0x0909 | 0x090e | 0x090f | 0x0912 | 0x0914
+        0x0905 | 0x0906 | 0x0908 | 0x0909 | 0x090e | 0x090f | 0x0912 | 0x0914 | 0x0915
             if read_be32_at(line, 2)? == 1 =>
         {
             (LineMarkDeltas::new(line), 6)
@@ -214,8 +214,9 @@ pub(super) fn recorded_breaks(doc: &Document, explicit: &Breaks) -> Option<(Brea
                     .is_none()
                 || !raw
                     .get(start * 2..end * 2)?
-                    .chunks_exact(2)
-                    .any(|w| w == [0, 10])
+                    .as_chunks::<2>()
+                    .0
+                    .contains(&[0, 10])
             {
                 return None;
             }
@@ -299,7 +300,7 @@ fn blank_event(event: &DocumentTextFlowEvent, raw: &[u8], start: usize) -> bool 
     match event.kind() {
         DocumentTextFlowKind::Text => raw
             .get(event.unit_start().max(start) * 2..event.unit_end() * 2)
-            .is_some_and(|data| data.chunks_exact(2).all(|w| matches!(w, [0, 10 | 13]))),
+            .is_some_and(|data| data.as_chunks::<2>().0.iter().all(|w| matches!(w, [0, 10 | 13]))),
         DocumentTextFlowKind::Record => {
             event.empty_row_header() || event.verified_row_words().is_some_and(|words| {
                 JtdParagraphFormat::from_record(words).is_some()
